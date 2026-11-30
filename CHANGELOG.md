@@ -1,5 +1,63 @@
 # Changelog
 
+## 2026-10-08 — Web browser validation; desktop maintenance paused
+
+- Paused automatic Windows/Linux portable packaging and release updates;
+- Made Windows core regression manual-only while preserving existing platform code and historical archives;
+- Kept browser gateway transport/persistence checks in the Web workflow;
+- Ran the compiled Agent journey at phone and desktop browser sizes, starting with connection setup in the actual form instead of injecting a saved profile;
+- Retained screenshots and the existing request-failure/reload recovery checks without involving desktop launch scripts.
+
+## 2026-10-05 — Resume pending Web Agent work automatically
+
+- Continued saved goals, feedback and accepted reviews on reopening or reconnecting, with the action/review brought into view;
+- Continued pending work after saving or changing an Agent connection, account or model;
+- Limited automatic attempts per pending context and connection, retained failure messages on focus, and allowed explicit retries;
+- Preserved draft/rejected user decisions and accepted-but-not-started plans, with no inferred execution;
+- Added phone recovery, offline connection setup, deduplication, cancellation and user-decision coverage;
+- Extended the compiled Web/local-gateway smoke to recover a failed next-plan request after reload using an explicit fixture Agent.
+
+## 2026-10-04 — One-click Web action feedback and automatic review
+
+- Added direct completed/skipped feedback on the action card with an optional note;
+- Saved execution and outcome in one revision-checked, user-owned transaction before requesting the Agent review;
+- Recorded neutral observations without inferring success, feelings or measurements from completion;
+- Preserved unsaved notes on write failure and saved facts on model failure, with reload/retry and duplicate-submission coverage;
+- Removed a redundant next-round button and focused the review card after feedback;
+- Kept primary action-button labels in the theme's bundled font after compiled screenshot QA found invisible text;
+- Extended the compiled Web smoke to exercise goal -> plan -> skipped feedback -> review through the real local gateway and an explicit fixture Agent.
+
+## 2026-10-03 — Edit saved Web context without duplicate goals
+
+- Filled goal and current-situation inputs from saved context after reload;
+- Added user-authorized, revision-checked edits that retain goal/fact identities and earlier pinned evidence;
+- Preserved accepted actions while saving context, and sent updated facts with the next Agent request;
+- Made unchanged saves no-ops and archived cleared optional situation data;
+- Added reload, history-preservation, next-review and stale/foreign-edit coverage.
+
+## 2026-10-02 — Web focus and visible AI response checks
+
+- Prioritized Web usability and real Agent-loop validation ahead of Android device work and synchronization;
+- Added an explicit model-response check that sends fixed test content, discards the reply and never writes personal history;
+- Distinguished configured connections from successful responses, with stale-state, CSRF and concurrent-request guards;
+- Separated saved personal context and action history into readable, collapsed cards, and kept long model/account names within phone layouts;
+- Extended HTTP and Flutter/Chrome coverage; test inference remains a fixture, not real-account acceptance evidence.
+
+## 2026-10-01 — Saved Agent connections in the app
+
+- Added a compact setup dialog and saved connection selector for Responses, OpenAI-compatible APIs and HTTP Agents;
+- Encrypted connection settings in the local profile; stored keys are never returned to the browser, and endpoint changes do not reuse another service's key;
+- Preserved goals, accepted actions and outcomes when switching or deleting a connection; stale clients and changes during inference are rejected;
+- Added real HTTP adapter/persistence checks and phone UI coverage, including changing Agent before automatic review and the next plan. Inference fixtures remain test doubles.
+
+## 2026-10-01 — Automatic Agent local Web loop
+
+- Added official ChatGPT OAuth and automatic model requests, with Responses, Chat Completions and HTTP Agent adapters;
+- Replaced the public manual handoff preview with a download entry for the single-page automatic app;
+- Made action plans prominent; outcome reports trigger reviews and accepted reviews trigger the next plan;
+- Added encrypted, append-only local history and bundled Windows/Linux runtimes, Chinese font and renderer;
+- Added gateway, two-round Flutter/Chrome and compiled-app startup checks. Test replies remain synthetic; real account inference and Redmi acceptance are separate verification steps.
+
 ## 2026-09-19 — MCP adapter authority hardening
 
 ### Added

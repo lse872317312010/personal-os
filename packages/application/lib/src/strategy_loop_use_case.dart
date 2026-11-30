@@ -15,6 +15,8 @@ abstract final class StrategyLoopFailureCode {
   static const pinnedReferenceRequired =
       'strategy_loop.pinned_reference_required';
   static const d4Forbidden = 'strategy_loop.d4_forbidden';
+  static const acceptedReviewRequired = 'strategy.accepted_review_required';
+  static const personalContextChanged = 'personal_context.changed';
 }
 
 final class StrategyLoopFailure implements Exception {
@@ -35,6 +37,18 @@ final class StrategyLoopResult {
   final List<String> eventIds;
 }
 
+final class StrategyFeedbackResult {
+  StrategyFeedbackResult({
+    required this.executionId,
+    required this.outcomeId,
+    required Iterable<String> eventIds,
+  }) : eventIds = List<String>.unmodifiable(eventIds);
+
+  final EntityId executionId;
+  final EntityId outcomeId;
+  final List<String> eventIds;
+}
+
 /// Application authority boundary for the external-Agent strategy loop.
 final class StrategyLoopUseCase {
   const StrategyLoopUseCase({
@@ -48,6 +62,215 @@ final class StrategyLoopUseCase {
   final EventStore _eventStore;
   final IdGenerator _ids;
   final Clock _clock;
+
+  /// Records only user-supplied context, without invoking a model.
+  Future<StrategyLoopResult> recordPersonalContext(
+    RecordPersonalContextCommand command,
+  ) async {
+    _validateUser(command);
+    final fields = <String>[
+      command.goal,
+      command.successCriteria,
+      command.currentState,
+      command.constraints,
+    ];
+    if (command.goal.trim().isEmpty ||
+        fields.any((field) => field.length > 4000)) {
+      throw const StrategyLoopFailure(StrategyLoopFailureCode.invalidCommand);
+    }
+    final goalId = EntityId(_ids.nextId('goal'));
+    final goalRef = ObjectRef(type: 'goal', id: goalId);
+    final events = <EventEnvelope>[
+      _event(
+        id: _ids.nextId('event'),
+        type: EventTypes.goalCreated,
+        command: command,
+        subjects: <ObjectRef>[goalRef],
+        payload: <String, Object?>{
+          'expected_revision': 0,
+          'title': command.goal.trim(),
+          'statement': command.goal.trim(),
+          'success_criteria': <String>[
+            if (command.successCriteria.trim().isNotEmpty)
+              command.successCriteria.trim(),
+          ],
+          'source': 'user_input',
+        },
+      ),
+      _event(
+        id: _ids.nextId('event'),
+        type: EventTypes.goalActivated,
+        command: command,
+        subjects: <ObjectRef>[goalRef],
+        payload: <String, Object?>{'expected_revision': 1},
+      ),
+    ];
+    if (command.currentState.trim().isNotEmpty) {
+      events.add(_event(
+        id: _ids.nextId('event'),
+        type: EventTypes.personalAssetRecorded,
+        command: command,
+        subjects: <ObjectRef>[
+          ObjectRef(type: 'personal_asset', id: EntityId(_ids.nextId('asset'))),
+        ],
+        sources: <ObjectRef>[goalRef],
+        payload: <String, Object?>{
+          'expected_revision': 0,
+          'kind': 'fact',
+          'title': '当前情况',
+          'content': command.currentState.trim(),
+          'source': 'user_input',
+          'context_role': 'current_state',
+          'goal_ref': goalRef.toJson(),
+        },
+      ));
+    }
+    if (command.constraints.trim().isNotEmpty) {
+      events.add(_event(
+        id: _ids.nextId('event'),
+        type: EventTypes.constraintRecorded,
+        command: command,
+        subjects: <ObjectRef>[
+          ObjectRef(
+            type: 'constraint',
+            id: EntityId(_ids.nextId('constraint')),
+          ),
+        ],
+        sources: <ObjectRef>[goalRef],
+        payload: <String, Object?>{
+          'expected_revision': 0,
+          'title': '执行约束',
+          'content': command.constraints.trim(),
+          'source': 'user_input',
+        },
+      ));
+    }
+    await _eventStore.appendAll(events);
+    return StrategyLoopResult(
+      objectId: goalId,
+      eventIds: events.map((event) => event.eventId),
+    );
+  }
+
+  /// Updates current user facts while retaining earlier pinned revisions.
+  Future<StrategyLoopResult> updatePersonalContext(
+    UpdatePersonalContextCommand command,
+  ) async {
+    _validateUser(command);
+    final goal = command.goal.trim(), state = command.currentState.trim();
+    final stateRef = command.currentStateRef;
+    if (goal.isEmpty ||
+        command.goal.length > 4000 ||
+        command.currentState.length > 4000 ||
+        command.goalRef.type != 'goal' ||
+        (stateRef != null && stateRef.type != 'personal_asset')) {
+      throw const StrategyLoopFailure(StrategyLoopFailureCode.invalidCommand);
+    }
+    _requirePinned(<ObjectRef>[
+      command.goalRef,
+      if (stateRef != null) stateRef,
+    ]);
+    final projections = await _profileProjections(command.profileId);
+    ObjectProjection owned(ObjectRef ref) {
+      final value = projections['${ref.type}:${ref.id.value}'];
+      if (value == null || value.revision != ref.revision) {
+        throw const StrategyLoopFailure(
+          StrategyLoopFailureCode.personalContextChanged,
+        );
+      }
+      return value;
+    }
+
+    final oldGoal = owned(command.goalRef);
+    if (!<String>['draft', 'active', 'paused'].contains(oldGoal.state) ||
+        oldGoal.attributes['source'] != 'user_input') {
+      throw const StrategyLoopFailure(StrategyLoopFailureCode.invalidCommand);
+    }
+    final oldState = stateRef == null ? null : owned(stateRef);
+    Object? stateGoal = oldState?.attributes['goal_ref'];
+    if (oldState != null && stateGoal == null) {
+      final original = await _eventStore.readBySubject(stateRef!);
+      for (final event in original) {
+        if (event.eventType != EventTypes.personalAssetRecorded) continue;
+        final goals = event.sourceRefs.where((ref) => ref.type == 'goal');
+        if (goals.isNotEmpty) stateGoal = goals.first.toJson();
+      }
+    }
+    if (oldState != null &&
+        (oldState.state != 'active' ||
+            oldState.attributes['source'] != 'user_input' ||
+            oldState.attributes['title'] != '当前情况' ||
+            (stateGoal is Map &&
+                stateGoal['id'] != command.goalRef.id.value))) {
+      throw const StrategyLoopFailure(StrategyLoopFailureCode.invalidCommand);
+    }
+    final events = <EventEnvelope>[];
+    final goalChanged = goal !=
+        (oldGoal.attributes['title'] ?? oldGoal.attributes['statement']);
+    if (goalChanged) {
+      events.add(_event(
+        id: _ids.nextId('event'),
+        type: EventTypes.goalRevised,
+        command: command,
+        subjects: <ObjectRef>[command.goalRef],
+        sources: <ObjectRef>[command.goalRef],
+        payload: <String, Object?>{
+          'expected_revision': command.goalRef.revision!.value,
+          'title': goal,
+          'statement': goal,
+        },
+      ));
+    }
+    final goalRef = ObjectRef(
+      type: 'goal',
+      id: command.goalRef.id,
+      revision: goalChanged
+          ? command.goalRef.revision!.next
+          : command.goalRef.revision,
+    );
+    if (oldState == null && state.isNotEmpty) {
+      events.add(_event(
+        id: _ids.nextId('event'),
+        type: EventTypes.personalAssetRecorded,
+        command: command,
+        subjects: <ObjectRef>[
+          ObjectRef(type: 'personal_asset', id: EntityId(_ids.nextId('asset'))),
+        ],
+        sources: <ObjectRef>[goalRef],
+        payload: <String, Object?>{
+          'expected_revision': 0,
+          'kind': 'fact',
+          'title': '当前情况',
+          'content': state,
+          'source': 'user_input',
+          'context_role': 'current_state',
+          'goal_ref': goalRef.toJson(),
+        },
+      ));
+    } else if (oldState != null && state != oldState.attributes['content']) {
+      final oldStateRef = stateRef!;
+      events.add(_event(
+        id: _ids.nextId('event'),
+        type: state.isEmpty
+            ? EventTypes.personalAssetArchived
+            : EventTypes.personalAssetRevised,
+        command: command,
+        subjects: <ObjectRef>[oldStateRef],
+        sources: <ObjectRef>[oldStateRef, goalRef],
+        payload: <String, Object?>{
+          'expected_revision': oldStateRef.revision!.value,
+          if (state.isNotEmpty) 'content': state,
+          'context_role': 'current_state',
+          'goal_ref': goalRef.toJson(),
+        },
+      ));
+    }
+    if (events.isNotEmpty) await _eventStore.appendAll(events);
+    return StrategyLoopResult(
+      objectId: command.goalRef.id,
+      eventIds: events.map((event) => event.eventId),
+    );
+  }
 
   Future<StrategyLoopResult> submitProposal(
     SubmitStrategyProposalCommand command,
@@ -70,6 +293,9 @@ final class StrategyLoopUseCase {
       ...command.assetRefs,
       if (command.parentStrategy != null) command.parentStrategy!,
     ]);
+    if (command.parentStrategy case final parent?) {
+      await _requireAcceptedReview(command.profileId, parent);
+    }
 
     final strategyId = EntityId(_ids.nextId('strategy'));
     final proposedId = _ids.nextId('event');
@@ -207,6 +433,86 @@ final class StrategyLoopUseCase {
     );
   }
 
+  /// Completion describes execution only, never whether a plan was effective.
+  Future<StrategyFeedbackResult> recordFeedback(
+    RecordStrategyFeedbackCommand command,
+  ) async {
+    _validateUser(command);
+    _requirePinned(<ObjectRef>[command.strategyRef]);
+    if (command.strategyRef.type != 'strategy' ||
+        command.actionId.value.trim().isEmpty ||
+        command.note.length > 4000 ||
+        !<ExecutionStatus>{
+          ExecutionStatus.completed,
+          ExecutionStatus.skipped,
+          ExecutionStatus.failed,
+        }.contains(command.status)) {
+      throw const StrategyLoopFailure(StrategyLoopFailureCode.invalidCommand);
+    }
+    final projections = await _profileProjections(command.profileId);
+    final strategy = projections['strategy:${command.strategyRef.id.value}'];
+    final actions = strategy?.attributes['actions'];
+    if (strategy == null ||
+        strategy.state != 'active' ||
+        strategy.revision != command.strategyRef.revision ||
+        actions is! List ||
+        !actions.any((action) =>
+            action is Map && action['id'] == command.actionId.value)) {
+      throw const StrategyLoopFailure(StrategyLoopFailureCode.invalidCommand);
+    }
+    final executionId = EntityId(_ids.nextId('execution'));
+    final outcomeId = EntityId(_ids.nextId('outcome'));
+    final executionEventId = _ids.nextId('event');
+    final outcomeEventId = _ids.nextId('event');
+    final executionRef = ObjectRef(
+      type: 'execution',
+      id: executionId,
+      revision: Revision(1),
+    );
+    final feedback = switch (command.status) {
+      ExecutionStatus.completed => '用户反馈：这一步已完成。',
+      ExecutionStatus.skipped => '用户反馈：这次没有执行这一步。',
+      _ => '用户反馈：这一步未完成。',
+    };
+    final note = command.note.trim();
+    await _eventStore.appendAll(<EventEnvelope>[
+      _event(
+        id: executionEventId,
+        type: EventTypes.executionRecorded,
+        command: command,
+        subjects: <ObjectRef>[ObjectRef(type: 'execution', id: executionId)],
+        sources: <ObjectRef>[command.strategyRef],
+        payload: <String, Object?>{
+          'expected_revision': 0,
+          'strategy_ref': command.strategyRef.toJson(),
+          'action_id': command.actionId.value,
+          'status': command.status.name,
+        },
+      ),
+      _event(
+        id: outcomeEventId,
+        type: EventTypes.outcomeRecorded,
+        command: command,
+        subjects: <ObjectRef>[ObjectRef(type: 'outcome', id: outcomeId)],
+        sources: <ObjectRef>[executionRef],
+        causationId: executionEventId,
+        payload: <String, Object?>{
+          'expected_revision': 0,
+          'execution_ref': executionRef.toJson(),
+          'observation': note.isEmpty ? feedback : '$feedback 补充：$note',
+          'valence': OutcomeValence.neutral.name,
+          'metrics': const <String, num>{},
+          'evidence_refs': const <Object?>[],
+        },
+      ),
+    ]);
+    return StrategyFeedbackResult(
+      executionId: executionId,
+      outcomeId: outcomeId,
+      eventIds: <String>[executionEventId, outcomeEventId],
+    );
+  }
+
   Future<StrategyLoopResult> recordOutcome(
     RecordStrategyOutcomeCommand command,
   ) async {
@@ -271,6 +577,51 @@ final class StrategyLoopUseCase {
     if (command.sensitivity == Sensitivity.d4) {
       throw const StrategyLoopFailure(StrategyLoopFailureCode.d4Forbidden);
     }
+  }
+
+  Future<void> _requireAcceptedReview(
+    EntityId profileId,
+    ObjectRef parent,
+  ) async {
+    final projections = await _profileProjections(profileId);
+    final accepted = projections.values.any((projection) {
+      final ref = projection.attributes['strategy_ref'];
+      return projection.objectType == 'review' &&
+          projection.state == 'accepted' &&
+          ref is Map &&
+          ref['type'] == parent.type &&
+          ref['id'] == parent.id.value &&
+          ref['revision'] == parent.revision!.value;
+    });
+    if (!accepted) {
+      throw const StrategyLoopFailure(
+        StrategyLoopFailureCode.acceptedReviewRequired,
+      );
+    }
+  }
+
+  Future<Map<String, ObjectProjection>> _profileProjections(
+    EntityId profileId,
+  ) async {
+    final events = _eventStore is CompleteProfileHistoryReader
+        ? await (_eventStore as CompleteProfileHistoryReader)
+            .readCompleteProfileHistory(profileId)
+        : await _eventStore.readBySubject(
+            ObjectRef(type: 'profile', id: profileId),
+          );
+    var projections = <String, ObjectProjection>{};
+    var seen = <String>{};
+    for (final event in events) {
+      final reduction = reduceCore(
+        projections: projections,
+        seenEventIds: seen,
+        event: event,
+      );
+      if (reduction.disposition != ReductionDisposition.applied) continue;
+      projections = Map<String, ObjectProjection>.of(reduction.projections);
+      seen = Set<String>.of(reduction.seenEventIds);
+    }
+    return projections;
   }
 
   void _requirePinned(Iterable<ObjectRef> refs) {

@@ -15,6 +15,9 @@ import 'package:personal_os_security_api/security_api.dart';
 import 'package:personal_os_storage_api/storage_api.dart';
 import 'package:personal_os_source_api/source_api.dart';
 
+import '../agent_interop/agent_reply_inbox.dart';
+import '../agent_interop/automatic_agent_gateway.dart';
+import '../controller/automatic_agent_controller.dart';
 import '../controller/agent_access_controller.dart';
 import '../controller/app_controller.dart';
 import '../controller/encrypted_event_backup_controller.dart';
@@ -27,7 +30,7 @@ import 'agent_access_event_store.dart';
 import 'native_sqlcipher_event_store.dart';
 import 'native_sqlcipher_session_coordinator.dart';
 
-enum AppExperienceMode { syntheticDemo, secureVault }
+enum AppExperienceMode { syntheticDemo, secureVault, localAgent }
 
 /// Replace this composition root with encrypted persistence, keystore-backed
 /// unlock, and a real model adapter. Widgets never reach those adapters.
@@ -39,6 +42,8 @@ final class AppComposition {
     required this.agentAccessController,
     required this.eventStore,
     required this.mode,
+    required this.replyInbox,
+    this.automaticAgent,
   });
 
   final AppController controller;
@@ -47,12 +52,18 @@ final class AppComposition {
   final AgentAccessController agentAccessController;
   final EventStore eventStore;
   final AppExperienceMode mode;
+  final AgentReplyInboxController replyInbox;
+  final AutomaticAgentController? automaticAgent;
 
-  factory AppComposition.inMemoryDemo({EventStore? eventStore}) {
+  factory AppComposition.inMemoryDemo({
+    EventStore? eventStore,
+    AgentReplyInboxPort? replyInboxPort,
+  }) {
     final policyClock = _SystemPolicyClock();
     return _build(
       eventStore: eventStore ?? InMemoryEventStore(),
       mode: AppExperienceMode.syntheticDemo,
+      replyInboxPort: replyInboxPort ?? const NoopAgentReplyInboxPort(),
       initialGrants: <ConsentGrant>[
         _demoAppearanceConsent(policyClock.now()),
       ],
@@ -87,6 +98,7 @@ final class AppComposition {
       vaultSession: DefaultVaultSession(const _UnavailableSecureUnlockPort()),
       secureVault: const _UnavailableSecureVaultPort(),
       modelGateway: const _UnavailableAppearanceAnalysisGateway(),
+      replyInboxPort: const NoopAgentReplyInboxPort(),
     );
   }
 
@@ -96,6 +108,7 @@ final class AppComposition {
     MethodChannel? channel,
     MethodChannel? modelChannel,
     MethodChannel? backupChannel,
+    AgentReplyInboxPort? replyInboxPort,
   }) {
     final bridge =
         securityBridge ?? AndroidPlatformSecurityBridge(channel: channel);
@@ -120,8 +133,20 @@ final class AppComposition {
       backupPort: MethodChannelEncryptedEventBackupPort(
         channel: backupChannel,
       ),
+      replyInboxPort:
+          replyInboxPort ?? const MethodChannelAgentReplyInboxPort(),
     );
   }
+
+  factory AppComposition.localAgent(
+          {required AutomaticAgentGateway gateway,
+          required EventStore eventStore}) =>
+      _build(
+        eventStore: eventStore,
+        mode: AppExperienceMode.localAgent,
+        automaticGateway: gateway,
+        modelGateway: const _UnavailableAppearanceAnalysisGateway(),
+      );
 
   static AppComposition _build({
     required EventStore eventStore,
@@ -134,6 +159,8 @@ final class AppComposition {
     SourceBlobIngestionPort? sourceBlobIngestion,
     AppearanceAnalysisGateway? modelGateway,
     EncryptedEventBackupPort? backupPort,
+    AgentReplyInboxPort? replyInboxPort,
+    AutomaticAgentGateway? automaticGateway,
   }) {
     final clock = _SystemClock();
     final policyClock = _SystemPolicyClock();
@@ -188,6 +215,7 @@ final class AppComposition {
     );
     late final AppController controller;
     late final AgentAccessController agentAccessController;
+    late final AgentReplyInboxController replyInbox;
     final agentEventStore = AgentAccessEventStore(
       inner: eventStore,
       isAuthorized: () =>
@@ -231,6 +259,10 @@ final class AppComposition {
       restoreQuery: StrategySessionQueryHandler(eventStore),
       user: userActor,
     );
+    final automaticAgent = automaticGateway == null
+        ? null
+        : AutomaticAgentController(
+            strategy: strategyController, gateway: automaticGateway);
     late final EncryptedEventBackupController backupController;
     controller = AppController(
       analyzeAppearance: useCase,
@@ -263,19 +295,24 @@ final class AppComposition {
           resolvedModelGateway is AppearanceModelCapabilityGateway
               ? resolvedModelGateway as AppearanceModelCapabilityGateway
               : null,
-      modelCredentials:
-          resolvedModelGateway is AppearanceModelCredentialGateway
-              ? resolvedModelGateway as AppearanceModelCredentialGateway
-              : null,
+      modelCredentials: resolvedModelGateway is AppearanceModelCredentialGateway
+          ? resolvedModelGateway as AppearanceModelCredentialGateway
+          : null,
       actor: userActor,
       onVaultLocked: () {
+        automaticAgent?.reset();
         agentAccessController.stop();
         strategyController.reset();
         backupController.reset();
+        replyInbox.clearForVaultLock();
       },
       vaultSession: vaultSession,
       secureVault: secureVault,
       sessionCoordinator: sessionCoordinator,
+    );
+    replyInbox = AgentReplyInboxController(
+      port: replyInboxPort ?? const NoopAgentReplyInboxPort(),
+      isVaultUnlocked: () => controller.vaultUnlocked,
     );
     backupController = EncryptedEventBackupController(
       eventStore: eventStore,
@@ -291,6 +328,8 @@ final class AppComposition {
       backupController: backupController,
       agentAccessController: agentAccessController,
       controller: controller,
+      replyInbox: replyInbox,
+      automaticAgent: automaticAgent,
     );
   }
 }
@@ -345,7 +384,8 @@ final class _UnavailableAppearanceAnalysisGateway
   const _UnavailableAppearanceAnalysisGateway();
 
   @override
-  Future<AppearanceAnalysisResult> analyze(AppearanceAnalysisInput input) async {
+  Future<AppearanceAnalysisResult> analyze(
+      AppearanceAnalysisInput input) async {
     throw AppearanceModelGatewayFailure(
       AppearanceModelGatewayFailureCode.adapterUnavailable,
     );
@@ -385,7 +425,8 @@ ConsentGrant _demoAppearanceConsent(DateTime now) => ConsentGrant(
     );
 
 final class _RuntimeIds implements IdGenerator {
-  _RuntimeIds() : _bootNonce = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+  _RuntimeIds()
+      : _bootNonce = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
 
   final String _bootNonce;
   int _next = 0;
