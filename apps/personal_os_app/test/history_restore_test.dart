@@ -125,6 +125,7 @@ void main() {
     expect(h.writes, 0);
     expect(find.textContaining('private malformed'), findsNothing);
     expect(find.textContaining('历史未写入'), findsOneWidget);
+    expect(find.textContaining('history.invalid_json'), findsOneWidget);
   });
 
   testWidgets(

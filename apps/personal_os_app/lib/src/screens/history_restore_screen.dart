@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:personal_os_events/events.dart';
 import '../agent_interop/automatic_agent_gateway.dart';
 import '../agent_interop/history_file_picker.dart';
 import '../agent_interop/web_history_restore.dart';
@@ -61,6 +62,16 @@ final class _HistoryRestoreScreenState extends State<HistoryRestoreScreen> {
         setState(() {
           _empty = false;
           _message = '网关状态已变化或暂不可用，请重新打开检查；历史未写入。';
+        });
+      }
+    } on WebHistoryException catch (error) {
+      final detail = error.eventIndex == null
+          ? error.code
+          : '${error.code}@${error.eventIndex! + 1}';
+      if (mounted) {
+        setState(() {
+          _message = '文件无法通过校验：请检查格式、大小及事件版本顺序。历史未写入。'
+              '（错误码 $detail）';
         });
       }
     } on Object {
