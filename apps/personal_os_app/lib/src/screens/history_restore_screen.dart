@@ -57,11 +57,12 @@ final class _HistoryRestoreScreenState extends State<HistoryRestoreScreen> {
       final prepared = await _restore.prepare(source);
       if (mounted) setState(() => _prepared = prepared);
     } on AgentGatewayException {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _empty = false;
           _message = '网关状态已变化或暂不可用，请重新打开检查；历史未写入。';
         });
+      }
     } on Object {
       if (mounted) setState(() => _message = '文件无法通过校验：请检查格式、大小及事件版本顺序。历史未写入。');
     } finally {
@@ -79,13 +80,14 @@ final class _HistoryRestoreScreenState extends State<HistoryRestoreScreen> {
     });
     try {
       await _restore.restore(prepared);
-      if (mounted)
+      if (mounted) {
         setState(() {
           _restored = true;
           _prepared = null;
         });
+      }
     } on AgentGatewayException catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _prepared = null;
           _empty = false;
@@ -93,13 +95,15 @@ final class _HistoryRestoreScreenState extends State<HistoryRestoreScreen> {
               ? '网关已有历史、修订号已变化或正在写入，恢复已拒绝。请重新打开检查。'
               : '未能确认恢复结果，请先重新打开应用核对；不要重复导入。';
         });
+      }
     } on Object {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _prepared = null;
           _empty = false;
           _message = '未能确认恢复结果，请先重新打开应用核对；不要重复导入。';
         });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
