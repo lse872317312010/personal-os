@@ -2,9 +2,7 @@
 // import so native widget tests never depend on it.
 // ignore_for_file: deprecated_member_use, avoid_web_libraries_in_flutter
 import 'dart:async';
-import 'dart:convert';
 import 'dart:html' as html;
-import 'dart:typed_data';
 
 import 'package:personal_os_events/events.dart';
 
@@ -25,15 +23,16 @@ Future<String?> pickHistoryFile() async {
         throw const WebHistoryException('history.file_too_large');
       }
       final reader = html.FileReader();
-      reader.readAsArrayBuffer(file);
+      reader.readAsText(file, 'utf-8');
       await reader.onLoadEnd.first;
-      if (reader.error != null || reader.result is! ByteBuffer) {
+      if (reader.error != null || reader.result is! String) {
         throw const WebHistoryException('history.file_unavailable');
       }
       if (!result.isCompleted) {
-        result.complete(
-            utf8.decode((reader.result! as ByteBuffer).asUint8List()));
+        result.complete(reader.result! as String);
       }
+    } on WebHistoryException catch (error) {
+      if (!result.isCompleted) result.completeError(error);
     } on Object {
       if (!result.isCompleted) {
         result.completeError(const WebHistoryException('history.file_invalid'));
