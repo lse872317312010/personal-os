@@ -201,7 +201,8 @@ final class _Harness {
               200);
         }
         if (request.url.path == '/api/history' && request.method == 'GET') {
-          return http.Response(jsonEncode(history), 200);
+          return http.Response(jsonEncode(history), 200,
+              headers: {'content-type': 'application/json; charset=utf-8'});
         }
         if (request.url.path == '/api/history' && request.method == 'POST') {
           expect(request.headers['X-Personal-OS-CSRF'], 'fixture-nonce');
