@@ -94,8 +94,7 @@ class MainActivity : FlutterFragmentActivity() {
             openDocument = backupOpenDocumentLauncher,
             isVaultActive = {
                 try {
-                    vault.currentSessionId()
-                    true
+                    vault.currentSessionId() != null
                 } catch (_: Throwable) {
                     false
                 }
@@ -164,8 +163,7 @@ class MainActivity : FlutterFragmentActivity() {
             },
             isVaultActive = {
                 try {
-                    vault.currentSessionId()
-                    true
+                    vault.currentSessionId() != null
                 } catch (_: Throwable) {
                     false
                 }
