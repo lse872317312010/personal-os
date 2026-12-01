@@ -53,6 +53,35 @@ final class SubmitStrategyProposalCommand extends StrategyLoopCommand {
 
 enum ProposalDecision { accept, reject }
 
+final class UpdatePersonalContextCommand extends StrategyLoopCommand {
+  UpdatePersonalContextCommand({
+    required super.actor,
+    required super.profileId,
+    required super.correlationId,
+    required this.goalRef,
+    required this.goal,
+    required this.currentState,
+    this.currentStateRef,
+    this.successCriteria,
+    this.constraintRef,
+    this.constraints,
+    super.sensitivity,
+    super.consentRefs,
+  });
+
+  final ObjectRef goalRef;
+  final ObjectRef? currentStateRef;
+  final String goal;
+  final String currentState;
+
+  /// Null preserves the current criteria; an empty value clears them.
+  final String? successCriteria;
+  final ObjectRef? constraintRef;
+
+  /// Null preserves constraints; an empty value archives the current one.
+  final String? constraints;
+}
+
 final class RecordPersonalContextCommand extends StrategyLoopCommand {
   RecordPersonalContextCommand({
     required super.actor,
@@ -145,4 +174,24 @@ final class RecordStrategyOutcomeCommand extends StrategyLoopCommand {
   final OutcomeValence valence;
   final Map<String, num> metrics;
   final List<ObjectRef> evidenceRefs;
+}
+
+/// Explicit user feedback, saved as one execution/outcome transaction.
+final class RecordStrategyFeedbackCommand extends StrategyLoopCommand {
+  RecordStrategyFeedbackCommand({
+    required super.actor,
+    required super.profileId,
+    required super.correlationId,
+    required this.strategyRef,
+    required this.actionId,
+    required this.status,
+    this.note = '',
+    super.sensitivity,
+    super.consentRefs,
+  });
+
+  final ObjectRef strategyRef;
+  final EntityId actionId;
+  final ExecutionStatus status;
+  final String note;
 }

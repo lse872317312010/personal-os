@@ -29,6 +29,15 @@
 - active 前必须有 success_criteria 与 time_horizon；
 - replaced 必须引用 successor Goal；
 - achieved 只能由用户确认或满足已确认的确定性规则触发。
+- draft/active/paused 可以接受用户的 `goal.revised`；状态不变、revision 增加，terminal 目标不接受该编辑。`personal_asset.revised` 只接受 active 个人事实的用户修订。
+
+## Constraint
+
+`none → recorded → archived`
+
+- 用户可通过 `constraint.revised` 修订已记录约束；状态保持 `recorded`，revision 增加；
+- 清空或撤销当前约束使用 `constraint.archived`，保留历史内容但退出当前约束集合；
+- 修订和归档都必须引用固定 revision 并检查所属 profile。
 
 ## Plan
 
@@ -64,4 +73,3 @@
 - accepted 后才能将 model.revision.proposed 转为 accepted；
 - rejected 保留历史但不得修改当前模型；
 - 自动 Actor 可创建 draft，不能代替用户进入 accepted。
-

@@ -90,15 +90,67 @@ final class StrategyLoopController extends ChangeNotifier {
   String? get executionId => _executionId?.value;
   String? get outcomeId => _outcomeId?.value;
   String? get contextBundle => _contextBundle;
-  String? get personalGoal {
-    for (final record in contextRecords) {
-      if ((record['ref'] as Map?)?['type'] != 'goal') continue;
-      final data = record['data'] as Map?;
-      final title = data?['title'] ?? data?['statement'];
-      if (title is String && title.isNotEmpty) return title;
+  Map<String, Object?>? get personalGoalRecord {
+    final goals = contextRecords
+        .where((record) => (record['ref'] as Map?)?['type'] == 'goal');
+    for (final record in goals) {
+      if ((record['data'] as Map?)?['state'] == 'active') return record;
     }
-    return _savedGoal;
+    return goals.firstOrNull;
   }
+
+  String? get personalGoal {
+    final data = personalGoalRecord?['data'] as Map?;
+    return (data?['title'] ?? data?['statement']) as String? ?? _savedGoal;
+  }
+
+  String get personalSuccessCriteria {
+    final criteria =
+        (personalGoalRecord?['data'] as Map?)?['success_criteria'] as List?;
+    return criteria?.whereType<String>().join('\n') ?? '';
+  }
+
+  Map<String, Object?>? get personalCurrentStateRecord {
+    final goalId = (personalGoalRecord?['ref'] as Map?)?['id'];
+    Map<String, Object?>? legacy;
+    for (final record in contextRecords) {
+      if ((record['ref'] as Map?)?['type'] != 'personal_asset') continue;
+      final data = record['data'] as Map;
+      if (data['state'] != 'active' ||
+          data['source'] != 'user_input' ||
+          data['title'] != '当前情况') {
+        continue;
+      }
+      final ref = data['goal_ref'];
+      if (ref is Map && ref['id'] == goalId) return record;
+      if (ref == null) legacy ??= record;
+    }
+    return legacy;
+  }
+
+  String get personalCurrentState =>
+      (personalCurrentStateRecord?['data'] as Map?)?['content'] as String? ??
+      '';
+
+  Map<String, Object?>? get personalConstraintRecord {
+    final goalId = (personalGoalRecord?['ref'] as Map?)?['id'];
+    final activeGoals = contextRecords.where((record) =>
+        (record['ref'] as Map?)?['type'] == 'goal' &&
+        (record['data'] as Map?)?['state'] == 'active');
+    Map<String, Object?>? legacy;
+    for (final record in contextRecords) {
+      if ((record['ref'] as Map?)?['type'] != 'constraint') continue;
+      final data = record['data'] as Map;
+      if (data['state'] != 'recorded' || data['title'] != '执行约束') continue;
+      final goal = data['goal_ref'];
+      if (goal is Map && goal['id'] == goalId) return record;
+      if (goal == null) legacy = record;
+    }
+    return activeGoals.length == 1 ? legacy : null;
+  }
+
+  String get personalConstraints =>
+      (personalConstraintRecord?['data'] as Map?)?['content'] as String? ?? '';
 
   List<Map<String, Object?>> get contextRecords {
     final bundle = _contextBundle;
@@ -167,6 +219,55 @@ final class StrategyLoopController extends ChangeNotifier {
     }
   }
 
+  Future<void> updatePersonalContext({
+    required String goal,
+    required String currentState,
+    String? successCriteria,
+    String? constraints,
+  }) async {
+    final goalRecord = personalGoalRecord;
+    if (goalRecord == null) {
+      await savePersonalContext(
+        goal: goal,
+        successCriteria: successCriteria ?? '',
+        currentState: currentState,
+        constraints: constraints ?? '',
+      );
+      return;
+    }
+    final stateRecord = personalCurrentStateRecord;
+    await _run((isCurrent) async {
+      await _strategyLoop.updatePersonalContext(
+        UpdatePersonalContextCommand(
+          actor: _user,
+          profileId: _profileId,
+          correlationId: _correlation('personal-context-update'),
+          goalRef: ObjectRef.fromJson(
+            Map<String, Object?>.from(goalRecord['ref'] as Map),
+          ),
+          currentStateRef: stateRecord == null
+              ? null
+              : ObjectRef.fromJson(
+                  Map<String, Object?>.from(stateRecord['ref'] as Map),
+                ),
+          goal: goal,
+          currentState: currentState,
+          successCriteria: successCriteria,
+          constraintRef: constraints == null || personalConstraintRecord == null
+              ? null
+              : ObjectRef.fromJson(Map<String, Object?>.from(
+                  personalConstraintRecord!['ref'] as Map,
+                )),
+          constraints: constraints,
+        ),
+      );
+      if (!isCurrent()) return 'stale';
+      _savedGoal = goal.trim();
+      return 'personal_context_updated';
+    });
+    if (_status == StrategyUiStatus.ready && hasSession) await exportContext();
+  }
+
   Future<void> bootstrap() async {
     final query = _restoreQuery;
     if (query == null || _bootstrapped || _disposed) return;
@@ -187,7 +288,10 @@ final class StrategyLoopController extends ChangeNotifier {
     _strategyRevision = view.strategyRevision;
     _strategyState = view.strategyState;
     _strategyActions = List<StrategySessionAction>.unmodifiable(view.actions);
-    _selectedActionId = _defaultActionSelection(_strategyActions);
+    _selectedActionId =
+        _strategyActions.any((action) => action.id == view.executionActionId)
+            ? view.executionActionId
+            : _defaultActionSelection(_strategyActions);
     _executionId = view.executionId;
     _outcomeId = view.outcomeId;
     _contextBundle = null;
@@ -675,6 +779,44 @@ final class StrategyLoopController extends ChangeNotifier {
       _executionId = result.objectId;
       _outcomeId = null;
       return 'execution_recorded';
+    });
+  }
+
+  Future<void> recordFeedback({
+    required ExecutionStatus executionStatus,
+    String note = '',
+  }) async {
+    final strategyId = _strategyId;
+    final action = selectedAction ?? _strategyActions.firstOrNull;
+    if (strategyId == null ||
+        _strategyState != 'active' ||
+        action == null ||
+        _executionId != null ||
+        _outcomeId != null) {
+      _fail('strategy.feedback_not_available');
+      return;
+    }
+    await _run((isCurrent) async {
+      final result = await _strategyLoop.recordFeedback(
+        RecordStrategyFeedbackCommand(
+          actor: _user,
+          profileId: _profileId,
+          correlationId: _correlation('feedback'),
+          strategyRef: ObjectRef(
+            type: 'strategy',
+            id: strategyId,
+            revision: Revision(_strategyRevision),
+          ),
+          actionId: EntityId(action.id),
+          status: executionStatus,
+          note: note,
+        ),
+      );
+      if (!isCurrent()) return 'stale';
+      _selectedActionId = action.id;
+      _executionId = result.executionId;
+      _outcomeId = result.outcomeId;
+      return 'feedback_recorded';
     });
   }
 
