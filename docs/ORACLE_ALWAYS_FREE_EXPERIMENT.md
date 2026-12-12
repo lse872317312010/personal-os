@@ -102,11 +102,17 @@ Node 网关保持监听 `127.0.0.1:8787`；**不开放 OCI 的 8787 入站规则
 
 若已经下载完整实验包，解压后直接跳到“云实例上运行”，无需此准备步骤。
 
-更新 `tool/oracle/web-candidate.json` 的 PR 会在原生 Arm64 检查后下载并校验固定的 Web ZIP，
-打包指定提交，解压后逐项比对。合入主线后可从 [Oracle private gateway](https://github.com/lse872317312010/personal-os/actions/workflows/oracle-experiment.yml)
+更新 `tool/oracle/web-candidate.json` 或 `tool/oracle/test-container.py` 时，
+Arm64 作业先核对固定的 Web ZIP 并打包。它将解压后的副本与同一提交和 ZIP
+重新生成的目录比较，再用这个副本启动隔离容器。首次启动和镜像回滚后，测试从
+回环地址读取首页及全部网页文件，逐个比对 SHA-256。中间的模拟升级还要读到
+不同的首页。测试只改临时副本，全程使用合成历史和空白登录卷，不调用模型。
+HTTP 字节核对不覆盖浏览器渲染或真实 OCI 访问。
+
+合入主线后可从 [Oracle private gateway](https://github.com/lse872317312010/personal-os/actions/workflows/oracle-experiment.yml)
 对应的成功运行下载 `personal-os-oracle-experiment`，解压得到 tar.gz 和校验文件。
 也可在主线手动运行同一工作流重新打包。原始 Web 产物过期后须改用新验证过的候选，
-不自动回退到其他版本。仅修改网关时，常规 CI 不重新下载旧产物。
+不自动回退到其他版本。仅修改网关时，容器继续使用测试网页，不重新下载旧产物。
 
 需要单独准备目录时，下载 Web CI #239 的 [personal-os-agent-web ZIP](https://github.com/lse872317312010/personal-os/actions/runs/48974768040/artifacts/16616851887)，
 保存为 `personal-os-agent-web-46f050a.zip`。在包含本次打包脚本的分支中执行下方命令。
