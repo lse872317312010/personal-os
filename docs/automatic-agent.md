@@ -54,8 +54,10 @@ started directly by Node. A CI Ubuntu runner does not imply a maintained Linux
 edition. Windows core regression is manual-only during this phase.
 
 The browser smoke configures an HTTP Agent using the actual connection form,
-reloads the saved connection, checks its response, saves a goal and completes
-plan -> explicit feedback -> review -> next plan. It then recovers a failed
+reloads the saved connection and checks its response. On desktop it disables
+automatic generation, verifies zero inference on goal save and reload, requests
+one plan and re-enables automation. The phone keeps automatic generation on.
+Both exercise explicit feedback, review and next-plan recovery after a failed
 request by reloading. Screenshots are retained for visual checks. There is no
 desktop launcher in this validation path. Inference uses a disposable fixture,
 so live GPT authorization and inference remain separate acceptance work.

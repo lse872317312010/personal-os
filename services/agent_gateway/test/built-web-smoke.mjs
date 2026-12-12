@@ -268,6 +268,16 @@ try {
     await call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: viewport.width / 2, y: 500, deltaX: 0, deltaY: -1600 });
     await delay(300);
   };
+  const waitForButton = async label => {
+    for (let attempt = 0; attempt < 80; attempt++) {
+      await call('Runtime.evaluate', { expression: "document.querySelector('flt-semantics-placeholder')?.click()" });
+      const ax = await call('Accessibility.getFullAXTree');
+      if (ax.nodes.some(n => n.role?.value === 'button' && n.name?.value === label
+        && !(n.properties || []).some(p => p.name === 'disabled' && p.value?.value === true))) return;
+      await delay(100);
+    }
+    assert.fail(`Expected an enabled button: ${label}`);
+  };
   const manualFirstPlan = viewportName === 'desktop';
   const toggleAutomation = async enabled => {
     await clickButton('自动生成计划与复盘', { roles: ['switch', 'checkbox', 'button'] });
@@ -294,30 +304,27 @@ try {
     assert.equal(aiHttpCount(), beforeManualPlan, 'Saving a goal in manual mode requested AI');
     assert.equal(checks.length, 1);
     await call('Page.reload', { ignoreCache: true });
-    let manualReady = false;
-    for (let attempt = 0; attempt < 60 && !manualReady; attempt++) {
-      await call('Runtime.evaluate', { expression: "document.querySelector('flt-semantics-placeholder')?.click()" });
-      const ax = await call('Accessibility.getFullAXTree');
-      manualReady = ax.nodes.some(n => n.role?.value === 'button'
-        && n.name?.value === '生成行动计划'
-        && !(n.properties || []).some(p => p.name === 'disabled' && p.value?.value === true));
-      if (!manualReady) await delay(100);
-    }
-    assert.ok(manualReady, 'Manual plan button was unavailable after reopening the goal');
+    await waitForButton('生成行动计划');
     assert.equal(aiHttpCount(), beforeManualPlan, 'Reopening a goal in manual mode requested AI');
     assert.equal(checks.length, 1);
     await clickButton('生成行动计划');
-    for (let attempt = 0; attempt < 50 && checks.length < 2; attempt++) await delay(100);
+  } else {
+    await clickButton('保存并生成行动计划');
+  }
+  // Wait for the imported proposal and the action card's scroll animation.
+  // The fixture may receive a request before Chrome delivers its network event.
+  await waitForButton('就按这个计划开始');
+  await scrollToTop();
+  if (manualFirstPlan) {
     assert.deepEqual(checks.map(request => request.stage), ['proposal', 'proposal']);
     assert.equal(aiHttpCount(), beforeManualPlan + 1, 'Explicit generation should request AI once');
     await clickButton('使用 CI 测试模型', { expand: true });
     await toggleAutomation(true);
     await scrollToTop();
     console.log('Compiled desktop verified manual goal save and reload made no AI requests before explicit plan generation.');
-  } else {
-    await clickButton('保存并生成行动计划');
   }
   await clickButton('就按这个计划开始');
+  await waitForButton('这次没做');
   await delay(250);
   const feedbackScreenshot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(screenshotPath('feedback'), Buffer.from(feedbackScreenshot.data, 'base64'));

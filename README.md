@@ -34,7 +34,7 @@ Personal OS 自己保存、校验和恢复个人资料与行动历史。需要�
 → 目标与约束  
 → 外部Agent提出Strategy  
 → 用户接受Plan  
-→ 用户执行并反馈
+→ 用户执行并反馈<br>
 → 保存Execution、Outcome和Feedback  
 → Agent生成Review  
 → 创建Strategy新版本。
@@ -47,8 +47,8 @@ Personal OS 自己保存、校验和恢复个人资料与行动历史。需要�
 - Redmi Turbo是首个Primary Vault和dogfood设备；
 - Flutter UI + Dart-first core继续保留；
 - Android Vault 的权威边界继续适用；Web 网关的独立加密事件存储不冒充 Android Vault，也未实现两端同步；
-- 推理元交互完全交给外部Agent/Harness；
-- MCP是首选在线接口；
+- 外部 Agent/Harness 按授权提出建议，应用校验结果，用户决定是否接受；
+- Web 复用现有网关和协议。需要宿主发现工具时优先评估 MCP；
 - JSON/JSONL Context与Proposal Bundle是兼容和退出接口；
 - UI、MCP和文件导入共享同一Application API；
 - Agent可以维护资产、创建策略、计划和复盘，但不能篡改历史；
@@ -58,7 +58,7 @@ Personal OS 自己保存、校验和恢复个人资料与行动历史。需要�
 
 围绕一个真实Goal完成两轮策略迭代：
 
-1. Android建立PersonalAsset、Goal和Constraint；
+1. 用户建立个人资料、目标和约束；
 2. 外部Agent读取目标上下文；
 3. Agent写入Strategy v1和有限周期Plan；
 4. App监督执行并记录结果；
