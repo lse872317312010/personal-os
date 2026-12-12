@@ -32,7 +32,7 @@ export function createGateway({ auth, providers, connections = null, store, webR
       const url = new URL(request.url, origin);
       const provider = connections?.provider || providers;
       if (url.pathname === '/connect' && request.method === 'GET' && request.headers['sec-fetch-site'] !== 'cross-site' && (!request.headers.origin || request.headers.origin === origin)) {
-        const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>连接 Personal OS</title><style>body{font:17px system-ui;max-width:480px;margin:12vh auto;padding:24px;background:#f3f7f3;color:#123c32}button,select{font:inherit;padding:12px;border-radius:10px;width:100%;margin:12px 0}button{background:#123c32;color:white;border:0}a{color:#315c4c}</style><h1>连接你的 ChatGPT</h1><p>登录后，Personal OS 会自动发送当前目标、现状及相关行动历史，并接收行动计划和复盘。凭据保存在本机。</p><select id="account"><option value="">添加 ChatGPT 账号 / 工作区</option></select><button id="start">Continue with ChatGPT</button><p id="message"></p><a href="/">返回应用</a><script>const accounts=${JSON.stringify(auth.accounts).replace(/</g, '\\u003c')};for(const a of accounts){const o=document.createElement('option');o.value=a.id;o.textContent=a.label;document.querySelector('select').append(o)}document.querySelector('select').value=${JSON.stringify(auth.state.active || '')};document.querySelector('button').onclick=async()=>{document.querySelector('button').disabled=true;try{const r=await fetch('/api/auth/start',{method:'POST',headers:{'Content-Type':'application/json','X-Personal-OS':'1','X-Personal-OS-CSRF':'${csrf}'},body:JSON.stringify({account_id:document.querySelector('select').value||null})});const v=await r.json();if(!r.ok)throw Error();location.assign(v.url)}catch{document.querySelector('#message').textContent='连接暂不可用，请返回应用重试。';document.querySelector('button').disabled=false}}</script>`;
+        const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>连接 Personal OS</title><style>body{font:17px system-ui;max-width:480px;margin:12vh auto;padding:24px;background:#f3f7f3;color:#123c32}button,select{font:inherit;padding:12px;border-radius:10px;width:100%;margin:12px 0}button{background:#123c32;color:white;border:0}a{color:#315c4c}</style><h1>连接你的 ChatGPT</h1><p>生成计划或复盘时，Personal OS 会向所选 AI 发送当前目标、现状及相关行动历史。自动生成可在 AI 连接中关闭。凭据保存在网关。</p><select id="account"><option value="">添加 ChatGPT 账号 / 工作区</option></select><button id="start">Continue with ChatGPT</button><p id="message"></p><a href="/">返回应用</a><script>const accounts=${JSON.stringify(auth.accounts).replace(/</g, '\\u003c')};for(const a of accounts){const o=document.createElement('option');o.value=a.id;o.textContent=a.label;document.querySelector('select').append(o)}document.querySelector('select').value=${JSON.stringify(auth.state.active || '')};document.querySelector('button').onclick=async()=>{document.querySelector('button').disabled=true;try{const r=await fetch('/api/auth/start',{method:'POST',headers:{'Content-Type':'application/json','X-Personal-OS':'1','X-Personal-OS-CSRF':'${csrf}'},body:JSON.stringify({account_id:document.querySelector('select').value||null})});const v=await r.json();if(!r.ok)throw Error();location.assign(v.url)}catch{document.querySelector('#message').textContent='连接暂不可用，请返回应用重试。';document.querySelector('button').disabled=false}}</script>`;
         response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "frame-ancestors 'none'" }); response.end(html); return;
       }
       if (url.pathname === '/auth/callback' && request.method === 'GET') {
@@ -65,7 +65,7 @@ export function createGateway({ auth, providers, connections = null, store, webR
         if (url.pathname === '/api/agent/status' && request.method === 'GET') {
           const status = await provider.status?.(controller.signal);
           if (connections && provider !== connections.provider) throw new AgentError('connection_changed', 409);
-          send(response, 200, { provider: provider.id, connected: provider.connected, error: status?.error || null, csrf, account: provider.id === 'codex-cli' ? null : auth.account?.client_id || null, accounts: provider.id === 'codex-cli' ? [] : auth.accounts, connection_id: connections?.state.active || null, connection_revision: connections?.state.revision || null, connection_name: connections?.current.label || null, connections: connections?.summaries || [] }); return;
+          send(response, 200, { provider: provider.id, connected: provider.connected, error: status?.error || null, csrf, account: provider.id === 'codex-cli' ? null : auth.account?.client_id || null, accounts: provider.id === 'codex-cli' ? [] : auth.accounts, connection_id: connections?.state.active || null, connection_revision: connections?.state.revision || null, auto_generate: connections?.state.auto_generate ?? true, connection_name: connections?.current.label || null, connections: connections?.summaries || [] }); return;
         }
         if (url.pathname === '/api/agent/models' && request.method === 'GET') {
           if (connections && (url.searchParams.get('connection_id') !== connections.state.active || url.searchParams.get('connection_revision') !== connections.state.revision)) throw new AgentError('connection_changed', 409);
@@ -77,12 +77,17 @@ export function createGateway({ auth, providers, connections = null, store, webR
           if (!connections) throw new AgentError('connection_settings_unavailable', 503);
           send(response, 200, { active: connections.state.active, connections: connections.summaries }); return;
         }
-        if (['/api/agent/connections', '/api/agent/connections/select', '/api/agent/connections/remove'].includes(url.pathname) && request.method === 'POST') {
+        if (['/api/agent/connections', '/api/agent/connections/select', '/api/agent/connections/remove', '/api/agent/automation'].includes(url.pathname) && request.method === 'POST') {
           if (!connections) throw new AgentError('connection_settings_unavailable', 503);
           if (busy || authBusy || connectionWriting) throw new AgentError('agent_busy', 409);
           connectionWriting = true;
           try {
             const body = await jsonBody(request);
+            if (url.pathname === '/api/agent/automation') {
+              await connections.setAutomation(body);
+              send(response, 200, { auto_generate: connections.state.auto_generate, connection_revision: connections.state.revision });
+              return;
+            }
             if (url.pathname.endsWith('/select')) await connections.select(body.connection_id);
             else if (url.pathname.endsWith('/remove')) await connections.remove(body.connection_id);
             else await connections.save(body);
@@ -153,7 +158,10 @@ export function createGateway({ auth, providers, connections = null, store, webR
           busy = controller;
           const timeout = setTimeout(() => controller.abort(), checking ? 30_000 : 180_000);
           try {
-            const body = await jsonBody(request);
+            const { trigger, ...body } = await jsonBody(request);
+            if (!checking && connections?.state.auto_generate === false && trigger !== 'manual') {
+              throw new AgentError('auto_generation_disabled', 409);
+            }
             if (connections && (body.connection_id !== connections.state.active || body.connection_revision !== connections.state.revision)) throw new AgentError('connection_changed', 409);
             const status = await provider.status?.(controller.signal);
             if (!provider.connected) throw new AgentError(status?.error || 'sign_in_required', 401);

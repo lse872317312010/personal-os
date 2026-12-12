@@ -6,11 +6,33 @@ the user to copy prompts, paste replies, or import JSON. The model only proposes
 plans and reviews; acceptance, real execution and outcome reports remain human
 actions.
 
+## Choose when to request a model
+
+The Web connection card has an **自动生成计划与复盘** switch. New and
+upgraded gateways default to automatic generation. Turn it off before
+connecting or recording a goal to use manual generation. Save feedback,
+accept a review, switch providers or reopen a pending goal without triggering
+inference. Use the action card to request a plan, review or revision once.
+Enabling the switch alone does not submit a request. Status, model discovery
+and the explicit connection probe remain available in both modes.
+
+The switch is shared across the gateway's connections and persists in the
+protected connection store. History exports omit it. After restoring history
+on a new gateway, verify the destination's settings before connecting an AI.
+Update the Web client and gateway together. The status response exposes
+`auto_generate`. POST `/api/agent/automation` with that boolean and the
+current `connection_revision`. Use the returned revision for subsequent
+requests. Manual mode rejects missing or automatic triggers on
+`/api/agent/request` with HTTP 409. The gateway strips the client's
+`trigger` before forwarding. This is a coordination signal for trusted clients,
+not proof of a physical click. If a write is unconfirmed, this page pauses
+automation. Refresh the connection and retry disabling it if necessary.
+
 ## Edit saved context
 
 The goal, success criteria, current situation and execution constraints are
 filled from saved context on reload.
-First save still starts automatic planning when an AI is connected. Later saves
+In automatic mode, first save starts planning when an AI is connected. Later saves
 update the same goal and current fact by appending revisions, preserve the
 accepted action and do not trigger an extra model request. The next request or
 review uses the updated context. Unchanged saves append no events. Clearing the
@@ -73,7 +95,7 @@ account's current catalog. Sign-out revokes the renewable session and keeps
 the host/account registration for later sign-in. If revocation cannot be
 confirmed, the app says so and links to ChatGPT settings.
 
-Save a goal to generate a plan. Confirm the suggested plan to start. On the
+In automatic mode, save a goal to generate a plan. Confirm the suggested plan to start. On the
 action card, choose **完成了** or **这次没做**; the result/obstacle note is optional.
 That explicit user choice saves an execution and an outcome in one atomic
 append, then automatically requests the review. The outcome records only the
@@ -83,7 +105,7 @@ the app automatically requests the next plan.
 Repeated clicks do not create overlapping model requests. Failures preserve
 existing state and provide a retry. Incomplete output is never adopted.
 
-On reopening or reconnecting, the app automatically continues a saved goal
+On reopening or reconnecting, automatic mode continues a saved goal
 without a plan, saved feedback without a review, or an accepted review without
 the next plan. Saving a connection closes setup before continuing; choosing a
 different connection, account or model can also continue pending work. New
@@ -139,8 +161,8 @@ by default so the current action stays prominent.
 
 Expand the AI connection card and choose **接入其他 AI**. Select OpenAI-compatible
 Chat Completions, Responses API, or a custom HTTP Agent. Enter a display name,
-service URL, model ID and, if required, an API key. Save once; plans and reviews
-are then sent and received automatically. No environment variables or manual
+service URL, model ID and, if required, an API key. The saved connection
+honors the gateway's automatic generation setting. No environment variables or manual
 prompt/reply handoff are needed.
 
 Saved connections appear in a selector. Switching, editing or removing a

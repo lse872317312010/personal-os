@@ -2,7 +2,7 @@
 
 ## 1. 项目使命
 
-Personal OS 是一个 Android-first、Agent-agnostic 的个人策略资产与反馈闭环系统。
+Personal OS 是本地优先、可更换 Agent 的个人资产与行动反馈系统。产品设计遵循[项目宪法](../CONSTITUTION.md)，当前优先验证 Web 和用户自管网关，长期设备方向为 Android。
 
 系统保存个人已有资产、当前状态、目标、约束、历史策略、执行记录、确定性结果和主观反馈。Codex 或其他外部 Agent/Harness 通过标准接口读取这些上下文，负责分析、推理、提出策略、生成计划和完成复盘；Android App 不内置特定模型，也不自行构造推理结论。
 
@@ -33,7 +33,7 @@ Personal OS 负责：
 
 1. 保存个人资产、状态、目标和约束；
 2. 保存策略、计划、任务、执行、结果和复盘历史；
-3. 通过 Android App 监督实施并降低反馈记录成本；
+3. 通过行动页面监督实施并降低反馈记录成本；
 4. 维护时间、来源、版本、可信状态和引用关系；
 5. 为外部 Agent 提供稳定的 MCP 和可移植文件接口；
 6. 接受 Agent 对资产、策略和复盘的结构化写回；
@@ -49,7 +49,7 @@ Personal OS 不负责：
 
 ## 4. 当前范围
 
-MVP 只保留 Android，首个纵向领域采用外形优化或健身中的一个真实目标。
+Web 试用以同一真实目标的两轮行动为验证单位。Android 设备 MVP 的冻结范围和真机门槛单独保留。
 
 外部推理可以来自 Codex、Claude、Letta、自建 Harness 或其他兼容 Agent。MVP 不要求同时支持所有客户端，但内部协议不得绑定某个厂商。
 
@@ -59,7 +59,7 @@ MVP 只保留 Android，首个纵向领域采用外形优化或健身中的一�
 
 MVP 至少完成两轮同一目标的策略迭代：
 
-1. 用户在 Android 建立资产、目标和约束；
+1. 用户建立资产、目标和约束；
 2. 外部 Agent 通过 MCP 或兼容交换格式读取上下文；
 3. Agent 写入结构化策略和有限周期计划；
 4. 用户在 App 中接受、修改并执行；
@@ -73,7 +73,8 @@ MVP 至少完成两轮同一目标的策略迭代：
 
 - README：项目入口、当前状态和近期目标；
 - PROJECT_CHARTER：长期使命与产品边界；
-- MVP_SCOPE：当前冻结范围；
+- CONSTITUTION：能力选择、Agent 介入、证据与变更规则；
+- MVP_SCOPE：Android 设备 MVP 的冻结范围；
 - REQUIREMENTS：功能与非功能需求；
 - USE_CASES：端到端交互；
 - ACCEPTANCE_CRITERIA：MVP 验收；
@@ -83,9 +84,11 @@ MVP 至少完成两轮同一目标的策略迭代：
 - CHANGELOG：基线实质变化；
 - GitHub Issues：独立的验证与执行事项。
 
-## 7. 当前决策
+## 7. 执行顺序与历史决策
 
-截至 2026-09-15：
+2026-12-12 采用[决策 0020](decisions/0020-intent-and-agent-boundaries.md)。[决策 0019](decisions/0019-web-validation-only.md) 与[路线图](ROADMAP.md)确定 Web 验证优先级。Web 网关与 Android Vault 各自保存所在环境的历史，跨端同步后排。
+
+2026-09-15 的 Android 设备基线保留如下。
 
 - MVP 只保留 Android；
 - Android 是个人资产、策略历史和反馈结果的权威端；

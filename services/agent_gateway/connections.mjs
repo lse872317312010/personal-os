@@ -20,13 +20,14 @@ export class AgentConnections {
     const saved = await this.store.read('connections');
     if (saved) {
       if (saved.version !== 1 || typeof saved.revision !== 'string' || !Array.isArray(saved.entries) || !saved.entries.some(e => e.id === saved.active) || !saved.entries.some(e => e.id === 'chatgpt')) throw new AgentError('invalid_connection_store', 503);
-      this.state = saved;
+      if (Object.hasOwn(saved, 'auto_generate') && typeof saved.auto_generate !== 'boolean') throw new AgentError('invalid_connection_store', 503);
+      this.state = { auto_generate: true, ...saved };
       if (this.initial.kind === 'codex-cli' && !saved.entries.some(e => e.config.kind === 'codex-cli')) {
-        this.state = { ...saved, revision: randomUUID(), entries: [...saved.entries, { id: randomUUID(), label: 'Codex · ChatGPT 订阅', config: this.normalize({ kind: 'codex-cli', model: this.initial.model }) }] };
+        this.state = { ...this.state, revision: randomUUID(), entries: [...saved.entries, { id: randomUUID(), label: 'Codex · ChatGPT 订阅', config: this.normalize({ kind: 'codex-cli', model: this.initial.model }) }] };
         await this.store.write('connections', this.state);
       }
     } else {
-      this.state = { version: 1, revision: randomUUID(), active: 'chatgpt', entries: [defaultConnection()] };
+      this.state = { version: 1, revision: randomUUID(), active: 'chatgpt', entries: [defaultConnection()], auto_generate: true };
       if (this.initial.kind && this.initial.kind !== 'chatgpt') {
         const entry = { id: randomUUID(), label: this.initial.kind === 'codex-cli' ? 'Codex · ChatGPT 订阅' : '启动配置', config: this.normalize({ kind: this.initial.kind, base_url: this.initial.baseUrl, agent_url: this.initial.agentUrl, model: this.initial.model, api_key: this.initial.apiKey }) };
         this.state.entries.push(entry); this.state.active = entry.id;
@@ -75,7 +76,7 @@ export class AgentConnections {
     if (!label) throw new AgentError('connection_name_required');
     const entry = { id: old?.id || randomUUID(), label, config: this.normalize(body, old?.config) };
     const entries = old ? this.state.entries.map(e => e.id === old.id ? entry : e) : [...this.state.entries, entry];
-    await this.commit({ version: 1, active: entry.id, entries });
+    await this.commit({ ...this.state, active: entry.id, entries });
   }
   async select(id) {
     if (!this.state.entries.some(e => e.id === id)) throw new AgentError('connection_not_found');
@@ -83,6 +84,13 @@ export class AgentConnections {
   }
   async remove(id) {
     if (id === 'chatgpt' || !this.state.entries.some(e => e.id === id)) throw new AgentError('connection_not_found');
-    await this.commit({ version: 1, active: this.state.active === id ? 'chatgpt' : this.state.active, entries: this.state.entries.filter(e => e.id !== id) });
+    await this.commit({ ...this.state, active: this.state.active === id ? 'chatgpt' : this.state.active, entries: this.state.entries.filter(e => e.id !== id) });
+  }
+  async setAutomation(body) {
+    if (typeof body?.auto_generate !== 'boolean' || typeof body.connection_revision !== 'string' || !body.connection_revision) {
+      throw new AgentError('invalid_automation');
+    }
+    if (body.connection_revision !== this.state.revision) throw new AgentError('connection_changed', 409);
+    await this.commit({ ...this.state, auto_generate: body.auto_generate });
   }
 }

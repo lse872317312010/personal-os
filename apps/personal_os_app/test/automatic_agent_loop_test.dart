@@ -25,41 +25,221 @@ void main() {
       requests.add(request);
       if (request.url.path.endsWith('/status')) {
         return http.Response(
-            '{"csrf":"nonce","connected":true,"connection_id":"saved/one","connection_revision":"version-one"}',
-            200);
+          '{"csrf":"nonce","connected":true,"connection_id":"saved/one","connection_revision":"version-one"}',
+          200,
+        );
       }
       expect(request.headers['X-Personal-OS-CSRF'], 'nonce');
       expect(request.headers.containsKey('Authorization'), false);
       if (request.url.path.endsWith('/models')) {
         expect(request.url.queryParameters['connection_id'], 'saved/one');
         expect(
-            request.url.queryParameters['connection_revision'], 'version-one');
+          request.url.queryParameters['connection_revision'],
+          'version-two',
+        );
         return http.Response('{"models":[{"id":"test"}]}', 200);
       }
       final body = jsonDecode(request.body) as Map;
+      if (request.url.path.endsWith('/automation')) {
+        expect(body, {
+          'auto_generate': false,
+          'connection_revision': 'version-one',
+        });
+        return http.Response(
+          '{"auto_generate":false,"connection_revision":"version-two"}',
+          200,
+        );
+      }
       expect(body['connection_id'], 'saved/one');
-      expect(body['connection_revision'], 'version-one');
+      expect(
+        body['connection_revision'],
+        requests.length == 2 ? 'version-one' : 'version-two',
+      );
+      expect(body['trigger'], requests.length == 2 ? 'manual' : 'automatic');
       expect(body['context'], '{"session_id":"one"}');
       expect(body['stage'], 'proposal');
       return http.Response('{"reply":"completed bundle"}', 200);
     });
     final gateway = LocalAutomaticAgentGateway(
-        origin: Uri.parse('http://127.0.0.1:8787/'), client: client);
+      origin: Uri.parse('http://127.0.0.1:8787/'),
+      client: client,
+    );
     expect(
-        await gateway.request(
-            model: 'test',
-            prompt: 'use personal context',
-            context: '{"session_id":"one"}',
-            stage: 'proposal'),
-        'completed bundle');
+      await gateway.request(
+        model: 'test',
+        prompt: 'use personal context',
+        context: '{"session_id":"one"}',
+        stage: 'proposal',
+        automatic: false,
+      ),
+      'completed bundle',
+    );
+    await gateway.post('/api/agent/automation', {
+      'auto_generate': false,
+      'connection_revision': 'version-one',
+    });
+    expect(
+      await gateway.request(
+        model: 'test',
+        prompt: 'use personal context',
+        context: '{"session_id":"one"}',
+        stage: 'proposal',
+        automatic: true,
+      ),
+      'completed bundle',
+    );
     expect((await gateway.models()).single['id'], 'test');
     expect(requests.map((e) => e.url.path), <String>[
       '/api/agent/status',
       '/api/agent/request',
-      '/api/agent/models'
+      '/api/agent/automation',
+      '/api/agent/request',
+      '/api/agent/models',
     ]);
     gateway.cancel();
   });
+
+  for (final recordFeedback in [true, false]) {
+    test(
+      'disabled automation preserves ${recordFeedback ? 'feedback' : 'outcome'} and permits each manual stage',
+      () async {
+        final gateway = _TestGateway()..autoGenerate = true;
+        final store = LocalAgentEventStore(gateway);
+        await store.load();
+        final app = AppComposition.localAgent(
+          gateway: gateway,
+          eventStore: store,
+        );
+        final agent = app.automaticAgent!, strategy = app.strategyController;
+        addTearDown(agent.dispose);
+        addTearDown(strategy.dispose);
+
+        await agent.connect();
+        expect(agent.canSetAutoGenerate, true);
+        await agent.setAutoGenerate(false);
+        expect(agent.autoGenerate, false);
+        expect(gateway.autoGenerate, false);
+        await strategy.savePersonalContext(goal: '先保存目标');
+        expect(await agent.resumePending(), false);
+        expect(await agent.reconnectAndResume(retryPending: true), false);
+        expect(gateway.stages, isEmpty);
+
+        await agent.generate();
+        await strategy.decideProposal(ProposalDecision.accept);
+        await strategy.activateStrategy();
+        if (recordFeedback) {
+          await agent.saveFeedback(ExecutionStatus.completed, note: '真实结果');
+        } else {
+          await strategy.recordExecution(
+            actionId: strategy.strategyActions.first.id,
+            executionStatus: ExecutionStatus.completed,
+          );
+          await agent.saveOutcome('真实结果');
+        }
+        expect(strategy.outcomeId, isNotNull);
+        expect(gateway.stages, ['proposal']);
+
+        final restoredStore = LocalAgentEventStore(gateway);
+        await restoredStore.load();
+        final restored = AppComposition.localAgent(
+          gateway: gateway,
+          eventStore: restoredStore,
+        );
+        final restoredAgent = restored.automaticAgent!;
+        addTearDown(restoredAgent.dispose);
+        addTearDown(restored.strategyController.dispose);
+        await restored.strategyController.bootstrap();
+        await restored.strategyController.refreshContextForHandoff();
+        expect(await restoredAgent.reconnectAndResume(), false);
+        expect(restoredAgent.autoGenerate, false);
+        expect(gateway.stages, ['proposal']);
+
+        await restoredAgent.generate();
+        expect(restored.strategyController.hasPendingReview, true);
+        await restoredAgent.decideReview(ReviewDecision.accept);
+        expect(restored.strategyController.reviewState, 'accepted');
+        expect(gateway.stages, ['proposal', 'review']);
+        await restoredAgent.generate();
+        expect(gateway.stages, ['proposal', 'review', 'revision']);
+        expect(gateway.triggers, ['manual', 'manual', 'manual']);
+        await restoredAgent.setAutoGenerate(true);
+        expect(restoredAgent.autoGenerate, true);
+        expect(gateway.stages, ['proposal', 'review', 'revision']);
+      },
+    );
+  }
+
+  test(
+    'legacy status permits automatic initial generation without a session',
+    () async {
+      final gateway = _TestGateway();
+      final app = AppComposition.localAgent(
+        gateway: gateway,
+        eventStore: InMemoryEventStore(),
+      );
+      final agent = app.automaticAgent!, strategy = app.strategyController;
+      addTearDown(agent.dispose);
+      addTearDown(strategy.dispose);
+      await agent.connect();
+      expect(agent.autoGenerate, true);
+      expect(agent.canSetAutoGenerate, false);
+      await strategy.savePersonalContext(goal: '首次保存');
+      expect(strategy.hasSession, false);
+      expect(await agent.resumePending(), true);
+      expect(gateway.stages, ['proposal']);
+      expect(gateway.triggers, ['automatic']);
+      expect(strategy.hasPendingProposal, true);
+    },
+  );
+
+  test(
+    'unconfirmed settings and stale automatic requests pause automation',
+    () async {
+      final gateway = _TestGateway()..autoGenerate = true;
+      final app = AppComposition.localAgent(
+        gateway: gateway,
+        eventStore: InMemoryEventStore(),
+      );
+      final agent = app.automaticAgent!, strategy = app.strategyController;
+      addTearDown(agent.dispose);
+      addTearDown(strategy.dispose);
+      await agent.connect();
+      await strategy.savePersonalContext(goal: '保守地暂停');
+      gateway.automationFailure = const AgentGatewayException(
+        'local_service_unavailable',
+      );
+      await agent.setAutoGenerate(false);
+      expect(agent.autoGenerate, false);
+      expect(agent.canSetAutoGenerate, false);
+      expect(agent.error, contains('未能确认'));
+      expect(await agent.resumePending(), false);
+      expect(gateway.stages, isEmpty);
+
+      expect(await agent.reconnectAndResume(retryPending: true), false);
+      expect(agent.autoGenerate, false);
+      expect(agent.canSetAutoGenerate, true);
+      expect(agent.error, contains('仍在本页暂停'));
+      expect(gateway.stages, isEmpty);
+
+      gateway.automationFailure = null;
+      expect(agent.automationStateUnconfirmed, true);
+      await agent.setAutoGenerate(false);
+      expect(gateway.autoGenerate, false);
+      expect(agent.automationStateUnconfirmed, false);
+      await agent.setAutoGenerate(true);
+      expect(agent.autoGenerate, true);
+      expect(gateway.stages, isEmpty);
+      gateway.autoGenerate = false;
+      expect(await agent.resumePending(), true);
+      expect(agent.autoGenerate, false);
+      expect(agent.error, contains('自动生成已关闭'));
+      expect(strategy.strategyId, isNull);
+      expect(await agent.reconnectAndResume(), false);
+      await agent.generate();
+      expect(strategy.hasPendingProposal, true);
+      expect(gateway.triggers, ['automatic', 'manual']);
+    },
+  );
 
   testWidgets('automatic next action and confirmation fit a phone viewport',
       (tester) async {
@@ -1459,6 +1639,8 @@ List<Map> _eventPayloads(_TestGateway gateway, String type) => gateway.events
 
 final class _TestGateway implements AutomaticAgentGateway {
   bool connected = true;
+  bool? autoGenerate;
+  AgentGatewayException? automationFailure;
   bool emptyModels = false;
   String? statusError;
   String connectionRevision = 'test-revision-1';
@@ -1467,7 +1649,7 @@ final class _TestGateway implements AutomaticAgentGateway {
   Completer<void>? delayedHistoryWrite, nextHistoryWriteStarted;
   int historyWrites = 0;
   final List<String> stages = <String>[], contexts = <String>[];
-  final List<String> providersUsed = <String>[];
+  final List<String> providersUsed = <String>[], triggers = <String>[];
   String provider = 'test-agent';
   String? modelDisplayName;
   int checks = 0;
@@ -1495,6 +1677,7 @@ final class _TestGateway implements AutomaticAgentGateway {
   @override
   Future<Map<String, Object?>> status() async => <String, Object?>{
         'connected': connected,
+        if (autoGenerate != null) 'auto_generate': autoGenerate,
         'provider': provider,
         if (statusError != null) 'error': statusError,
         'connection_id': connectionId,
@@ -1525,8 +1708,13 @@ final class _TestGateway implements AutomaticAgentGateway {
       {required String model,
       required String prompt,
       required String context,
-      required String stage}) async {
+      required String stage,
+      required bool automatic}) async {
     stages.add(stage);
+    triggers.add(automatic ? 'automatic' : 'manual');
+    if (automatic && autoGenerate == false) {
+      throw const AgentGatewayException('auto_generation_disabled');
+    }
     providersUsed.add(provider);
     contexts.add(context);
     if (nextRequestStarted != null && !nextRequestStarted!.isCompleted) {
@@ -1551,6 +1739,16 @@ final class _TestGateway implements AutomaticAgentGateway {
   @override
   Future<Map<String, Object?>> post(
       String path, Map<String, Object?> body) async {
+    if (path == '/api/agent/automation') {
+      if (automationFailure != null) throw automationFailure!;
+      expect(body['connection_revision'], connectionRevision);
+      autoGenerate = body['auto_generate'] as bool;
+      connectionRevision = '$connectionRevision-next';
+      return <String, Object?>{
+        'auto_generate': autoGenerate,
+        'connection_revision': connectionRevision,
+      };
+    }
     if (path.startsWith('/api/agent/connections')) {
       if (path.endsWith('/select')) {
         connectionId = body['connection_id'] as String;
