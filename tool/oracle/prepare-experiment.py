@@ -13,7 +13,8 @@ import tarfile
 import tempfile
 import zipfile
 
-WEB_SHA256 = '1c32714cf707e2eaec6c4756d238e299849ae203788d2d2274363382991c460a'
+WEB_PIN = json.loads(Path(__file__).with_name('web-candidate.json').read_text(encoding='utf-8'))
+WEB_SHA256 = WEB_PIN['web_artifact_sha256']
 # Previous deployment archives predate the history restore UI. Do not
 # relabel those Web bytes as this candidate. Pin a compatible future archive
 # explicitly before permitting --base-bundle reuse again.
@@ -98,10 +99,12 @@ def prepare(archive: Path, output: Path, commit: str, *, base_bundle: bool = Fal
             target.write_bytes(content)
             target.chmod(0o755 if name.endswith('.sh') else 0o644)
         manifest = {
-            'source_commit_remote': 'f19affd5d4d4c6923039e8ffb1ac40223e1d3622',
-            'source_tree': 'e0a762f79637a092904bfefaa2edb599ec0b2912',
+            'source_commit_remote': WEB_PIN['source_commit_remote'],
+            'source_tree': WEB_PIN['source_tree'],
             'web_artifact_sha256': WEB_SHA256,
-            'web_workflow_run': 46552435657,
+            'web_workflow_run': WEB_PIN['web_workflow_run'],
+            'web_workflow_number': WEB_PIN['web_workflow_number'],
+            'web_artifact_id': WEB_PIN['web_artifact_id'],
             'gateway_source_commit': commit,
             'codex_cli_version': '0.162.1',
             'scope': 'private loopback gateway via SSH; ChatGPT-login Codex CLI; cloud/inference validation pending',

@@ -38,12 +38,74 @@ jobs:
         run: bash -n tool/oracle/install-docker-ubuntu.sh tool/oracle/backup-data.sh tool/oracle/restore-data.sh tool/oracle/personal-os.sh
   container-arm64:
     needs: gateway
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Real Arm64 Docker build, upgrade/rollback and backup/restore (no inference)
         run: python3 tool/oracle/test-container.py --run-docker-tests --expected-arch arm64
+      - name: Fetch pinned Web ZIP when the candidate changes or on manual request
+        id: web
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin=tool/oracle/web-candidate.json
+          # Old artifacts expire. Unrelated gateway checks must stay offline.
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] && git diff --quiet HEAD^ HEAD -- "$pin"; then
+            echo "Web candidate unchanged"
+            exit 0
+          fi
+          run_id=$(jq -er '.web_workflow_run | numbers' "$pin")
+          artifact_id=$(jq -er '.web_artifact_id | numbers' "$pin")
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" |
+            jq -e --slurpfile p "$pin" '
+              .event == "push" and .head_branch == "main" and .conclusion == "success" and
+              .path == ".github/workflows/flutter-web-preview.yml" and
+              .run_number == $p[0].web_workflow_number and .head_sha == $p[0].source_commit_remote and
+              .head_commit.tree_id == $p[0].source_tree'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" |
+            jq -e --slurpfile p "$pin" '
+              .name == "personal-os-agent-web" and .expired == false and
+              .workflow_run.id == $p[0].web_workflow_run and
+              .workflow_run.head_sha == $p[0].source_commit_remote and
+              .digest == ("sha256:" + $p[0].web_artifact_sha256)'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$RUNNER_TEMP/web.zip"
+          echo "available=true" >> "$GITHUB_OUTPUT"
+      - name: Package and verify the committed gateway and compiled Web files
+        if: steps.web.outputs.available == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=personal-os-oracle-experiment
+          number=$(jq -er '.web_workflow_number | numbers' tool/oracle/web-candidate.json)
+          python3 tool/oracle/prepare-experiment.py "$RUNNER_TEMP/web.zip" "$RUNNER_TEMP/$name" --gateway-source "$GITHUB_SHA"
+          cd "$RUNNER_TEMP"
+          (cd "$name" && sha256sum --check SHA256SUMS)
+          bundle="$name-web$number.tar.gz"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - "$name" | gzip -n > "$bundle"
+          mkdir verify
+          tar -xzf "$bundle" -C verify
+          diff -qr "$name" "verify/$name"
+          (cd "verify/$name" && sha256sum --check --quiet SHA256SUMS)
+          sha256sum "$bundle" | tee "$bundle.sha256"
+      - name: Keep the verified main candidate and checksum
+        if: steps.web.outputs.available == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: personal-os-oracle-experiment
+          path: |
+            ${{ runner.temp }}/personal-os-oracle-experiment-web*.tar.gz
+            ${{ runner.temp }}/personal-os-oracle-experiment-web*.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0

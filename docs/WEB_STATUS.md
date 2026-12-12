@@ -19,20 +19,24 @@ Ubuntu Arm 实例运行，再由 SSH 隧道访问。云实例尚未实际部署�
 
 | 内容 | 固定版本 / 结果 | 边界 |
 | --- | --- | --- |
-| 编译网页 | `f19affd5d4d4c6923039e8ffb1ac40223e1d3622`，[Web CI #233](https://github.com/lse872317312010/personal-os/actions/runs/46552435657/job/142318960288) | 168 项应用测试、53 项 Chrome 测试、40 项网关测试通过 |
-| Web ZIP | `personal-os-agent-web`，产物 ID `15441697572`，SHA-256 `1c32714cf707e2eaec6c4756d238e299849ae203788d2d2274363382991c460a` | 下载后独立核对哈希。打包脚本固定该 ZIP 的 33 个文件 |
-| 网关与部署 | `f8567df`，[Oracle CI #42](https://github.com/lse872317312010/personal-os/actions/runs/46477053946) | 40 项网关、7 项打包、5 项归档安全、8 项命令路由测试。到 `f19affd` 的网关及部署代码无差异 |
-| 原生 Arm64 Docker | [9 项检查通过](https://github.com/lse872317312010/personal-os/actions/runs/46477053946/job/142054151065) | 使用合成历史、测试网页及登录卷标记，覆盖升级、回滚和私有卷恢复 |
+| 编译网页 | `46f050acd1cc6d5e809448967ead22d5c1a700fa`，[Web CI #239](https://github.com/lse872317312010/personal-os/actions/runs/48974768040/job/150633500683) | 172 项应用测试、57 项 Chrome 测试、45 项网关测试通过 |
+| Web ZIP | [personal-os-agent-web](https://github.com/lse872317312010/personal-os/actions/runs/48974768040/artifacts/16616851887)，产物 ID `16616851887`，SHA-256 `a23416118d3bed0a1265eb524155cbda25235c4f0b63797170930c854816163d` | 固定版本见 [web-candidate.json](../tool/oracle/web-candidate.json)。打包前校验原始 ZIP |
+| 网关与部署 | `46f050a`，[Oracle CI](https://github.com/lse872317312010/personal-os/actions/runs/48974768045) | 45 项网关、7 项打包、5 项归档安全、8 项命令路由测试通过 |
+| 原生 Arm64 Docker | [9 项检查通过](https://github.com/lse872317312010/personal-os/actions/runs/48974768045/job/150633552863) | 使用合成历史、测试网页及登录卷标记，覆盖升级、回滚和私有卷恢复 |
+
+Web #239 已包含自动生成开关。桌面编译页面关闭自动生成后保存目标并刷新，
+直到显式请求计划前均未发起 AI 请求。新网关对追加和恢复采用相同的事件校验，
+拒绝之后无法恢复的写入。真实账号与 OCI 验收仍待完成。
 
 ### W4 历史文件恢复
 
-2026-12-12 核对 Web #233 的两个编译页面步骤。390×844 与 1440×900 均实际下载
+2026-12-12 核对 Web #239 的两个编译页面步骤。390×844 与 1440×900 均实际下载
 JSON，将该文件选入另一个全新网关。预览期间目标历史为空，确认后目标修订号为 1，
 事件与原始版本引用逐项一致。再次确认进入应用后能看到下一轮计划，执行与结果各一条，
 没有新增推理请求或复制测试连接。网关回归另覆盖重复导入、旧标签页、并发写入、
 D4、超限和存储故障。证据使用合成事件和替身 Agent。
 
-打包脚本随本次核验从 Web #216 切换到 #233。实际打包版本以包内
+打包脚本已从 Web #233 切换到 #239。实际打包版本以包内
 `candidate.json` 和 `SHA256SUMS` 为准。旧包仍对应其原有候选。
 导入格式与使用入口见[历史文件约定](WEB_HISTORY.md)。
 

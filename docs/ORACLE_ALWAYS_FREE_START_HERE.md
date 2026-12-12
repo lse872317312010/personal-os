@@ -12,13 +12,14 @@ SSH 隧道访问。使用已经编译的实验包，服务器无需 Flutter SDK�
 Web 网关通过 `codex exec` 自动提交上下文、接收计划/复盘/修订。使用订阅
 额度，仍受账号实际权限和用量限制；不配置 API key、不自动转到付费 API。
 
-网关 40 项、打包器 7 项、归档安全 5 项及命令路由 8 项测试已通过 CI。原生 Arm64 Docker
+网关 45 项、打包器 7 项、归档安全 5 项及命令路由 8 项测试已通过 CI。原生 Arm64 Docker
 已完成镜像构建、CLI 兼容性、只读运行、私有卷、强制停止恢复及真实备份恢复
 加上镜像升级与回滚，共 9 项检查，使用合成资料和测试网页文件，没有登录账号或发起 AI 推理。
-[容器验收记录](https://github.com/lse872317312010/personal-os/actions/runs/46477053946)。
+[容器验收记录](https://github.com/lse872317312010/personal-os/actions/runs/48974768045)。
 部署包的 Web 产物来源也已核对。尚未在 OCI 实例执行，下列是待上机完成的流程。
 
-本版网页已通过 168 项应用测试、53 项 Chrome 测试及手机/桌面编译页面验收。
+[Web #239](https://github.com/lse872317312010/personal-os/actions/runs/48974768040) 已通过 172 项应用测试、57 项 Chrome 测试及手机、桌面编译页面验收。
+如希望先记录目标，再决定何时请求计划，可以关闭自动生成。
 选择 Codex 连接后，未登录会显示下述服务器登录命令；连接表单不再要求 API
 地址或密钥。额度耗尽会保留计划和反馈，待额度恢复后再由你重试。
 若模型列表为空，页面会撤下旧连接和模型，提示检查登录与模型配置；修复后
@@ -90,7 +91,11 @@ Marketplace 镜像、额外数据库、负载均衡器或额外磁盘。
 
 ## 4. 在 Windows 准备文件并连接
 
-下载 `personal-os-oracle-experiment-20261212.tar.gz` 到 Downloads。
+从 [Oracle private gateway](https://github.com/lse872317312010/personal-os/actions/workflows/oracle-experiment.yml)
+选择生成候选包的成功主线运行。在 Artifacts 下载 `personal-os-oracle-experiment`。
+将 ZIP 里的 `personal-os-oracle-experiment-web239.tar.gz` 和同名 `.sha256` 文件
+一起解压到 Downloads。可在打包步骤末尾核对 tar.gz 的 SHA-256。
+
 把 OCI 私钥存为 `.ssh\personal-os-oracle.key`。私钥仅供你自己使用；如果
 OpenSSH 提示权限太宽，在文件属性 → 安全 → 高级中关闭继承，只保留自己
 账户的访问权限。Oracle Linux 默认用户名是 `opc`，本方案 Ubuntu 用户名
@@ -101,10 +106,14 @@ OpenSSH 提示权限太宽，在文件属性 → 安全 → 高级中关闭继�
 ```powershell
 $ServerIp = "替换为OCI公网IPv4"
 $SshKey = "$env:USERPROFILE\.ssh\personal-os-oracle.key"
-$Bundle = "$env:USERPROFILE\Downloads\personal-os-oracle-experiment-20261212.tar.gz"
+$Bundle = "$env:USERPROFILE\Downloads\personal-os-oracle-experiment-web239.tar.gz"
 
 Test-Path $SshKey
 Test-Path $Bundle
+$Expected = ((Get-Content -LiteralPath "$Bundle.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
+if ($Expected -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $Bundle -Algorithm SHA256 -ErrorAction Stop).Hash -ne $Expected) {
+    throw "部署包校验失败，请停止上传并检查下载来源。"
+}
 ssh -i $SshKey "ubuntu@$ServerIp"
 ```
 
@@ -125,7 +134,7 @@ scp -i $SshKey $Bundle "ubuntu@${ServerIp}:~/"
 ```bash
 mkdir -p ~/personal-os-lab
 cd ~/personal-os-lab
-tar -xzf ~/personal-os-oracle-experiment-20261212.tar.gz
+tar -xzf ~/personal-os-oracle-experiment-web239.tar.gz
 cd personal-os-oracle-experiment
 sha256sum -c SHA256SUMS
 ```
