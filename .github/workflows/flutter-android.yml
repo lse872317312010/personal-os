@@ -28,6 +28,14 @@ on:
 permissions:
   contents: read
 
+# Only Gradle's dependency artifacts and versioned resolution metadata.
+# Keep wrapper distributions, build outputs, lock files, gc.properties,
+# user configuration and signing material outside this cache.
+env:
+  GRADLE_MODULE_PATHS: |
+    ~/.gradle/caches/modules-2/files-2.1
+    ~/.gradle/caches/modules-2/metadata-2.*
+
 concurrency:
   group: android-apk-${{ github.ref }}
   cancel-in-progress: true
@@ -59,6 +67,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Restore Gradle dependencies from a verified main build
+        id: gradle-modules
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ env.GRADLE_MODULE_PATHS }}
+          key: android-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/flutter-android.yml', 'apps/personal_os_app/android/**/*.gradle*', 'apps/personal_os_app/android/**/gradle*.properties', 'tool/android_mvp/bootstrap_gradle_wrapper.sh', '**/pubspec.yaml') }}
 
       - name: Use the same JDK for Flutter and Gradle
         run: flutter config --jdk-dir "$JAVA_HOME"
@@ -135,6 +150,13 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Restore Gradle dependencies from a verified main build
+        id: gradle-modules
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ env.GRADLE_MODULE_PATHS }}
+          key: android-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/flutter-android.yml', 'apps/personal_os_app/android/**/*.gradle*', 'apps/personal_os_app/android/**/gradle*.properties', 'tool/android_mvp/bootstrap_gradle_wrapper.sh', '**/pubspec.yaml') }}
+
       - name: Use the same JDK for Flutter and Gradle
         run: flutter config --jdk-dir "$JAVA_HOME"
 
@@ -179,6 +201,13 @@ jobs:
 
       - name: Prepare and verify release assets
         run: bash tool/android_mvp/prepare_release_assets.sh
+
+      - name: Save Gradle dependencies from the verified main build
+        if: steps.gradle-modules.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ env.GRADLE_MODULE_PATHS }}
+          key: ${{ steps.gradle-modules.outputs.cache-primary-key }}
 
       - name: Publish rolling release directly
         env:
