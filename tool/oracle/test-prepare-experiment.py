@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import io
+import json
 from pathlib import Path
 import subprocess
 import tarfile
@@ -61,6 +62,11 @@ class PackagingTests(unittest.TestCase):
             self.build()
         self.assertEqual((self.output / 'gateway/server.mjs').read_text(), 'committed:services/agent_gateway/server.mjs')
         self.assertFalse((self.output / 'auth.json').exists())
+        manifest = json.loads((self.output / 'candidate.json').read_text(encoding='utf-8'))
+        for key, expected in {**prepare.WEB_PIN, 'web_artifact_sha256': sha}.items():
+            self.assertEqual(manifest[key], expected)
+        self.assertEqual(manifest['gateway_source_commit'], self.commit)
+        self.assertNotEqual(manifest['source_commit_remote'], self.commit)
         for line in (self.output / 'SHA256SUMS').read_text().splitlines():
             expected, name = line.split('  ', 1)
             self.assertEqual(prepare.digest(self.output / name), expected)

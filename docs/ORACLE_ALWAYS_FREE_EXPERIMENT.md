@@ -11,9 +11,10 @@
 与模型配置，防止页面显示已连接却无法继续。刷新连接本身不调用 AI。
 请求或连接测试返回授权失效时，也会清除连接与模型就绪状态。重新登录不重置
 同一复盘的自动尝试记录；已保存反馈保持原样，显式重试后才再次请求。
-Web 候选 `f19affd5d4d4c6923039e8ffb1ac40223e1d3622` 已通过
-[Web CI #233](https://github.com/lse872317312010/personal-os/actions/runs/46552435657)：
-168 项应用测试、53 项 Chrome 测试、40 项网关测试、手机/桌面编译页面闭环。
+Web 候选 `46f050acd1cc6d5e809448967ead22d5c1a700fa` 已通过
+[Web CI #239](https://github.com/lse872317312010/personal-os/actions/runs/48974768040)：
+172 项应用测试、57 项 Chrome 测试、45 项网关测试和手机、桌面编译页面闭环均通过。
+桌面页面另验证关闭自动生成后，保存与刷新目标不会请求 AI，直至显式生成计划。
 两种尺寸都通过了从实际下载文件恢复到空白网关的验证。测试使用替身 Agent，未请求真实模型。
 
 修订计划在行动按钮下方新增折叠的“这轮为什么调整”：分别显示本轮 AI 理由、
@@ -25,12 +26,12 @@ Web 候选 `f19affd5d4d4c6923039e8ffb1ac40223e1d3622` 已通过
 发送一次固定测试内容。只有完成有效模型响应才报告 `inference_passed=true`；
 登录、额度上限、临时限速、超时和格式错误分别给出固定错误码，不输出原始
 日志或凭据，不读写个人历史，也不自动重试或切换付费 API。
-40 项网关测试、7 项打包器测试、5 项归档安全测试和 8 项命令路由测试已通过 CI，包含真实 HTTP
+45 项网关测试、7 项打包器测试、5 项归档安全测试和 8 项命令路由测试已通过 CI，包含真实 HTTP
 和替身 CLI 子进程。原生 Arm64 Docker 的 9 项检查也已通过：构建固定 CLI
 镜像、未登录健康启动、命令兼容性、只读运行与私有卷、强制停止后的历史恢复、
 镜像升级与旧镜像回滚保留两个资料卷、真实备份与全新卷恢复，以及运行中/非空卷拒绝恢复。
-容器验收源码 `f8567dfd30133ab9156e58b029243d90f95407e0`，
-[CI 运行记录](https://github.com/lse872317312010/personal-os/actions/runs/46477053946)。
+容器验收源码 `46f050acd1cc6d5e809448967ead22d5c1a700fa`，
+[CI 运行记录](https://github.com/lse872317312010/personal-os/actions/runs/48974768045)。
 容器使用合成历史、登录卷标记和测试网页文件，没有登录真实账号或请求 AI，
 不能据此声称真实 ChatGPT 推理或 OCI 部署已经通过。
 没有获得实例 IP 和 SSH 访问，真实部署、账号登录与两轮策略验收仍待上机完成。
@@ -51,7 +52,7 @@ Web 候选 `f19affd5d4d4c6923039e8ffb1ac40223e1d3622` 已通过
 access this site”，刷新一次仍相同。没有进入登录、选择租户或创建云资源。
 没有升级付费账号，也没有发生真实 AI 推理。
 
-部署包现使用 Web CI #233 的完整编译产物，并校验固定 SHA-256；不混用旧网页。
+部署包现使用 Web CI #239 的完整编译产物，并校验固定 SHA-256；不混用旧网页。
 `node diagnostics.mjs` 不请求推理、不读取历史；Docker 健康检查只查询存活接口。
 真实容器测试发现旧备份会包含 CLI 在 `codex-auth/tmp/arg0` 生成的符号链接，
 恢复时因此被安全校验拒绝。新版排除这个临时目录，并在发布备份前使用与恢复
@@ -59,7 +60,7 @@ access this site”，刷新一次仍相同。没有进入登录、选择租户�
 不放宽恢复规则。已有旧包应更新部署脚本后重新备份，保留原始归档。
 
 Web 输入固定为已通过应用、Chrome 和编译页面 CI 的候选代码
-`f19affd`，以及 Web CI #233 的
+`46f050a`，以及 Web CI #239 的
 `personal-os-agent-web` 编译产物；不混入工作树中的其他未提交修改。
 网关来自清单中单独固定的提交，包含 Codex CLI 适配；其测试不能证明真实
 Plus 推理已经接通。默认选择 `codex-cli`，要求 ChatGPT 登录，不自动配置
@@ -101,23 +102,30 @@ Node 网关保持监听 `127.0.0.1:8787`；**不开放 OCI 的 8787 入站规则
 
 若已经下载完整实验包，解压后直接跳到“云实例上运行”，无需此准备步骤。
 
-在包含本次打包脚本的分支中，使用 Web CI #233 的 `personal-os-agent-web` ZIP。
+更新 `tool/oracle/web-candidate.json` 的 PR 会在原生 Arm64 检查后下载并校验固定的 Web ZIP，
+打包指定提交，解压后逐项比对。合入主线后可从 [Oracle private gateway](https://github.com/lse872317312010/personal-os/actions/workflows/oracle-experiment.yml)
+对应的成功运行下载 `personal-os-oracle-experiment`，解压得到 tar.gz 和校验文件。
+也可在主线手动运行同一工作流重新打包。原始 Web 产物过期后须改用新验证过的候选，
+不自动回退到其他版本。仅修改网关时，常规 CI 不重新下载旧产物。
+
+需要单独准备目录时，下载 Web CI #239 的 [personal-os-agent-web ZIP](https://github.com/lse872317312010/personal-os/actions/runs/48974768040/artifacts/16616851887)，
+保存为 `personal-os-agent-web-46f050a.zip`。在包含本次打包脚本的分支中执行下方命令。
 脚本核对固定的
 Web 归档哈希，并只从指定的 Git 提交读取网关、部署文件与文档的允许清单。
 
 ```sh
 gateway_commit=$(git rev-parse HEAD)
-python3 tool/oracle/prepare-experiment.py personal-os-agent-web-f19affd.zip personal-os-oracle-experiment --gateway-source "$gateway_commit"
+python3 tool/oracle/prepare-experiment.py personal-os-agent-web-46f050a.zip personal-os-oracle-experiment --gateway-source "$gateway_commit"
 ```
 
 `--gateway-source` 必须是包含 CLI 和部署脚本的完整 40 位提交 SHA；运行时、
 镜像配置和文档均从该提交读取。旧部署包包含更新前的网页，本版本不接受
 `--base-bundle` 复用旧网页，避免把旧字节标记为新候选。未提交改动不会进入包。
 
-产物校验值应为：
+原始 Web ZIP 的 SHA-256 如下。它与最终部署包的校验值不同。
 
 ```text
-1c32714cf707e2eaec6c4756d238e299849ae203788d2d2274363382991c460a
+a23416118d3bed0a1265eb524155cbda25235c4f0b63797170930c854816163d
 ```
 
 脚本拒绝错误哈希、缺失编译入口、不安全压缩包条目和已存在的输出目录。
