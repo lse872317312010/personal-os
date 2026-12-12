@@ -21,6 +21,34 @@ async function jsonBody(request) {
   try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); } catch { throw new AgentError('invalid_json'); }
 }
 
+// The browser owns domain decoding and replay. Enforce the same envelope
+// constraints on every write so a normal append cannot bypass restore checks.
+function nextHistory(body, old, restoring) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new AgentError('invalid_history');
+  if (!Array.isArray(old.events) || body.revision !== old.revision || (restoring && old.events.length !== 0)) {
+    throw new AgentError('history_conflict', 409);
+  }
+  if (!Number.isSafeInteger(old.revision) || old.revision < 0 || old.revision >= Number.MAX_SAFE_INTEGER ||
+      Object.keys(body).some(key => !['revision', 'events'].includes(key)) ||
+      !Array.isArray(body.events) || body.events.length > 20_000) throw new AgentError('invalid_history');
+
+  // Match WebHistoryCodec's compact UTF-8 limit, including room for the
+  // destination revision and wrapper in a later 8 MB restore request.
+  if (Buffer.byteLength(JSON.stringify(body.events)) > 7_999_000) throw new AgentError('request_too_large', 413);
+  const ids = new Set();
+  for (const event of body.events) {
+    if (typeof event?.event_id !== 'string' || !event.event_id.trim() || ids.has(event.event_id) ||
+        !['d0', 'd1', 'd2', 'd3'].includes(event.sensitivity)) throw new AgentError('invalid_history');
+    ids.add(event.event_id);
+  }
+  // A normal append must retain the exact prefix. Restores have an empty prefix.
+  if (body.events.length < old.events.length ||
+      old.events.some((event, i) => JSON.stringify(event) !== JSON.stringify(body.events[i]))) {
+    throw new AgentError('history_conflict', 409);
+  }
+  return { revision: old.revision + 1, events: body.events };
+}
+
 export function createGateway({ auth, providers, connections = null, store, webRoot = join(root, 'web') }) {
   const csrf = randomBytes(32).toString('base64url');
   let origin, busy = null, authBusy = false, historyWriting = false, connectionWriting = false;
@@ -113,24 +141,13 @@ export function createGateway({ auth, providers, connections = null, store, webR
           const history = await store.read('history', { revision: 0, events: [] });
           send(response, 200, { revision: history.revision, empty: Array.isArray(history.events) && history.events.length === 0, csrf }); return;
         }
-        if (url.pathname === '/api/history/restore' && request.method === 'POST') {
-          if (historyWriting || busy) throw new AgentError('history_conflict', 409);
+        const restoring = url.pathname === '/api/history/restore';
+        if ((restoring || url.pathname === '/api/history') && request.method === 'POST') {
+          if (historyWriting || (restoring && busy)) throw new AgentError('history_conflict', 409);
           historyWriting = true;
           try {
             const body = await jsonBody(request), old = await store.read('history', { revision: 0, events: [] });
-            if (!body || typeof body !== 'object' || Array.isArray(body)) throw new AgentError('invalid_history');
-            if (!Array.isArray(old.events) || old.events.length !== 0 || body.revision !== old.revision) throw new AgentError('history_conflict', 409);
-            if (Object.keys(body).some(key => !['revision', 'events'].includes(key)) || !Number.isSafeInteger(old.revision) || old.revision < 0 || old.revision >= Number.MAX_SAFE_INTEGER) throw new AgentError('invalid_history');
-            // Core decoding/replay happens in the browser before explicit
-            // confirmation, as with normal appends. The gateway independently
-            // enforces namespace, size, D4, ID, empty-store and concurrency bounds.
-            const ids = new Set();
-            if (!Array.isArray(body.events) || body.events.length > 20_000) throw new AgentError('invalid_history');
-            for (const event of body.events) {
-              if (!event || typeof event.event_id !== 'string' || !event.event_id.trim() || ids.has(event.event_id) || !['d0', 'd1', 'd2', 'd3'].includes(event.sensitivity)) throw new AgentError('invalid_history');
-              ids.add(event.event_id);
-            }
-            const next = { revision: old.revision + 1, events: body.events };
+            const next = nextHistory(body, old, restoring);
             await store.write('history', next); send(response, 200, { revision: next.revision });
           } finally { historyWriting = false; } return;
         }
@@ -140,18 +157,6 @@ export function createGateway({ auth, providers, connections = null, store, webR
           send(response, 200, exported); return;
         }
         if (url.pathname === '/api/history' && request.method === 'GET') { send(response, 200, await store.read('history', { revision: 0, events: [] })); return; }
-        if (url.pathname === '/api/history' && request.method === 'POST') {
-          if (historyWriting) throw new AgentError('history_conflict', 409);
-          historyWriting = true;
-          try {
-            const body = await jsonBody(request), old = await store.read('history', { revision: 0, events: [] });
-            if (body.revision !== old.revision) throw new AgentError('history_conflict', 409);
-            if (!Array.isArray(body.events) || body.events.length > 20_000 || body.events.some(e => !e || typeof e.event_id !== 'string' || ['d4', 'D4'].includes(e.sensitivity))) throw new AgentError('invalid_history');
-            // Append only: a stale or tampered client cannot erase old history.
-            if (body.events.length < old.events.length || old.events.some((e, i) => JSON.stringify(e) !== JSON.stringify(body.events[i]))) throw new AgentError('history_conflict', 409);
-            const next = { revision: old.revision + 1, events: body.events }; await store.write('history', next); send(response, 200, { revision: next.revision });
-          } finally { historyWriting = false; } return;
-        }
         if (['/api/agent/request', '/api/agent/check'].includes(url.pathname) && request.method === 'POST') {
           if (busy || authBusy || connectionWriting || historyWriting) throw new AgentError('agent_busy', 409);
           const checking = url.pathname === '/api/agent/check';

@@ -82,3 +82,57 @@ test('failed persistence does not publish partial history or expose storage erro
   state.fail = false;
   assert.equal((await post({ revision: 0, events: [event] })).status, 200);
 });
+
+test('append rejects invalid new events and duplicate IDs without changing the saved prefix', async t => {
+  const { state, post } = await fixture(t);
+  const append = body => post(body, {}, '/api/history');
+  const next = { ...event, event_id: 'second', sensitivity: 'd3' };
+  assert.equal((await append({ revision: 0, events: [event] })).status, 200);
+  const invalidBodies = [null, { revision: 1, events: [event], connections: [] }];
+  for (const suffix of [[event], [next, next], [null], [{ ...next, event_id: ' ' }],
+    [{ ...next, sensitivity: undefined }], [{ ...next, sensitivity: 'd5' }], [{ ...next, sensitivity: 'D4' }]]) {
+    invalidBodies.push({ revision: 1, events: [event, ...suffix] });
+  }
+  for (const invalid of invalidBodies) {
+    const rejected = await append(invalid);
+    assert.equal(rejected.status, 400);
+    assert.deepEqual(await rejected.json(), { error: 'invalid_history' });
+  }
+  assert.equal((await append({ revision: 1, events: [{ ...event, payload: 'changed' }, next] })).status, 409);
+  assert.equal(state.writes, 1);
+  assert.deepEqual(state.history, { revision: 1, events: [event] });
+  assert.equal((await append({ revision: 1, events: [event, next] })).status, 200);
+});
+
+test('saved events can be exported, restored at a different revision and extended', async t => {
+  const source = await fixture(t), destination = await fixture(t);
+  const next = { ...event, event_id: 'second', sensitivity: 'd0' };
+  const events = [event, next];
+  assert.equal((await source.post({ revision: 0, events: [event] }, {}, '/api/history')).status, 200);
+  assert.equal((await source.post({ revision: 1, events }, {}, '/api/history')).status, 200);
+  const exported = await (await fetch(source.origin + '/api/history/export', { headers: source.headers })).json();
+  assert.equal(exported.source_revision, 2);
+  assert.deepEqual(exported.events, events);
+  assert.equal((await destination.post({ revision: 0, events: exported.events })).status, 200);
+  assert.deepEqual(destination.state.history, { revision: 1, events });
+  const extended = [...events, { ...event, event_id: 'third', sensitivity: 'd1' }];
+  assert.equal((await destination.post({ revision: 1, events: extended }, {}, '/api/history')).status, 200);
+  assert.deepEqual(destination.state.history, { revision: 2, events: extended });
+});
+
+test('both writes protect the revision and compact UTF-8 event limit inside the HTTP body limit', async t => {
+  const { state, post } = await fixture(t);
+  const events = [{ ...event, payload: '中文' }];
+  events[0].payload += 'x'.repeat(7_999_000 - Buffer.byteLength(JSON.stringify(events)));
+  const larger = [{ ...event, payload: events[0].payload + 'x' }];
+  assert.ok(Buffer.byteLength(JSON.stringify({ revision: 0, events: larger })) < 8_000_000);
+  for (const path of ['/api/history', '/api/history/restore']) {
+    state.history.revision = Number.MAX_SAFE_INTEGER;
+    assert.equal((await post({ revision: state.history.revision, events: [event] }, {}, path)).status, 400);
+    state.history.revision = 0;
+    assert.equal((await post({ revision: 0, events: larger }, {}, path)).status, 413);
+  }
+  assert.equal(state.writes, 0);
+  assert.equal((await post({ revision: 0, events }, {}, '/api/history')).status, 200);
+  assert.equal(state.writes, 1);
+});
