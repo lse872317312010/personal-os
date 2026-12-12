@@ -149,7 +149,8 @@ try {
     res.end(JSON.stringify({ reply }));
   });
   await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve));
-  const clickButton = async (label, { expand = false, roles = ['button'] } = {}) => {
+  const clickButton = async (label, { expand = false, roles = ['button'], settle = false } = {}) => {
+    let lastTarget, stableSamples = 0;
     for (let attempt = 0; attempt < 40; attempt++) {
       await call('Runtime.evaluate', { expression: "document.querySelector('flt-semantics-placeholder')?.click()" });
       const ax = await call('Accessibility.getFullAXTree');
@@ -158,9 +159,17 @@ try {
       if (node?.backendDOMNodeId) {
         let box;
         try { box = await call('DOM.getBoxModel', { backendNodeId: node.backendDOMNodeId }); }
-        catch { await delay(150); continue; }
+        catch { stableSamples = 0; await delay(150); continue; }
         const x = (box.model.content[0] + box.model.content[2]) / 2, y = (box.model.content[1] + box.model.content[5]) / 2;
         if (y > 40 && y < viewport.height - 54) {
+          // ExpansionTile exposes its children while they are still moving.
+          // Measure the enabled target again before sending the one real click.
+          if (settle) {
+            const target = JSON.stringify([node.backendDOMNodeId, box.model.content]);
+            stableSamples = target === lastTarget ? stableSamples + 1 : 1;
+            lastTarget = target;
+            if (stableSamples < 3) { await delay(125); continue; }
+          }
           if (expand) {
             // The connection panel can remain open while startup discovers the
             // saved profile. Do not toggle an already-expanded panel closed.
@@ -174,6 +183,7 @@ try {
           return;
         }
       }
+      stableSamples = 0;
       if (attempt > 5) await call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: viewport.width / 2, y: 600, deltaX: 0, deltaY: 300 });
       await delay(150);
     }
@@ -247,8 +257,7 @@ try {
   await writeFile(screenshotPath('connected-default'), Buffer.from(connectedHome.data, 'base64'));
   console.log(`Compiled ${viewportName} connected home keeps connection management collapsed.`);
   await clickButton('使用 CI 测试模型', { expand: true });
-  await delay(250);
-  await clickButton('测试 AI 连接');
+  await clickButton('测试 AI 连接', { settle: true });
   let checked = false;
   for (let attempt = 0; attempt < 50 && !checked; attempt++) {
     const ax = await call('Accessibility.getFullAXTree');
@@ -280,7 +289,7 @@ try {
   };
   const manualFirstPlan = viewportName === 'desktop';
   const toggleAutomation = async enabled => {
-    await clickButton('自动生成计划与复盘', { roles: ['switch', 'checkbox', 'button'] });
+    await clickButton('自动生成计划与复盘', { roles: ['switch', 'checkbox', 'button'], settle: true });
     for (let attempt = 0; attempt < 50 && connections.state.auto_generate !== enabled; attempt++) {
       await delay(100);
     }
