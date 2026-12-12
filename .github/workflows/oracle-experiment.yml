@@ -35,7 +35,10 @@ jobs:
       - name: Server controls routing tests (no Docker or inference)
         run: python3 tool/oracle/test-controls.py
       - name: Shell syntax
-        run: bash -n tool/oracle/install-docker-ubuntu.sh tool/oracle/backup-data.sh tool/oracle/restore-data.sh tool/oracle/personal-os.sh
+        run: |
+          for script in tool/oracle/*.sh; do
+            bash -n "$script"
+          done
   container-arm64:
     needs: gateway
     permissions:
@@ -51,9 +54,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Real Arm64 Docker build, upgrade/rollback and backup/restore (no inference)
-        run: python3 tool/oracle/test-container.py --run-docker-tests --expected-arch arm64
-      - name: Fetch pinned Web ZIP when the candidate changes or on manual request
+      - name: Fetch pinned Web ZIP for a new candidate, container test change or manual request
         id: web
         env:
           GH_TOKEN: ${{ github.token }}
@@ -62,7 +63,7 @@ jobs:
           set -euo pipefail
           pin=tool/oracle/web-candidate.json
           # Old artifacts expire. Unrelated gateway checks must stay offline.
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] && git diff --quiet HEAD^ HEAD -- "$pin"; then
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] && git diff --quiet HEAD^ HEAD -- "$pin" tool/oracle/test-container.py; then
             echo "Web candidate unchanged"
             exit 0
           fi
@@ -99,6 +100,17 @@ jobs:
           diff -qr "$name" "verify/$name"
           (cd "verify/$name" && sha256sum --check --quiet SHA256SUMS)
           sha256sum "$bundle" | tee "$bundle.sha256"
+      - name: Real Arm64 Docker build, upgrade/rollback and backup/restore (no inference)
+        shell: bash
+        env:
+          HAS_BUNDLE: ${{ steps.web.outputs.available }}
+        run: |
+          set -euo pipefail
+          args=(--run-docker-tests --expected-arch arm64)
+          if [[ "$HAS_BUNDLE" == true ]]; then
+            args+=(--candidate "$RUNNER_TEMP/verify/personal-os-oracle-experiment" "$RUNNER_TEMP/web.zip")
+          fi
+          python3 tool/oracle/test-container.py "${args[@]}"
       - name: Keep the verified main candidate and checksum
         if: steps.web.outputs.available == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4

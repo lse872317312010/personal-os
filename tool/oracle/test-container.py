@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from http.client import HTTPConnection
 import importlib.util
 import json
 import os
@@ -16,6 +17,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -83,7 +85,19 @@ class ContainerTest:
             time.sleep(1)
         raise RuntimeError('Gateway did not become healthy')
 
-    def prepare_context(self):
+    def prepare_context(self, candidate):
+        if candidate is not None:
+            # Compare against a clean build from pinned inputs before running
+            # any script. Only the disposable copy sees the synthetic upgrade.
+            directory, web_zip = candidate
+            commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+            reference = self.directory / 'reference'
+            prepare.prepare(web_zip, reference, commit)
+            if any(path.is_symlink() for path in directory.rglob('*')):
+                raise ValueError('Unexpected link in extracted candidate')
+            shutil.copytree(directory, self.context)
+            self.run(['diff', '-qr', str(reference), str(self.context)])
+            return
         self.context.mkdir()
         (self.context / 'gateway').mkdir()
         for name in prepare.RUNTIME:
@@ -95,21 +109,44 @@ class ContainerTest:
         for name in prepare.REQUIRED_WEB:
             path = self.context / 'web' / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text('container-test-fixture:' + name)
+            path.write_text('container-test-fixture:' + name + '\n')
         self.checksums()
 
     def checksums(self):
         files = sorted(path for path in self.context.rglob('*') if path.is_file() and path.name != 'SHA256SUMS')
         (self.context / 'SHA256SUMS').write_text(''.join(f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(self.context).as_posix()}\n' for path in files))
 
-    def test(self):
+    def verify_served_web(self, expected, phase):
+        # Direct loopback only. No proxy or redirect should satisfy a check.
+        for route, digest in expected.items():
+            connection = HTTPConnection('127.0.0.1', 8787, timeout=10)
+            try:
+                connection.request('GET', route)
+                with connection.getresponse() as response:
+                    if response.status != 200 or hashlib.file_digest(response, 'sha256').hexdigest() != digest:
+                        raise RuntimeError(f'{phase}: unexpected HTTP response for {route}')
+            finally:
+                connection.close()
+        print(f'PASS: {phase}: {len(expected)} loopback routes match expected SHA-256', flush=True)
+
+    def test(self, candidate=None):
         # Refuse to disturb any existing gateway, even on a developer machine.
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', 8787))
-        self.prepare_context()
+        self.prepare_context(candidate)
+        web = self.context / 'web'
+        expected = {
+            '/' + quote(path.relative_to(web).as_posix()): prepare.digest(path)
+            for path in sorted(web.rglob('*')) if path.is_file()
+        }
+        if not all('/' + name in expected for name in prepare.REQUIRED_WEB):
+            raise ValueError('Incomplete Web context')
+        expected['/'] = expected['/index.html']
+        mode = 'packaged Web' if candidate is not None else 'fixture Web'
         try:
             self.run(['bash', 'personal-os.sh', 'start'], timeout=720, stream=True)
             self.ready()
+            self.verify_served_web(expected, mode + ' startup')
             self.passed('image build and unauthenticated healthy startup')
 
             info = self.inspect()
@@ -157,13 +194,14 @@ class ContainerTest:
             self.run(['docker', 'image', 'tag', original_image, self.rollback_image])
             self.rollback_tagged = True
             index = self.context / 'web/index.html'
-            previous_web = index.read_text()
+            previous_web = index.read_bytes()
             index.write_text('container-test-upgraded-web')
             self.checksums()
             self.run(['bash', 'personal-os.sh', 'start'], timeout=720, stream=True)
             self.ready()
             upgraded = self.inspect()
             assert upgraded['Image'] != original_image
+            self.verify_served_web({'/': prepare.digest(index)}, 'synthetic upgrade')
             assert {m['Destination']: m['Name'] for m in upgraded['Mounts'] if m['Type'] == 'volume'} == volumes
             assert self.execute('cat', '/opt/personal-os/web/index.html').strip() == 'container-test-upgraded-web'
             assert self.request('/api/history') == {'revision': 1, 'events': [event]}
@@ -177,10 +215,10 @@ class ContainerTest:
             rolled_back = self.inspect()
             assert rolled_back['Image'] == original_image
             assert {m['Destination']: m['Name'] for m in rolled_back['Mounts'] if m['Type'] == 'volume'} == volumes
-            assert self.execute('cat', '/opt/personal-os/web/index.html').strip() == previous_web
+            self.verify_served_web(expected, mode + ' rollback')
             assert self.request('/api/history') == {'revision': 1, 'events': [event]}
             assert self.execute('cat', '/home/node/.codex/backup-fixture.txt').strip() == 'synthetic-auth-volume-fixture'
-            index.write_text(previous_web)
+            index.write_bytes(previous_web)
             self.checksums()
             self.passed('pinned previous image rollback preserves both persistent volumes')
 
@@ -240,11 +278,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run-docker-tests', action='store_true')
     parser.add_argument('--expected-arch', choices=['arm64', 'x64'], required=True)
+    parser.add_argument('--candidate', nargs=2, type=Path, metavar=('DIRECTORY', 'WEB_ZIP'),
+                        help='Compare an extracted candidate to this checkout and the pinned Web ZIP')
     args = parser.parse_args()
     if not args.run_docker_tests:
         parser.error('Explicit --run-docker-tests required; creates disposable fixture containers')
     with tempfile.TemporaryDirectory(prefix='personal-os-container-') as temporary:
-        ContainerTest(Path(temporary), args.expected_arch).test()
+        ContainerTest(Path(temporary), args.expected_arch).test(args.candidate)
 
 
 if __name__ == '__main__':
