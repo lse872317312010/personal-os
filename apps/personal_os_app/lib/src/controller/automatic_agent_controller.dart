@@ -11,6 +11,9 @@ final class AutomaticAgentController extends ChangeNotifier {
   final StrategyLoopController strategy;
   final AutomaticAgentGateway gateway;
   bool connected = false;
+  bool autoGenerate = true;
+  bool _supportsAutomation = false;
+  bool _automationStateUnconfirmed = false;
   bool busy = false;
   bool checkingConnection = false;
   bool savingFeedback = false;
@@ -29,7 +32,6 @@ final class AutomaticAgentController extends ChangeNotifier {
   String? _resumeAttemptKey;
   String? _connectionRevision;
   bool get hasPendingContinuation =>
-      strategy.hasSession &&
       strategy.personalGoal != null &&
       (strategy.strategyId == null ||
           (strategy.strategyState == 'active' &&
@@ -50,9 +52,11 @@ final class AutomaticAgentController extends ChangeNotifier {
   /// One automatic attempt per pending state and connection in this app instance.
   /// User decisions are never inferred from a restored draft or rejection.
   Future<bool> resumePending() async {
-    if (_disposed || !canGenerate) return false;
+    if (_disposed || !autoGenerate || !canGenerate || !hasPendingContinuation) {
+      return false;
+    }
     final key = _pendingResumeKey;
-    if (key == null || key == _resumeAttemptKey) return false;
+    if (key != null && key == _resumeAttemptKey) return false;
     return _generate(automatic: true);
   }
 
@@ -88,17 +92,78 @@ final class AutomaticAgentController extends ChangeNotifier {
       !strategy.canActivate &&
       !strategy.hasPendingReview &&
       (!strategy.hasSession || strategy.canRequestAgent);
+  bool get automationStateUnconfirmed => _automationStateUnconfirmed;
+  bool get canSetAutoGenerate =>
+      !_disposed &&
+      !busy &&
+      strategy.status != StrategyUiStatus.running &&
+      _supportsAutomation &&
+      _connectionRevision?.isNotEmpty == true;
+
+  Future<void> setAutoGenerate(bool value) async {
+    if (!canSetAutoGenerate ||
+        (autoGenerate == value && !_automationStateUnconfirmed)) {
+      return;
+    }
+    final epoch = _epoch;
+    busy = true;
+    error = null;
+    notifyListeners();
+    try {
+      final result = await gateway.post(
+        '/api/agent/automation',
+        <String, Object?>{
+          'auto_generate': value,
+          'connection_revision': _connectionRevision,
+        },
+      );
+      if (!_current(epoch)) return;
+      final revision = result['connection_revision'];
+      if (result['auto_generate'] != value ||
+          revision is! String ||
+          revision.isEmpty) {
+        throw const AgentGatewayException('automation_state_unconfirmed');
+      }
+      autoGenerate = value;
+      _automationStateUnconfirmed = false;
+      _connectionRevision = revision;
+    } on Object {
+      if (!_current(epoch)) return;
+      autoGenerate = false;
+      _automationStateUnconfirmed = true;
+      _connectionRevision = null;
+      error = _message(
+        const AgentGatewayException('automation_state_unconfirmed'),
+      );
+    } finally {
+      if (_current(epoch)) {
+        busy = false;
+        notifyListeners();
+      }
+    }
+  }
+
   Future<void> connect() async {
     if (busy || _disposed) return;
     final epoch = _epoch;
     busy = true;
     error = null;
     connectionCheckMessage = null;
+    _connectionRevision = null;
+    _supportsAutomation = false;
     notifyListeners();
     try {
       final state = await gateway.status();
       if (!_current(epoch)) return;
       connected = state['connected'] == true;
+      _supportsAutomation = state['auto_generate'] is bool;
+      final remoteAutoGenerate =
+          !state.containsKey('auto_generate') || state['auto_generate'] == true;
+      if (state['auto_generate'] == false) _automationStateUnconfirmed = false;
+      autoGenerate = remoteAutoGenerate && !_automationStateUnconfirmed;
+      if (remoteAutoGenerate && _automationStateUnconfirmed) {
+        error = _message(const AgentGatewayException('automation_paused'));
+      }
       provider = state['provider'] as String;
       if (!connected && state['error'] is String) {
         error = _message(AgentGatewayException(state['error'] as String));
@@ -182,11 +247,17 @@ final class AutomaticAgentController extends ChangeNotifier {
   Future<bool> saveConnection(Map<String, Object?> value) =>
       _changeConnection('/api/agent/connections', value);
   Future<bool> selectConnection(String id) => _changeConnection(
-      '/api/agent/connections/select', <String, Object?>{'connection_id': id});
+        '/api/agent/connections/select',
+        <String, Object?>{'connection_id': id},
+      );
   Future<bool> removeConnection(String id) => _changeConnection(
-      '/api/agent/connections/remove', <String, Object?>{'connection_id': id});
+        '/api/agent/connections/remove',
+        <String, Object?>{'connection_id': id},
+      );
   Future<bool> _changeConnection(
-      String path, Map<String, Object?> value) async {
+    String path,
+    Map<String, Object?> value,
+  ) async {
     if (busy || _disposed || strategy.status == StrategyUiStatus.running) {
       return false;
     }
@@ -219,8 +290,9 @@ final class AutomaticAgentController extends ChangeNotifier {
     busy = true;
     notifyListeners();
     try {
-      await gateway
-          .post('/api/auth/select', <String, Object?>{'account_id': id});
+      await gateway.post('/api/auth/select', <String, Object?>{
+        'account_id': id,
+      });
       if (!_current(epoch)) return;
       _resumeAttemptKey = null;
       busy = false;
@@ -241,8 +313,10 @@ final class AutomaticAgentController extends ChangeNotifier {
     busy = true;
     notifyListeners();
     try {
-      final result =
-          await gateway.post('/api/auth/logout', <String, Object?>{});
+      final result = await gateway.post(
+        '/api/auth/logout',
+        <String, Object?>{},
+      );
       if (!_current(epoch)) return;
       busy = false;
       await connect();
@@ -264,7 +338,7 @@ final class AutomaticAgentController extends ChangeNotifier {
   }
 
   Future<bool> _generate({bool automatic = false}) async {
-    if (!canGenerate || _disposed) return false;
+    if (!canGenerate || _disposed || (automatic && !autoGenerate)) return false;
     final epoch = _epoch;
     final previousError = error;
     var requested = false;
@@ -300,10 +374,12 @@ final class AutomaticAgentController extends ChangeNotifier {
       if (_requestFingerprint == fingerprint) return false;
       requested = true;
       final reply = await gateway.request(
-          model: model!,
-          prompt: buildAgentHandoffPrompt(context, strategyId: strategyId),
-          context: context,
-          stage: stage.name);
+        model: model!,
+        prompt: buildAgentHandoffPrompt(context, strategyId: strategyId),
+        context: context,
+        stage: stage.name,
+        automatic: automatic,
+      );
       if (!_current(epoch) ||
           strategy.sessionId != session ||
           strategy.strategyId != strategyId ||
@@ -363,7 +439,7 @@ final class AutomaticAgentController extends ChangeNotifier {
     if (_current(epoch) &&
         strategy.status != StrategyUiStatus.failed &&
         strategy.outcomeId != null) {
-      await generate();
+      await resumePending();
     }
   }
 
@@ -383,7 +459,9 @@ final class AutomaticAgentController extends ChangeNotifier {
     notifyListeners();
     try {
       await strategy.recordOutcome(
-          observation: observation, valence: OutcomeValence.neutral);
+        observation: observation,
+        valence: OutcomeValence.neutral,
+      );
     } finally {
       if (_current(epoch)) {
         busy = false;
@@ -394,7 +472,7 @@ final class AutomaticAgentController extends ChangeNotifier {
     if (_current(epoch) &&
         strategy.status != StrategyUiStatus.failed &&
         strategy.outcomeId != null) {
-      await generate();
+      await resumePending();
     }
   }
 
@@ -405,7 +483,7 @@ final class AutomaticAgentController extends ChangeNotifier {
     if (_current(epoch) &&
         strategy.status != StrategyUiStatus.failed &&
         decision == ReviewDecision.accept) {
-      await generate();
+      await resumePending();
     }
   }
 
@@ -414,6 +492,9 @@ final class AutomaticAgentController extends ChangeNotifier {
     _epoch++;
     gateway.cancel();
     connected = false;
+    autoGenerate = false;
+    _supportsAutomation = false;
+    _automationStateUnconfirmed = false;
     busy = false;
     checkingConnection = false;
     savingFeedback = false;
@@ -441,6 +522,11 @@ final class AutomaticAgentController extends ChangeNotifier {
   }
 
   void _recordRequestFailure(Object failure) {
+    if (failure is AgentGatewayException &&
+        failure.code == 'auto_generation_disabled') {
+      autoGenerate = false;
+      _connectionRevision = null;
+    }
     if (failure is AgentGatewayException &&
         const <String>{
           'sign_in_required',
@@ -486,6 +572,9 @@ final class AutomaticAgentController extends ChangeNotifier {
       'models_unavailable' => '当前连接未返回可用模型。请检查账号登录和模型配置后刷新连接；目标和反馈已保留。',
       'invalid_connection' => '连接配置无效，请检查名称、模型和地址。',
       'connection_limit' => '已保存的连接太多，请先删除不用的连接。',
+      'automation_state_unconfirmed' => '未能确认自动生成设置。已暂停自动生成，请刷新连接后核对并重试。',
+      'automation_paused' => '自动生成仍在本页暂停，网关已开启自动生成。请在 AI 连接中重试关闭。',
+      'auto_generation_disabled' => '自动生成已关闭。请刷新连接后按需手动生成。',
       'connection_changed' => 'AI 连接已在另一页面切换，请刷新连接后重试。',
       'connection_not_found' => '此连接已被移除，请重新选择。',
       'local_service_unavailable' ||

@@ -18,6 +18,7 @@ final class StrategyActionCard extends StatelessWidget {
     this.onReview,
     this.outcome,
     this.interactionBlocked = false,
+    this.autoGenerate = false,
     super.key,
   });
 
@@ -32,6 +33,7 @@ final class StrategyActionCard extends StatelessWidget {
   final ValueChanged<ReviewDecision>? onReview;
   final TextEditingController? outcome;
   final bool interactionBlocked;
+  final bool autoGenerate;
 
   static const _ink = Color(0xff123c32);
   static const _accent = Color(0xffc2f5d7);
@@ -179,7 +181,7 @@ final class StrategyActionCard extends StatelessWidget {
               else if (reviewing) ...<Widget>[
                 _button(
                   key: const Key('accept-review'),
-                  label: '确认复盘，准备下一轮',
+                  label: autoGenerate ? '确认复盘，准备下一轮' : '确认复盘',
                   onPressed:
                       busy ? null : () => onReview?.call(ReviewDecision.accept),
                 ),
@@ -242,8 +244,8 @@ final class StrategyActionCard extends StatelessWidget {
                       : () => onFeedback?.call(ExecutionStatus.skipped),
                   child: const Text('这次没做', style: TextStyle(color: _accent)),
                 ),
-                const Text('点击即保存反馈，并让 AI 自动复盘。',
-                    style: TextStyle(color: _accent, fontSize: 13)),
+                Text(autoGenerate ? '点击即保存反馈，并让 AI 自动复盘。' : '点击保存反馈，之后可手动请求复盘。',
+                    style: const TextStyle(color: _accent, fontSize: 13)),
               ] else if (controller.canRecordExecution &&
                   controller.executionId == null)
                 _button(

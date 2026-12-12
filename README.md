@@ -2,11 +2,9 @@
 
 一个 Agent-agnostic 的个人策略资产与反馈闭环系统，当前优先 Web 与用户自管的私有网关，后续保留 Android 设备方向。
 
-应用的能力由用户选择的 GPT 或其他外部 Agent 提供；Personal OS 保存结构化个人资料和连续历史，让常用 Agent 能基于这些数据继续规划和复盘。当前计划是固定 Web 候选版本、验证真实 Agent 和两轮使用，再验证变化展示、跨 Agent 接续和 Web 数据恢复。见[当前路线图](docs/ROADMAP.md)。
+Personal OS 自己保存、校验和恢复个人资料与行动历史。需要规划、解释和复盘时，由用户选择的外部 Agent 提出建议。用户决定是否采纳并记录实际结果。见[项目宪法](CONSTITUTION.md)、[项目章程](docs/PROJECT_CHARTER.md)与[当前路线图](docs/ROADMAP.md)。
 
 当前聚焦 Web 浏览器内的真实可用性和自动 Agent 闭环。Windows/Linux 启动包维护、Android 真机与两端同步后排；桌面包不再自动构建发布。见[Web 验证决策 0019](docs/decisions/0019-web-validation-only.md)。
-
-Personal OS保存个人已有资产、当前状态、目标、约束、策略、计划、执行、确定性结果和主观反馈。Codex或其他外部Agent/Harness通过MCP读取并维护这些数据，负责全部分析、推理、策略生成和复盘；Android App不内置特定模型，负责权威数据、执行监督和历史连续性。
 
 ## 自动 Agent Web 闭环
 
@@ -19,6 +17,8 @@ Personal OS保存个人已有资产、当前状态、目标、约束、策略、
 私有 Oracle 部署默认使用 **Codex · ChatGPT 账号**：在服务器执行 `bash personal-os.sh login`，由用户完成设备码登录，再刷新网页连接。该模式不填写 API 地址或密钥，不自动切换付费 API；真实推理权限和额度仍需账号验收。完整步骤见[Oracle 启动流程](docs/ORACLE_ALWAYS_FREE_START_HERE.md)。请求与回复在应用内自动完成，无需搬运提示词或 JSON。
 
 保存目标、成功标准、当前情况和执行限制 → 自动生成行动计划 → 用户确认并执行 → 记录结果 → 自动复盘 → 用户接受复盘 → 自动生成下一轮。行动卡在首屏；AI 连接集中在一张可折叠卡片，资料在一个编辑区维护，行动历史单独查看。当前目标和现状不会再重复出现在第二张资料卡。结构化资料和事件历史加密保存在所选网关的资料卷中，刷新或重启后可以接续；请求 AI 时会向所选服务发送当前上下文。
+
+**只记录，稍后再复盘**。展开 AI 连接，关闭默认开启的“自动生成计划与复盘”。目标、反馈和复盘决定仍会保存，重新打开页面或切换服务也会等待你点击生成。开关对该网关所有连接生效，重启后保留，导出的历史不含此设置。手动模式仍可单独测试 AI 连接。详见[决策 0020](docs/decisions/0020-intent-and-agent-boundaries.md)。
 
 展开 AI 连接，点击“接入其他 AI”，填写服务地址、模型和必要的密钥即可使用 Responses、OpenAI 兼容 API 或 HTTP Agent。连接加密保存在网关，可随时选择和编辑；切换 Agent 或删除连接保留目标与行动历史，下一次复盘继续带上已有结果。日常接入不需要设置环境变量。
 
@@ -34,7 +34,7 @@ Personal OS保存个人已有资产、当前状态、目标、约束、策略、
 → 目标与约束  
 → 外部Agent提出Strategy  
 → 用户接受Plan  
-→ Android监督Task执行  
+→ 用户执行并反馈<br>
 → 保存Execution、Outcome和Feedback  
 → Agent生成Review  
 → 创建Strategy新版本。
@@ -47,8 +47,8 @@ Personal OS保存个人已有资产、当前状态、目标、约束、策略、
 - Redmi Turbo是首个Primary Vault和dogfood设备；
 - Flutter UI + Dart-first core继续保留；
 - Android Vault 的权威边界继续适用；Web 网关的独立加密事件存储不冒充 Android Vault，也未实现两端同步；
-- 推理元交互完全交给外部Agent/Harness；
-- MCP是首选在线接口；
+- 外部 Agent/Harness 按授权提出建议，应用校验结果，用户决定是否接受；
+- Web 复用现有网关和协议。需要宿主发现工具时优先评估 MCP；
 - JSON/JSONL Context与Proposal Bundle是兼容和退出接口；
 - UI、MCP和文件导入共享同一Application API；
 - Agent可以维护资产、创建策略、计划和复盘，但不能篡改历史；
@@ -58,7 +58,7 @@ Personal OS保存个人已有资产、当前状态、目标、约束、策略、
 
 围绕一个真实Goal完成两轮策略迭代：
 
-1. Android建立PersonalAsset、Goal和Constraint；
+1. 用户建立个人资料、目标和约束；
 2. 外部Agent读取目标上下文；
 3. Agent写入Strategy v1和有限周期Plan；
 4. App监督执行并记录结果；

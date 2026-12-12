@@ -263,13 +263,68 @@ try {
   const checkScreenshot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(screenshotPath('check'), Buffer.from(checkScreenshot.data, 'base64'));
   console.log('Actual compiled app completed a fixture Agent response check without sharing personal context or changing history.');
+  const aiHttpCount = () => requests.filter(u => u.includes('/api/agent/request') || u.includes('/api/agent/check')).length;
+  const scrollToTop = async () => {
+    await call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: viewport.width / 2, y: 500, deltaX: 0, deltaY: -1600 });
+    await delay(300);
+  };
+  const waitForButton = async label => {
+    for (let attempt = 0; attempt < 80; attempt++) {
+      await call('Runtime.evaluate', { expression: "document.querySelector('flt-semantics-placeholder')?.click()" });
+      const ax = await call('Accessibility.getFullAXTree');
+      if (ax.nodes.some(n => n.role?.value === 'button' && n.name?.value === label
+        && !(n.properties || []).some(p => p.name === 'disabled' && p.value?.value === true))) return;
+      await delay(100);
+    }
+    assert.fail(`Expected an enabled button: ${label}`);
+  };
+  const manualFirstPlan = viewportName === 'desktop';
+  const toggleAutomation = async enabled => {
+    await clickButton('自动生成计划与复盘', { roles: ['switch', 'checkbox', 'button'] });
+    for (let attempt = 0; attempt < 50 && connections.state.auto_generate !== enabled; attempt++) {
+      await delay(100);
+    }
+    assert.equal(connections.state.auto_generate, enabled, 'Automation setting was not persisted');
+  };
+  const beforeManualPlan = aiHttpCount();
+  if (manualFirstPlan) await toggleAutomation(false);
   // Complete the new feedback interaction in the compiled app itself. Input is
   // disposable CI data; choosing "没做" explicitly avoids claiming execution.
-  await call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: viewport.width / 2, y: 500, deltaX: 0, deltaY: -1600 });
-  await delay(300);
+  await scrollToTop();
   await enterText('目标', 'CI 目标：验证一键反馈');
-  await clickButton('保存并生成行动计划');
+  if (manualFirstPlan) {
+    await clickButton('保存目标');
+    let goalSaved = false;
+    for (let attempt = 0; attempt < 50 && !goalSaved; attempt++) {
+      goalSaved = (await store.read('history')).events.some(event =>
+        event.event_type === 'goal.created' && event.payload.title === 'CI 目标：验证一键反馈');
+      if (!goalSaved) await delay(100);
+    }
+    assert.ok(goalSaved, 'Manual mode did not persist the goal');
+    assert.equal(aiHttpCount(), beforeManualPlan, 'Saving a goal in manual mode requested AI');
+    assert.equal(checks.length, 1);
+    await call('Page.reload', { ignoreCache: true });
+    await waitForButton('生成行动计划');
+    assert.equal(aiHttpCount(), beforeManualPlan, 'Reopening a goal in manual mode requested AI');
+    assert.equal(checks.length, 1);
+    await clickButton('生成行动计划');
+  } else {
+    await clickButton('保存并生成行动计划');
+  }
+  // Wait for the imported proposal and the action card's scroll animation.
+  // The fixture may receive a request before Chrome delivers its network event.
+  await waitForButton('就按这个计划开始');
+  await scrollToTop();
+  if (manualFirstPlan) {
+    assert.deepEqual(checks.map(request => request.stage), ['proposal', 'proposal']);
+    assert.equal(aiHttpCount(), beforeManualPlan + 1, 'Explicit generation should request AI once');
+    await clickButton('使用 CI 测试模型', { expand: true });
+    await toggleAutomation(true);
+    await scrollToTop();
+    console.log('Compiled desktop verified manual goal save and reload made no AI requests before explicit plan generation.');
+  }
   await clickButton('就按这个计划开始');
+  await waitForButton('这次没做');
   await delay(250);
   const feedbackScreenshot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(screenshotPath('feedback'), Buffer.from(feedbackScreenshot.data, 'base64'));
@@ -351,7 +406,6 @@ try {
   // to the public shell must not expose history or make an inference request.
   const beforeExport = await store.read('history');
   const inferenceCount = checks.length;
-  const aiHttpCount = () => requests.filter(u => u.includes('/api/agent/request') || u.includes('/api/agent/check')).length;
   const aiRequestsBeforeExport = aiHttpCount();
   const downloadDir = join(profile, 'downloads');
   await mkdir(downloadDir);

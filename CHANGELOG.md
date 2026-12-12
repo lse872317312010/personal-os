@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-12 — Separate recording from model requests
+
+- Adopted the Personal OS constitution and documented the responsibilities of the user, local services and external Agents in decision 0020.
+- Added a gateway-wide automatic generation switch to the Web app. Existing and new profiles retain automatic generation by default.
+- Added regression checks for manual planning, review and revision, stale tabs, failed settings writes and persistence across reloads.
+
 ## 2026-10-08 — Freeze the Web candidate validation scope
 
 - Included source Web startup changes in browser CI triggers and checked the startup script syntax;

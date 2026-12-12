@@ -165,7 +165,7 @@ final class _AutomaticStrategyScreenState extends State<AutomaticStrategyScreen>
         setState(() =>
             _contextNotice = existing ? '资料已保存，下次 AI 请求会使用更新后的内容。' : '目标已保存。');
       }
-      if (!existing && agent.canGenerate) await _generate();
+      if (!existing) await _resume();
     }
   }
 
@@ -207,6 +207,7 @@ final class _AutomaticStrategyScreenState extends State<AutomaticStrategyScreen>
                       if (strategy.strategyId != null)
                         StrategyActionCard(
                           controller: strategy,
+                          autoGenerate: agent.autoGenerate,
                           interactionBlocked: busy,
                           onStart: busy ? null : _start,
                           onReject: busy
@@ -269,7 +270,7 @@ final class _AutomaticStrategyScreenState extends State<AutomaticStrategyScreen>
                                       ? '正在测试 AI 是否能够响应…'
                                       : agent.savingFeedback
                                           ? '正在保存你的行动反馈…'
-                                          : 'AI 正在结合你的资料和行动历史思考…')),
+                                          : '正在处理请求…')),
                             ])),
                       if (agent.error != null ||
                           strategy.status == StrategyUiStatus.failed)
@@ -324,7 +325,7 @@ final class _AutomaticStrategyScreenState extends State<AutomaticStrategyScreen>
                                   : _saveGoal,
                               child: Text(strategy.personalGoalRecord != null
                                   ? '保存资料'
-                                  : agent.connected
+                                  : agent.connected && agent.autoGenerate
                                       ? '保存并生成行动计划'
                                       : '保存目标')),
                           if (_contextNotice != null)
@@ -418,15 +419,7 @@ final class _AutomaticStrategyScreenState extends State<AutomaticStrategyScreen>
         title: Text(agent.connected
             ? '使用 ${agent.connectionName ?? agent.provider}'
             : '连接你的 AI'),
-        subtitle: Text(agent.hasPendingContinuation && !agent.connected
-            ? '资料已保存，连接后会自动继续计划或复盘'
-            : agent.connected
-                ? agent.connectionCheckMessage ?? '已配置，可生成计划或测试 AI 响应'
-                : agent.provider == 'codex-cli'
-                    ? '在服务器登录 ChatGPT 账号后刷新连接'
-                    : agent.provider == 'chatgpt'
-                        ? '首次登录一次，以后自动调用'
-                        : '检查服务配置，保存后自动调用'),
+        subtitle: Text(_connectionSummary),
         childrenPadding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         children: <Widget>[
           if (!agent.connected && agent.provider == 'codex-cli') ...<Widget>[
@@ -546,8 +539,45 @@ final class _AutomaticStrategyScreenState extends State<AutomaticStrategyScreen>
                   onPressed: busy ? null : agent.logout,
                   child: const Text('退出 AI 账号')),
           ]),
+          SwitchListTile(
+            key: const Key('automatic-generation-switch'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('自动生成计划与复盘'),
+            subtitle: Text(agent.automationStateUnconfirmed
+                ? '仅本页暂停，网关设置尚未同步。刷新连接后可重试关闭。'
+                : agent.autoGenerate
+                    ? '此网关可在首次保存目标、提交反馈或确认复盘后请求 AI，重新连接时可继续待办。'
+                    : '此网关仅在你点击生成或复盘时请求 AI。连接测试仍可单独使用。'),
+            value: agent.autoGenerate,
+            onChanged: busy || !agent.canSetAutoGenerate
+                ? null
+                : agent.setAutoGenerate,
+          ),
+          if (agent.automationStateUnconfirmed)
+            TextButton(
+              onPressed: agent.canSetAutoGenerate
+                  ? () => agent.setAutoGenerate(false)
+                  : null,
+              child: const Text('重试关闭自动生成'),
+            ),
         ],
       ));
+
+  String get _connectionSummary {
+    if (agent.automationStateUnconfirmed) return '自动生成仅在本页暂停，请核对网关设置';
+    if (!agent.autoGenerate) {
+      return agent.connectionCheckMessage ??
+          (agent.connected ? '已连接，手动生成计划与复盘' : '手动模式，连接后可按需生成');
+    }
+    if (agent.hasPendingContinuation && !agent.connected) {
+      return '资料已保存，连接后会自动继续计划或复盘';
+    }
+    if (agent.connected) {
+      return agent.connectionCheckMessage ?? '已配置，可生成计划或测试 AI 响应';
+    }
+    if (agent.provider == 'codex-cli') return '在服务器登录 ChatGPT 账号后刷新连接';
+    return agent.provider == 'chatgpt' ? '首次登录一次，以后自动调用' : '检查服务配置，保存后自动调用';
+  }
 
   List<Map<String, Object?>> get _additionalContextRecords {
     final editableIds = <Object?>[

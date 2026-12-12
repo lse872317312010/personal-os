@@ -52,6 +52,108 @@ test('connection secrets stay encrypted, survive restart and never move to a cha
   restarted.store.write = originalWrite;
 });
 
+test('automatic generation defaults on when opening existing connection settings', async t => {
+  const { store, auth, connections } = await setup(t);
+  assert.equal(connections.state.auto_generate, true);
+  const legacy = { ...connections.state };
+  delete legacy.auto_generate;
+  await store.write('connections', legacy);
+  const opened = await new AgentConnections(store, auth).init();
+  assert.equal(opened.state.auto_generate, true);
+  assert.equal(opened.state.revision, legacy.revision);
+});
+
+test('automation setting persists and gates automatic requests before provider I/O', async t => {
+  const { directory, store, auth, connections } = await setup(t);
+  const seen = [];
+  const bridge = await fixtureServer(t, async (req, res, value) => {
+    seen.push(value);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ bundle: bundle(value.context.session_id, value.model) }));
+  });
+  const config = { label: 'Test bridge', kind: 'agent-http', agent_url: `${bridge}/agent`, model: 'test' };
+  await connections.save(config);
+  const id = connections.state.active;
+  const history = { revision: 1, events: [{ event_id: 'goal', sensitivity: 'd1' }] };
+  await store.write('history', history);
+  const gateway = createGateway({ store, auth, connections, providers: connections.provider });
+  const origin = await gateway.listen();
+  t.after(() => gateway.close());
+  const headers = { 'Content-Type': 'application/json', 'X-Personal-OS': '1' };
+  const status = async () => (await fetch(`${origin}/api/agent/status`, { headers })).json();
+  const post = (path, body) => fetch(`${origin}${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
+  const automation = (enabled, revision) => post('/api/agent/automation', { auto_generate: enabled, connection_revision: revision });
+  const request = (revision, trigger, path = '/api/agent/request') => post(path, {
+    connection_id: id, connection_revision: revision, trigger, model: 'test', stage: 'proposal', prompt: 'plan', context: '{"session_id":"goal"}',
+  });
+  const initial = await status();
+  assert.equal(initial.auto_generate, true);
+  assert.equal((await automation(false, initial.connection_revision)).status, 403);
+  headers['X-Personal-OS-CSRF'] = initial.csrf;
+  assert.equal((await automation('false', initial.connection_revision)).status, 400);
+  assert.equal((await request(initial.connection_revision)).status, 200);
+
+  const oldWrite = store.write.bind(store);
+  store.write = async () => { throw new Error('storage unavailable'); };
+  assert.equal((await automation(false, initial.connection_revision)).status, 503);
+  assert.equal(connections.state.auto_generate, true);
+  assert.equal(connections.state.revision, initial.connection_revision);
+
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  store.write = async (...args) => {
+    started.resolve();
+    await resume.promise;
+    return oldWrite(...args);
+  };
+  const pending = automation(false, initial.connection_revision);
+  await started.promise;
+  try {
+    assert.equal((await automation(true, initial.connection_revision)).status, 409);
+    assert.equal((await request(initial.connection_revision)).status, 409);
+  } finally {
+    resume.resolve();
+  }
+  const changed = await pending;
+  assert.equal(changed.status, 200);
+  store.write = oldWrite;
+  const disabled = await changed.json();
+  assert.equal(disabled.auto_generate, false);
+  assert.notEqual(disabled.connection_revision, initial.connection_revision);
+  const stale = await automation(true, initial.connection_revision);
+  assert.equal(stale.status, 409);
+  assert.deepEqual(await stale.json(), { error: 'connection_changed' });
+  assert.equal((await status()).auto_generate, false);
+
+  let providerChecks = 0;
+  connections.provider.status = async () => { providerChecks += 1; };
+  for (const [revision, trigger] of [[initial.connection_revision, undefined], [disabled.connection_revision, 'automatic']]) {
+    const blocked = await request(revision, trigger);
+    assert.equal(blocked.status, 409);
+    assert.deepEqual(await blocked.json(), { error: 'auto_generation_disabled' });
+  }
+  assert.equal(providerChecks, 0);
+  assert.equal(seen.length, 1);
+  assert.equal((await request(disabled.connection_revision, 'manual')).status, 200);
+  assert.equal((await request(disabled.connection_revision, undefined, '/api/agent/check')).status, 200);
+  assert.equal(providerChecks, 2);
+  assert.equal(seen.length, 3);
+  assert.ok(seen.every(payload => !Object.hasOwn(payload, 'trigger')));
+
+  await connections.save({ ...config, id, label: 'Edited' });
+  await connections.save({ ...config, label: 'Second' });
+  const other = connections.state.active;
+  await connections.select(id);
+  await connections.remove(other);
+  const restarted = await new AgentConnections(new ProtectedStore(directory), auth).init();
+  assert.equal(restarted.state.auto_generate, false);
+  assert.equal(restarted.state.active, id);
+  assert.equal(restarted.current.label, 'Edited');
+  assert.deepEqual(await store.read('history'), history);
+  const enabled = await automation(true, connections.state.revision);
+  assert.equal(enabled.status, 200);
+  assert.equal((await request((await enabled.json()).connection_revision)).status, 200);
+});
+
 test('real HTTP connection settings switch Agents without losing history, secrets or stale-client guards', async t => {
   const { store, auth, connections } = await setup(t);
   const seen = [], started = Promise.withResolvers(), resume = Promise.withResolvers();

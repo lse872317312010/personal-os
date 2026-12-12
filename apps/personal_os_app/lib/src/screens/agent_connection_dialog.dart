@@ -90,7 +90,9 @@ final class _AgentConnectionDialogState extends State<AgentConnectionDialog> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      const Text('设置一次，之后计划和复盘自动发送与接收。'),
+                      Text(widget.agent.autoGenerate
+                          ? '保存连接后，可自动继续待生成的计划或复盘。'
+                          : '保存连接后，你可以手动请求计划或复盘。'),
                       const SizedBox(height: 16),
                       TextFormField(
                           key: const Key('connection-name'),
