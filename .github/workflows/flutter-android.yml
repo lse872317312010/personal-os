@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/flutter-android.yml"
+      - ".github/scripts/check-robolectric-cache.sh"
       - "tool/**"
       - "apps/personal_os_app/**"
       - "packages/**"
@@ -16,6 +17,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/flutter-android.yml"
+      - ".github/scripts/check-robolectric-cache.sh"
       - "tool/**"
       - "apps/personal_os_app/**"
       - "packages/**"
@@ -28,13 +30,15 @@ on:
 permissions:
   contents: read
 
-# Only Gradle's dependency artifacts and versioned resolution metadata.
+# Gradle modules and Robolectric's test-only Android JARs with their SHA-512 files.
 # Keep wrapper distributions, build outputs, lock files, gc.properties,
 # user configuration and signing material outside this cache.
 env:
-  GRADLE_MODULE_PATHS: |
+  ANDROID_DEPENDENCY_PATHS: |
     ~/.gradle/caches/modules-2/files-2.1
     ~/.gradle/caches/modules-2/metadata-2.*
+    ~/.m2/repository/org/robolectric/android-all-instrumented/*/android-all-instrumented-*.jar
+    ~/.m2/repository/org/robolectric/android-all-instrumented/*/android-all-instrumented-*.jar.sha512
 
 concurrency:
   group: android-apk-${{ github.ref }}
@@ -55,6 +59,22 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Exercise the cache check on a disposable fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOME=$(mktemp -d)
+          export HOME
+          dir="$HOME/.m2/repository/org/robolectric/android-all-instrumented/test"
+          mkdir -p "$dir"
+          jar="$dir/android-all-instrumented-test.jar"
+          printf 'fixture' > "$jar"
+          if bash .github/scripts/check-robolectric-cache.sh; then exit 1; fi
+          sha512sum "$jar" | cut -d ' ' -f 1 > "$jar.sha512"
+          bash .github/scripts/check-robolectric-cache.sh
+          printf 'changed' > "$jar"
+          if bash .github/scripts/check-robolectric-cache.sh; then exit 1; fi
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -68,12 +88,15 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Restore Gradle dependencies from a verified main build
-        id: gradle-modules
+      - name: Restore Gradle and Robolectric dependencies from a verified main build
+        id: android-dependencies
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ${{ env.GRADLE_MODULE_PATHS }}
-          key: android-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/flutter-android.yml', 'apps/personal_os_app/android/**/*.gradle*', 'apps/personal_os_app/android/**/gradle*.properties', 'tool/android_mvp/bootstrap_gradle_wrapper.sh', '**/pubspec.yaml') }}
+          path: ${{ env.ANDROID_DEPENDENCY_PATHS }}
+          key: android-modules-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/flutter-android.yml', '.github/scripts/check-robolectric-cache.sh', 'apps/personal_os_app/android/**/*.gradle*', 'apps/personal_os_app/android/**/gradle*.properties', 'tool/android_mvp/bootstrap_gradle_wrapper.sh', '**/pubspec.yaml') }}
+
+      - name: Check Robolectric dependencies before using them
+        run: bash .github/scripts/check-robolectric-cache.sh
 
       - name: Use the same JDK for Flutter and Gradle
         run: flutter config --jdk-dir "$JAVA_HOME"
@@ -102,6 +125,9 @@ jobs:
 
       - name: Test and build debug APK
         run: bash tool/android_mvp/build_debug.sh
+
+      - name: Check Robolectric dependencies after tests
+        run: bash .github/scripts/check-robolectric-cache.sh
 
       - name: Enable KVM group permissions
         run: |
@@ -150,12 +176,15 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Restore Gradle dependencies from a verified main build
-        id: gradle-modules
+      - name: Restore Gradle and Robolectric dependencies from a verified main build
+        id: android-dependencies
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ${{ env.GRADLE_MODULE_PATHS }}
-          key: android-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/flutter-android.yml', 'apps/personal_os_app/android/**/*.gradle*', 'apps/personal_os_app/android/**/gradle*.properties', 'tool/android_mvp/bootstrap_gradle_wrapper.sh', '**/pubspec.yaml') }}
+          path: ${{ env.ANDROID_DEPENDENCY_PATHS }}
+          key: android-modules-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/flutter-android.yml', '.github/scripts/check-robolectric-cache.sh', 'apps/personal_os_app/android/**/*.gradle*', 'apps/personal_os_app/android/**/gradle*.properties', 'tool/android_mvp/bootstrap_gradle_wrapper.sh', '**/pubspec.yaml') }}
+
+      - name: Check Robolectric dependencies before using them
+        run: bash .github/scripts/check-robolectric-cache.sh
 
       - name: Use the same JDK for Flutter and Gradle
         run: flutter config --jdk-dir "$JAVA_HOME"
@@ -183,6 +212,9 @@ jobs:
       - name: Test and build debug APK
         run: bash tool/android_mvp/build_debug.sh
 
+      - name: Check Robolectric dependencies after tests
+        run: bash .github/scripts/check-robolectric-cache.sh
+
       - name: Enable KVM group permissions
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -202,12 +234,12 @@ jobs:
       - name: Prepare and verify release assets
         run: bash tool/android_mvp/prepare_release_assets.sh
 
-      - name: Save Gradle dependencies from the verified main build
-        if: steps.gradle-modules.outputs.cache-hit != 'true'
+      - name: Save Gradle and Robolectric dependencies from the verified main build
+        if: steps.android-dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ${{ env.GRADLE_MODULE_PATHS }}
-          key: ${{ steps.gradle-modules.outputs.cache-primary-key }}
+          path: ${{ env.ANDROID_DEPENDENCY_PATHS }}
+          key: ${{ steps.android-dependencies.outputs.cache-primary-key }}
 
       - name: Publish rolling release directly
         env:
