@@ -1,6 +1,6 @@
 # Oracle Always Free：开通服务器与启动 Personal OS
 
-更新：2026-10-30（Asia/Shanghai）；免费资源规格沿用 2026-10-13 核对的方案，创建前以账号控制台的免费标签和剩余配额为准。
+部署包更新于 2026-12-12（Asia/Shanghai）；免费资源规格沿用 2026-10-13 核对的方案，创建前以账号控制台的免费标签和剩余配额为准。
 
 ## 这套方案的范围
 
@@ -12,13 +12,13 @@ SSH 隧道访问。使用已经编译的实验包，服务器无需 Flutter SDK�
 Web 网关通过 `codex exec` 自动提交上下文、接收计划/复盘/修订。使用订阅
 额度，仍受账号实际权限和用量限制；不配置 API key、不自动转到付费 API。
 
-网关 36 项、打包器 7 项、归档安全 5 项及命令路由 8 项测试已通过 CI。原生 Arm64 Docker
+网关 40 项、打包器 7 项、归档安全 5 项及命令路由 8 项测试已通过 CI。原生 Arm64 Docker
 已完成镜像构建、CLI 兼容性、只读运行、私有卷、强制停止恢复及真实备份恢复
 加上镜像升级与回滚，共 9 项检查，使用合成资料和测试网页文件，没有登录账号或发起 AI 推理。
-[容器验收记录](https://github.com/lse872317312010/personal-os/actions/runs/40908800438)。
+[容器验收记录](https://github.com/lse872317312010/personal-os/actions/runs/46477053946)。
 部署包的 Web 产物来源也已核对。尚未在 OCI 实例执行，下列是待上机完成的流程。
 
-本版网页已通过 155 项应用测试、46 项 Chrome 测试及手机/桌面编译页面验收。
+本版网页已通过 168 项应用测试、53 项 Chrome 测试及手机/桌面编译页面验收。
 选择 Codex 连接后，未登录会显示下述服务器登录命令；连接表单不再要求 API
 地址或密钥。额度耗尽会保留计划和反馈，待额度恢复后再由你重试。
 若模型列表为空，页面会撤下旧连接和模型，提示检查登录与模型配置；修复后
@@ -90,7 +90,7 @@ Marketplace 镜像、额外数据库、负载均衡器或额外磁盘。
 
 ## 4. 在 Windows 准备文件并连接
 
-下载 `personal-os-oracle-experiment-20261013.tar.gz` 到 Downloads。
+下载 `personal-os-oracle-experiment-20261212.tar.gz` 到 Downloads。
 把 OCI 私钥存为 `.ssh\personal-os-oracle.key`。私钥仅供你自己使用；如果
 OpenSSH 提示权限太宽，在文件属性 → 安全 → 高级中关闭继承，只保留自己
 账户的访问权限。Oracle Linux 默认用户名是 `opc`，本方案 Ubuntu 用户名
@@ -101,7 +101,7 @@ OpenSSH 提示权限太宽，在文件属性 → 安全 → 高级中关闭继�
 ```powershell
 $ServerIp = "替换为OCI公网IPv4"
 $SshKey = "$env:USERPROFILE\.ssh\personal-os-oracle.key"
-$Bundle = "$env:USERPROFILE\Downloads\personal-os-oracle-experiment-20261013.tar.gz"
+$Bundle = "$env:USERPROFILE\Downloads\personal-os-oracle-experiment-20261212.tar.gz"
 
 Test-Path $SshKey
 Test-Path $Bundle
@@ -125,7 +125,7 @@ scp -i $SshKey $Bundle "ubuntu@${ServerIp}:~/"
 ```bash
 mkdir -p ~/personal-os-lab
 cd ~/personal-os-lab
-tar -xzf ~/personal-os-oracle-experiment-20261013.tar.gz
+tar -xzf ~/personal-os-oracle-experiment-20261212.tar.gz
 cd personal-os-oracle-experiment
 sha256sum -c SHA256SUMS
 ```
