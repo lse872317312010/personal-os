@@ -16,20 +16,50 @@ FixtureDocument decodeFixture(String source) {
   final events = _list(root['events'], 'events')
       .map((value) => decodeEvent(_map(value, 'event')))
       .toList(growable: false);
+  if (rawResults.length != events.length) {
+    throw const FormatException('expected one result per event occurrence');
+  }
+  final occurrences = <String, int>{};
+  final results = <String>[];
+  final reasons = <String?>[];
+  for (final (i, event) in events.indexed) {
+    final result = _map(rawResults[i], 'event_result');
+    final number =
+        occurrences.update(event.eventId, (n) => n + 1, ifAbsent: () => 1);
+    if (result['event_id'] != event.eventId ||
+        _integer(result['occurrence'] ?? 1, 'occurrence') != number) {
+      throw const FormatException('event occurrence mismatch');
+    }
+    results.add(_string(result['result'], 'result'));
+    reasons.add(result['reason_code'] as String?);
+  }
+  final assertions =
+      _list(expectations['projection_assertions'], 'projection_assertions')
+          .map((item) {
+    final assertion = _map(item, 'assertion');
+    if (!assertion.containsKey('equals')) {
+      throw const FormatException('missing assertion value');
+    }
+    return (
+      path: _string(assertion['path'], 'path'),
+      expected: assertion['equals']
+    );
+  }).toList(growable: false);
+  final invariants = _list(expectations['invariants'], 'invariants')
+      .map((value) => _string(value, 'invariant'))
+      .toList(growable: false);
   return FixtureDocument(
     sequenceId: _string(root['sequence_id'], 'sequence_id'),
     contractTests: _list(root['contract_tests'], 'contract_tests')
         .map((value) => _string(value, 'contract_test'))
         .toList(growable: false),
     events: events,
-    expectedResults: rawResults
-        .map(
-            (value) => _string(_map(value, 'event_result')['result'], 'result'))
-        .toList(growable: false),
-    projectionAssertionCount:
-        _list(expectations['projection_assertions'], 'projection_assertions')
-            .length,
-    invariantCount: _list(expectations['invariants'], 'invariants').length,
+    expectedResults: results,
+    expectedReasons: reasons,
+    assertions: assertions,
+    projectionAssertionCount: assertions.length,
+    invariants: invariants,
+    invariantCount: invariants.length,
   );
 }
 
@@ -96,18 +126,34 @@ ObjectRef decodeRef(String encoded) {
   );
 }
 
-Future<List<String>> loadFixturePaths(String manifestPath) async {
+Future<List<String>> loadFixturePaths(String manifestPath) async =>
+    (await loadFixtureEntries(manifestPath))
+        .map((item) => item.path)
+        .toList(growable: false);
+
+Future<List<FixtureEntry>> loadFixtureEntries(String manifestPath) async {
   final manifestFile = File(manifestPath).absolute;
   final root = _map(
     jsonDecode(await manifestFile.readAsString()),
     'manifest',
   );
   final base = manifestFile.parent;
-  return _list(root['fixtures'], 'fixtures')
-      .map((entry) => _map(entry, 'fixture entry'))
-      .map((entry) =>
-          base.uri.resolve(_string(entry['path'], 'path')).toFilePath())
-      .toList(growable: false);
+  return _list(root['fixtures'], 'fixtures').map((raw) {
+    final entry = _map(raw, 'fixture entry');
+    final setup = _list(entry['setup'] ?? const [], 'setup').map((item) {
+      final range = _map(item, 'setup range');
+      return (
+        sequenceId: _string(range['sequence_id'], 'sequence_id'),
+        first: _string(range['first'], 'first'),
+        last: _string(range['last'], 'last')
+      );
+    }).toList(growable: false);
+    return (
+      sequenceId: entry['sequence_id'] as String?,
+      path: base.uri.resolve(_string(entry['path'], 'path')).toFilePath(),
+      setup: setup
+    );
+  }).toList(growable: false);
 }
 
 Map<String, Object?> _map(Object? value, String label) {

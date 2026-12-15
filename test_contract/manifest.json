@@ -4,9 +4,21 @@
   "canonicalization": "RFC8785",
   "fixtures": [
     {"sequence_id":"S1","path":"../fixtures/event_sequences/s1_baseline_to_active_plan.json"},
-    {"sequence_id":"S2","path":"../fixtures/event_sequences/s2_feedback_revision.json"},
-    {"sequence_id":"S3","path":"../fixtures/event_sequences/s3_revoke_and_delete.json"},
-    {"sequence_id":"S4","path":"../fixtures/event_sequences/s4_duplicate_and_late_event.json"}
+    {
+      "sequence_id":"S2","path":"../fixtures/event_sequences/s2_feedback_revision.json",
+      "setup":[{"sequence_id":"S1","first":"S1-E01","last":"S1-E16"}]
+    },
+    {
+      "sequence_id":"S3","path":"../fixtures/event_sequences/s3_revoke_and_delete.json",
+      "setup":[{"sequence_id":"S1","first":"S1-E01","last":"S1-E06"}]
+    },
+    {
+      "sequence_id":"S4","path":"../fixtures/event_sequences/s4_duplicate_and_late_event.json",
+      "setup":[
+        {"sequence_id":"S1","first":"S1-E01","last":"S1-E17"},
+        {"sequence_id":"S2","first":"S2-E02","last":"S2-E04"}
+      ]
+    }
   ],
   "tests": [
     {"id":"CT-001","fixtures":["S1"],"coverage":"initial"},

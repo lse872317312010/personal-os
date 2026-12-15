@@ -2,12 +2,23 @@ import 'package:personal_os_events/events.dart';
 
 enum CheckStatus { pass, unsupported, fail }
 
+typedef SetupRange = ({String sequenceId, String first, String last});
+typedef FixtureEntry = ({
+  String? sequenceId,
+  String path,
+  List<SetupRange> setup,
+});
+typedef ProjectionAssertion = ({String path, Object? expected});
+
 final class FixtureDocument {
   const FixtureDocument({
     required this.sequenceId,
     required this.contractTests,
     required this.events,
     required this.expectedResults,
+    this.expectedReasons = const [],
+    this.invariants = const [],
+    this.assertions = const [],
     this.projectionAssertionCount = 0,
     this.invariantCount = 0,
   });
@@ -16,6 +27,9 @@ final class FixtureDocument {
   final List<String> contractTests;
   final List<EventEnvelope> events;
   final List<String> expectedResults;
+  final List<String?> expectedReasons;
+  final List<String> invariants;
+  final List<ProjectionAssertion> assertions;
   final int projectionAssertionCount;
   final int invariantCount;
 }
@@ -86,9 +100,9 @@ final class CorpusReport {
       failed += fixture.summary['fail'] ?? 0;
     }
     return <String, Object?>{
-      'adapter': 'dart-in-memory-v1',
+      'adapter': 'dart-in-memory-fixture-v2',
       'fixtures': fixtures.map((fixture) => fixture.toJson()).toList(),
-      'runner_version': 1,
+      'runner_version': 2,
       'status': failed > 0
           ? CheckStatus.fail.name
           : unsupported > 0
