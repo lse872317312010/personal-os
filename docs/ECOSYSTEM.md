@@ -9,7 +9,7 @@
 | embedded-project-pipeline | 原生 Python CLI 的示例评估与审核结果可登记。客户行动独立确认 |
 | QuantOs | [原生回放与 POS 对账](QUANTOS.md)达 L2，限公开合成日线。专业账本、事前预测、风险与市场验证归原项目。开放 #62 另验 |
 | android-pocket-nas | [成片回读](MEDIA_ARCHIVE.md)达限定 L2。用本地目录验证超时核对与取回。双手机、实际网络和授权同步待验 |
-| android-automation | 已登记。Redmi 和真机执行回执未验，不能推定为在线节点 |
+| android-automation | [预发布包和框架回执](ANDROID_FRAMEWORK.md)达限定 L2。Redmi 和真机执行回执未验，不能推定为在线节点 |
 | March7thAssistant、PetitMeow、WeChat-AI-AutoReply、animeko | 应用或适配器 Fork。上游许可与本地变更分开核对。首项 #1 仍开放，不能推定移动端可用。无消息或设备权限 |
 | local-motion-comic | [分镜参数与成片摘要](MEDIA_ARCHIVE.md)达限定 L2。CPU 合成使用合成图形与声音。H3、创作效果与发布权另验 |
 | lse-blog、lse872317312010.github.io、lse872317312010 | 博客源、静态站及资料展示。博客有 11 个开放依赖 PR，发布不属于 POS |
@@ -35,6 +35,7 @@ flowchart LR
   K -.-> D
   L[本地设备策略] -.-> M[通用或专用执行器]
   M -.-> D
+  N[Android 模拟器回执与预发布包] --> D
 ```
 
 实线表示已接通的本地数据路径，后续会话仅验证到 CLI 进程。虚线为候选。研究场景还可由授权资料提出假设，交给独立项目验证；商业场景可引用获准的工程能力，交付前需用户复核。不得借由图中关系授权调用。
