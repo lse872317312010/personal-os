@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from ecosystem.core import Error, decode, digest, encode
@@ -114,3 +115,17 @@ class Archive(Local):
         self.deadline = time.monotonic() - 1
         with self.assertRaisesRegex(Error, "budget expired"):
             self.save()
+
+    def test_same_length_change_via_handle_or_path_is_rejected(self):
+        path = self.restore / "episode.mp4"
+        with path.open("rb") as stream:
+            opened = os.fstat(stream.fileno())
+        before = path.lstat()
+        for obj, name, first in ((media.os, "fstat", opened), (type(path), "lstat", before)):
+            changed = SimpleNamespace(st_dev=first.st_dev, st_ino=first.st_ino,
+                                      st_size=first.st_size, st_ctime_ns=first.st_ctime_ns,
+                                      st_mtime_ns=first.st_mtime_ns + 1)
+            reads = [first, changed] if name == "fstat" else [first, first, changed]
+            with self.subTest(name=name), patch.object(obj, name, side_effect=reads), \
+                    self.assertRaisesRegex(Error, "file changed while reading"):
+                media.inspect(path, self.deadline)

@@ -29,13 +29,23 @@ def inspect(path, deadline, *, limit=None):
     raw = bytearray()
     count = 0
 
-    def unchanged(info):
-        require(os.path.samestat(before, info) and info.st_size == before.st_size and
-                info.st_mtime_ns == before.st_mtime_ns and info.st_ctime_ns == before.st_ctime_ns,
+    def unchanged(first, last):
+        require(os.path.samestat(first, last) and last.st_size == first.st_size and
+                last.st_mtime_ns == first.st_mtime_ns and last.st_ctime_ns == first.st_ctime_ns,
                 "file changed while reading", 4)
 
-    with path.open("rb") as stream:
-        unchanged(os.fstat(stream.fileno()))
+    def local(name, flags):
+        return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+    with open(path, "rb", opener=local) as stream:
+        # Windows path and descriptor stat use different metadata APIs. Compare
+        # each with its own before/after sample, retaining the POSIX cross-check.
+        opened = os.fstat(stream.fileno())
+        require(stat.S_ISREG(opened.st_mode) and opened.st_size == before.st_size,
+                "file changed before reading", 4)
+        if os.name == "posix":
+            unchanged(before, opened)
+        unchanged(before, path.lstat())
         while True:
             if time.monotonic() >= deadline:
                 raise Error("read budget expired", 5)
@@ -47,8 +57,8 @@ def inspect(path, deadline, *, limit=None):
             sha.update(chunk)
             if limit is not None:
                 raw.extend(chunk)
-        unchanged(os.fstat(stream.fileno()))
-    unchanged(path.lstat())
+        unchanged(opened, os.fstat(stream.fileno()))
+    unchanged(before, path.lstat())
     require(count == before.st_size, "incomplete read", 4)
     info = dict(name=path.name, size_bytes=count, sha256=sha.hexdigest())
     return (info, decode(raw)) if limit is not None else info
