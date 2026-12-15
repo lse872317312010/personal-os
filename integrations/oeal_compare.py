@@ -73,6 +73,15 @@ def assess(basis, output):
                 tolerance_a=TOLERANCE_A, unknowns=LIMITS)
 
 
+def link_original(reg, basis):
+    """Keep the original dependency, or a candidate summary of a rechecked Git projection."""
+    if basis["rechecked"] == "committed_projection":
+        return reg._projection("pwm.snapshot", "personal-os", "evidence", "历史仿真只读摘要",
+                               basis["commit"] + ":" + basis["file"],
+                               "仅投影复核，来源未独立认证", [], basis)
+    return basis["asset"]
+
+
 def compare(reg, basis, model_root, key, timeout):
     """Only a local candidate is stored. No upload or trust promotion."""
     require(reg.projects[PROJECT]["version"] == oeal.REV and
@@ -80,11 +89,7 @@ def compare(reg, basis, model_root, key, timeout):
     request = [METHOD, basis["asset"], basis.get("commit"), basis.get("sha256"), oeal.REV]
 
     def execute():
-        parent = basis["asset"]
-        if basis["rechecked"] == "committed_projection":
-            parent = reg._projection("pwm.snapshot", "personal-os", "evidence", "历史仿真只读摘要",
-                                     basis["commit"] + ":" + basis["file"],
-                                     "仅投影复核，来源未独立认证", [], basis)
+        parent = link_original(reg, basis)
         frames = [dict(id=c["evidence_id"], high_ms=c["high_ms"], period_ms=c["period_ms"])
                   for c in basis["cases"]]
         output = oeal.run(model_root, {"frames": frames}, timeout, placement=True)

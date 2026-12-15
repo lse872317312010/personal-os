@@ -49,6 +49,18 @@
   },
   {
     "schema": "pos.capability/1",
+    "id": "oeal.periodic",
+    "project": "open-engineering-agent-lab",
+    "invoke": "python3 integrations/oeal_periodic.py --help",
+    "inputs": "历史 PWM 单周期仿真，显式指定本地索引或获准的单实验副本",
+    "outputs": "固定模型下的周期稳态末值、均值、有效值、峰峰纹波及适用范围",
+    "environment": "Python 3.10+，Git 副本只读计算无需安装第三方包。登记另需本地索引依赖",
+    "permissions": "local, optional-explicit-owner-private-read",
+    "resources": "复核原记录后解析求值，不启动仿真、设备或模型服务",
+    "acceptance": "核对周期边界及能量平衡。仅为零速仿真条件下的解析推论，不能推断硬件损耗"
+  },
+  {
+    "schema": "pos.capability/1",
     "id": "pulse.verify",
     "project": "personal-os",
     "invoke": "./pos verify REF",
