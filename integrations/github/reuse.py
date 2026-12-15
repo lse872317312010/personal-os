@@ -25,7 +25,8 @@ def github(endpoint, fields):
     return decode(result.stdout)
 
 
-def recover(ref, query, commit, *, get=github, list_only=False):
+def recover(ref, query, commit, *, get=github, list_only=False, receipt_id=None):
+    require(not list_only or receipt_id is None, "--list does not read receipts")
     user = get("user", "{login,id}")
     login = user["login"]
     require(type(user["id"]) is int and user["id"] > 0 and
@@ -59,7 +60,7 @@ def recover(ref, query, commit, *, get=github, list_only=False):
     raw = base64.b64decode("".join(blob["content"].splitlines()), validate=True)
     git_id = hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
     require(len(raw) == entry["size"] and sha == git_id, "Git blob mismatch", 4)
-    return read_record(raw, commit, ref, path)
+    return read_record(raw, commit, ref, path, receipt_id=receipt_id)
 
 
 def main():
@@ -69,9 +70,11 @@ def main():
     selector.add_argument("--ref")
     selector.add_argument("--list", action="store_true", help="List references without reading blobs")
     parser.add_argument("--commit")
+    parser.add_argument("--receipt", help="Require the exact original simulation receipt")
     args = parser.parse_args()
     try:
-        result = recover(args.ref, args.query, args.commit, list_only=args.list)
+        result = recover(args.ref, args.query, args.commit, list_only=args.list,
+                         receipt_id=args.receipt)
         sys.stdout.buffer.write(encode(dict(schema="pos.cli/1", ok=True, data=result)) + b"\n")
         return 0
     except Error as exc:

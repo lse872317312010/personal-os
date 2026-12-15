@@ -64,6 +64,7 @@ class Handoff(Local):
         self.addCleanup(self.reg.db.close)
         args = SimpleNamespace(project=local.name, source=local, sample="test", timeout=15,
                                oeal=Path(os.environ["OEAL_ROOT"]), key="only-local-key")
+        self.args = args
         self.run_info = study(self.reg, args)
         self.ref = self.run_info["asset"]
         self.path = f"{handoff.FOLDER}/{self.ref.split('@')[1]}.json"
@@ -93,6 +94,11 @@ class Handoff(Local):
         self.assertEqual(answer["commit"], commit)
         self.assertEqual(answer["sha256"], digest(self.blob))
         self.assertFalse(answer["origin_authenticated"])
+        self.assertEqual(answer, self.cli("reuse", "--from-git", store, "--ref", self.ref,
+                                         "--receipt", answer["receipt"]))
+        self.cli("reuse", "--from-git", store, "--ref", self.ref,
+                 "--receipt", "sim-" + "0" * 64, code=4)
+        self.cli("reuse", "--from-git", store, "--list", "--receipt", answer["receipt"], code=2)
         expected = self.cli("--read-only", "reuse", "--query", "pwm")
         for key in ("asset", "source", "receipt", "scope", "cases", "unknowns", "conditions"):
             self.assertEqual(answer[key], expected[key])
@@ -102,6 +108,32 @@ class Handoff(Local):
         tree = git(store, "rev-parse", "HEAD^{tree}")
         self.cli("reuse", "--from-git", store, "--list", "--commit", tree, code=4)
         self.cli("reuse", "--list", code=2)
+
+    def test_same_content_different_execution_and_exact_receipt_selection(self):
+        first = self.run_info["receipt"]
+        self.args.key = "repeat-28"  # Its digest sorts before the original one.
+        other = study(self.reg, self.args)
+        self.assertEqual(self.ref, other["asset"])
+        self.assertLess(other["receipt"], first)
+        self.assertEqual(self.record, handoff.prepare(self.reg, self.ref))
+        self.assertEqual(self.cli("reuse", "--query", "PWM")["receipt"], first)
+        second = self.cli("reuse", "--ref", self.ref, "--receipt", other["receipt"])
+        self.assertEqual(second["receipt"], other["receipt"])
+        packed = self.cli("handoff", self.ref, "--owner-private", "--receipt", other["receipt"])
+        self.assertEqual(packed["receipt"]["id"], other["receipt"])
+        self.assertEqual(handoff.inspect_record(packed, self.ref)["cases"], second["cases"])
+        self.cli("reuse", "--ref", self.ref, "--receipt", "sim-" + "0" * 64, code=3)
+        self.cli("reuse", "--ref", self.ref, "--receipt", "wrong-format", code=2)
+
+    def test_receipt_for_other_input_is_not_eligible(self):
+        rid = self.run_info["receipt"]
+        wrong = dict(self.record["receipt"], artifacts=[self.ref, self.run_info["source"]])
+        self.reg.db.execute("UPDATE records SET body=?,digest=? WHERE kind='receipt' AND ref=?",
+                            (encode(wrong), digest(encode(wrong)), rid))
+        with self.assertRaises(Error):
+            reuse(self.reg, ref=self.ref, receipt_id=rid)
+        with self.assertRaises(Error):
+            handoff.prepare(self.reg, self.ref, receipt_id=rid)
 
     def test_refuse_ambiguous_or_retired_inputs(self):
         self.assertEqual(reuse(self.reg, ref=self.ref)["receipt"], self.run_info["receipt"])
@@ -157,6 +189,13 @@ class Handoff(Local):
 
         report = recover(self.ref, None, commit, get=get)
         self.assertEqual(report["asset"], self.ref)
+        self.assertEqual(report, recover(self.ref, None, commit, get=get,
+                                         receipt_id=self.run_info["receipt"]))
+        with self.assertRaises(Error):
+            recover(self.ref, None, commit, get=get, receipt_id="sim-" + "0" * 64)
+        with self.assertRaises(Error):
+            recover(None, None, None, get=lambda *_: self.fail("network read"), list_only=True,
+                    receipt_id=self.run_info["receipt"])
         metadata["default_branch"] = "main"
         replies[f"{base}/branches/main"] = {"sha": commit}
         self.assertEqual(report, recover(None, "pwm", None, get=get))

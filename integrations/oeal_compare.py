@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ecosystem import handoff, oeal
 from ecosystem.cli import Parser, respond
 from ecosystem.core import Registry, digest, directory, encode, require
-from ecosystem.reuse import check_origin, reuse
+from ecosystem.reuse import reuse
 from ecosystem.verification import PULSE_CONDITIONS, TOLERANCE_A, check_motor, measured
 
 PROJECT = "open-engineering-agent-lab"
@@ -101,7 +101,12 @@ def compare(reg, basis, model_root, key, timeout):
         return dict(asset=result, dependency=parent, receipt=reg._receipt(receipt, internal=True),
                     verification="candidate", check=check)
 
-    return reg.transaction(key, request, execute)
+    # Preserve the v1 idempotency fingerprint. A replay must still be tied
+    # to the execution selected by the caller, including on older indexes.
+    result = reg.transaction(key, request, execute)
+    require(result["check"]["original_receipt"] == basis["receipt"],
+            "comparison key belongs to a different original execution", 4)
+    return result
 
 
 def review(reg, ref):
@@ -117,8 +122,7 @@ def review(reg, ref):
                 basis["origin_authenticated"] is False and
                 data["original_receipt"] == basis["receipt"], "invalid summary", 4)
     else:
-        basis = reuse(reg, ref=parent)
-        check_origin(reg.get("receipt", data["original_receipt"]), basis["source"], parent)
+        basis = reuse(reg, ref=parent, receipt_id=data["original_receipt"])
     require(data["method"] == METHOD and data["files"] == oeal.FILES and
             data["original"] == basis["asset"], "missing original version", 4)
     return assess(dict(basis, receipt=data["original_receipt"]), data["output"])
@@ -133,6 +137,7 @@ def main():
     source.add_argument("--from-github", action="store_true")
     run.add_argument("--commit")
     run.add_argument("--ref", required=True)
+    run.add_argument("--receipt", help="Pin the execution used as the baseline")
     run.add_argument("--oeal", type=Path, required=True)
     run.add_argument("--timeout", type=int, default=30)
     run.add_argument("--key", required=True)
@@ -149,13 +154,14 @@ def main():
     require(1 <= args.timeout <= 300, "timeout must be 1..300 seconds")
     if args.from_github:
         from integrations.github.reuse import recover
-        basis = recover(args.ref, None, args.commit)
+        basis = recover(args.ref, None, args.commit, receipt_id=args.receipt)
     elif args.from_git is not None:
-        basis = handoff.from_git(args.from_git, args.commit, args.ref, None, args.timeout)
+        basis = handoff.from_git(args.from_git, args.commit, args.ref, None, args.timeout,
+                                 receipt_id=args.receipt)
     reg = Registry(directory(), args.timeout)
     try:
         if not external:
-            basis = reuse(reg, ref=args.ref)
+            basis = reuse(reg, ref=args.ref, receipt_id=args.receipt)
         return compare(reg, basis, args.oeal, args.key, args.timeout)
     finally:
         reg.db.close()
