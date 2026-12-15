@@ -23,6 +23,8 @@ python3 -B -S pos --read-only reuse --from-stdin "$SHA256" --ref "$REF" < "$FILE
 
 管道发送者必须结束写入。默认等待完整输入和结束标记共 10 秒，可在 reuse 前指定 `--timeout 30`，范围 1–300 秒。超时返回 5，不处理收到的前缀。普通文件重定向沿用字节上限，阻塞的文件系统读取不受此管道计时控制。
 
+仅有上述单文件时，也可继续[推导周期稳态](../docs/PWM_PERIODIC.md)或[检查接单证据缺口](#用已有仿真检查接单证据缺口)。两条命令均重新校验输入，使用 `--from-stdin "$SHA256" --ref "$REF"`。可指定原回执和 `--input-timeout 30`，计时范围与 reuse 相同。此模式不接受主题查询、Git 提交或登记键。
+
 相同内容可以由多次运行产生。REF 标识资产内容，RID 标识某一次运行。默认取当前本地索引中最先登记的匹配回执，不能由此推断其他索引或设备上的先后。Git 副本只含制作时所选的一次。要复核特定执行，使用已知 RID 并保留 REF、RID 和副本提交。若仅知 REF，可先从 receipts 找到 capability 为 oeal.pulse、artifacts 同时关联输入与结果的候选。
 
 ```sh
@@ -153,6 +155,13 @@ python3 -B -S integrations/pipeline_pulse.py --pipeline "$PIPELINE" --from-git "
 在网页空工作区中，只有明确获准使用本人的私有实验时，才可将第二条命令的 `--from-git "$STORE"` 换为 `--from-github`。没有固定引用时用 `--query PWM` 检索。多个版本先确认范围。指定旧回执但本机只有其他相同结果时必须停止。需要留存对照时使用带 POS 依赖的解释器，去掉 `-S` 并加 `--key KEY`。重复调用会重新核对，登记按键去重。不会回写来源或上传对照结果。
 
 核对原引用、回执和全部采样点后，把两组的最大绝对误差、点数和绑定摘要交给固定 Pipeline 的本地 plan、verify。原始轨迹、媒体、来源目录和客户资料不交给接单程序。用同一虚构工时和预算对照两种范围，所有价格仅作为测试条件。
+
+若获准使用的实验只有单个文件，仍需 Git 和上述 Pipeline 固定版本。按[单文件要求](#已有实验的只读复用)独立核对，不创建索引或确认提交。
+
+```sh
+python3 -B -S integrations/pipeline_pulse.py --pipeline "$PIPELINE" \
+  --from-stdin "$SHA256" --ref "$REF" --receipt "$RID" < "$FILE"
+```
 
 | 要求 | 看 comparison 中的字段 | 可以得出的结论 |
 |---|---|---|

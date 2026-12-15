@@ -125,6 +125,19 @@ class PortableStudy(unittest.TestCase):
         self.assertEqual((analysis["original"], analysis["original_receipt"]), (ref, rid))
         self.assertEqual(analysis["projection_sha256"], expected)
         self.assertFalse(analysis["simulation_rerun"])
+        offline = [sys.executable, "-B", "-S", "integrations/oeal_periodic.py",
+                   "--from-stdin", expected, "--ref", ref, "--receipt", rid]
+        for options, code in (([], 0), (["--key", "no-import"], 2), (["--commit", commit], 2),
+                              (["--input-timeout", "0"], 2)):
+            proc = subprocess.run([*offline, *options], cwd=reader, env={**env, "PATH": str(root / "no-tools")},
+                                  input=raw, timeout=15, capture_output=True)
+            self.assertEqual(proc.returncode, code, proc)
+            if code:
+                self.assertNotIn("data", json.loads(proc.stdout))
+            else:
+                self.assertEqual(json.loads(proc.stdout)["data"],
+                                 dict(result, rechecked="supplied_projection",
+                                      analysis=dict(analysis, commit=None)))
         for case, rms in zip(analysis["cases"], [1.39654604091451, 2.68113955036023], strict=True):
             self.assertAlmostEqual(case["pulse_rms_a"], rms, delta=1e-8)
         self.assertFalse((root / "missing").exists())

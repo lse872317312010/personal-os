@@ -14,11 +14,16 @@ python3 -B -S integrations/oeal_periodic.py --from-git "$STORE" --commit "$COMMI
   --ref "$REF" --receipt "$RID"
 # 仅当用户明确要求读取自己的私有 PWM 实验时使用，需要已授权的 gh
 python3 -B -S integrations/oeal_periodic.py --from-github --query PWM
+# 只有已授权的单个文件和独立留存的校验信息
+python3 -B -S integrations/oeal_periodic.py --from-stdin "$SHA256" \
+  --ref "$REF" --receipt "$RID" < "$FILE"
 ```
 
 只选一种来源。原记录需通过[单周期复核](../ecosystem/README.md#已有实验的只读复用)，包括回执关联、数值、来源及假设。多份候选时按提交、完整内容引用 REF 和原始执行回执 RID 选择。一个版本可由多次运行得出。要求精确复现时三项一起固定。GitHub 路径也支持相同的固定参数。私有副本没有执行者签名，不会认证来源身份。
 
-默认只读。要把结论保存在自己的本地索引，使用装有契约依赖的解释器，去掉 `-S` 并增加 `--key 新键`。registration 返回候选引用、依赖和此次计算回执。Git 副本只在本地关联既有的摘要格式，不会向 Git 写入。后续可用 `./pos --read-only trace 新引用` 与 `./pos --read-only payload 新引用` 查看来源和结果。回执 pending，不提升原资产的可信度。
+单文件计算只依赖 Python 3.10+ 标准库。按[文件核对规则](../ecosystem/README.md#已有实验的只读复用)提供独立留存的 SHA-256 及完整引用。提交为空，不能据此确认文件所在的仓库或原执行者。只输出推导结果，不接受 `--key`。
+
+本地索引和 Git 来源默认只读。要把结论保存在自己的本地索引，使用装有契约依赖的解释器，去掉 `-S` 并增加 `--key 新键`。registration 返回候选引用、依赖和此次计算回执。Git 副本只在本地关联既有的摘要格式，不会向 Git 写入。后续可用 `./pos --read-only trace 新引用` 与 `./pos --read-only payload 新引用` 查看来源和结果。回执 pending，不提升原资产的可信度。
 
 | analysis.cases 中的字段 | 在同一帧的含义 |
 |---|---|
