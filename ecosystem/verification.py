@@ -105,10 +105,14 @@ def available(registry, fresh, source):
                for index in (registry, fresh))
 
 
+def require_source(registry, source):
+    require(available(registry, Catalog(registry.home), source), "source unavailable", 4)
+
+
 def load_pulse(registry, ref):
     """Check again just before reading stored evidence, including after a claim."""
     asset, source = manifests(registry, ref)
-    require(available(registry, Catalog(registry.home), source), "source unavailable", 4)
+    require_source(registry, source)
     parent = asset["dependencies"][0]
     evidence = registry.payload(parent)
     require(evidence["index"] == "data/evidence.jsonl" and

@@ -207,21 +207,47 @@ def _stop(reg, row, state, *, pause_reasons=None):
                    (state, row["id"]))
 
 
-def finish(reg, row, state, failure, expected=None):
+def _completion_error(reg, row, seen):
+    """Check the original evidence under the write lock, without re-running the solver."""
+    spec = row["spec"]
+    ref = spec["input"]
+    try:
+        asset, source = verification.manifests(reg, ref)
+        verification.require_source(reg, source)
+        require(asset["sha256"] == row["checkpoint"], "input changed", 4)
+        parent = asset["dependencies"][0]
+        reg.payload(parent, recheck=True)
+        reg.payload(ref, recheck=True)
+    except (Error, OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
+        return "source or simulation input no longer available"
+    try:
+        # The lookup before computation can scan a long history. Revalidate that
+        # receipt by ID here. Only content-only requests may use another if lost.
+        receipt_id = spec.get("input_receipt")
+        if receipt_id is None and seen and reg.db.execute(
+                "SELECT 1 FROM records WHERE kind='receipt' AND ref=?", (seen,)).fetchone():
+            receipt_id = seen
+        origin(reg, ref, parent, receipt_id=receipt_id)
+    except (Error, ValueError, KeyError, TypeError, RecursionError, OverflowError):
+        return "original simulation receipt no longer available"
+    return None
+
+
+def finish(reg, row, state, failure, expected=None, *, seen=None):
     """Called inside one write transaction, including the attempt and receipt."""
     current = _live(reg, row, reconcile=state == "unknown")
     if state == "completed" and current["state"] != "running":
         _stop(reg, row, "paused" if current["state"] == "pause_requested" else "cancelled")
         return
+    if state == "completed":
+        failure = _completion_error(reg, current, seen)
+        if failure:
+            state = "failed"
+        # Checking a large input also consumes lease and attempt time.
+        current = _live(reg, row)
     now = now_ms()
     if state == "completed" and now > current["lease"]["started_ms"] + row["spec"]["budget"]["seconds"] * 1000:
         state, failure = "failed", "verification over budget"
-    if state == "completed":
-        # The input execution must still be verifiable when we commit a pass.
-        try:
-            scheduling.require_pin(reg, current["spec"])
-        except Error:
-            state, failure = "failed", "original simulation receipt no longer available"
     rid = attempts.key(row)
     attempts.close(reg, row, state, rid, now, expected)
     if state == "unknown":
@@ -292,15 +318,16 @@ def work(reg, max_steps=attempts.STEPS, *, expect=None, one_shot=False, pause_on
     spec = row["spec"]
     start = time.monotonic()
     expected = None
+    seen = None
     try:
         record = reg.get("work.start", attempts.key(row))
         require(record["checkpoint_valid"], "invalid recovery checkpoint", 4)
         if pause_on_pressure and _requested_stop(reg, row, True):
             return get(reg, row["id"])
         scheduling.require_pin(reg, spec)
-        asset, _, evidence, result = verification.load_pulse(reg, spec["input"])
+        asset, source, evidence, result = verification.load_pulse(reg, spec["input"])
         if "input_receipt" not in spec:
-            origin(reg, spec["input"], asset["dependencies"][0])
+            seen = origin(reg, spec["input"], asset["dependencies"][0])["id"]
         require(asset["sha256"] == row["checkpoint"], "input changed", 4)
         output = result["output"]
         checked = record["restored"]
@@ -308,6 +335,8 @@ def work(reg, max_steps=attempts.STEPS, *, expect=None, one_shot=False, pause_on
         for index in range(done, attempts.STEPS):
             if _requested_stop(reg, row, pause_on_pressure):
                 return get(reg, row["id"])
+            if index > done:
+                verification.require_source(reg, source)
             summary = verification.verify_case(evidence["frames"][index], output["cases"][index], output)
             require(time.monotonic() - start <= spec["budget"]["seconds"], "verification over budget")
             yield_after = index + 1 < attempts.STEPS and index + 1 - done >= max_steps
@@ -325,5 +354,5 @@ def work(reg, max_steps=attempts.STEPS, *, expect=None, one_shot=False, pause_on
         state, reason = "failed", "input, verification or time budget failed"
     with reg.db:
         reg.db.execute("BEGIN IMMEDIATE")
-        finish(reg, row, state, reason, expected)
+        finish(reg, row, state, reason, expected, seen=seen)
     return get(reg, row["id"])
