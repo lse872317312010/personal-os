@@ -91,6 +91,20 @@ def reserved(reg, key):
     return call
 
 
+def target_reserved(reg, call):
+    """Check existing v1 reservations, including launches lost before the receipt."""
+    target = call["target_sha256"]
+    # Responses are canonical JSON bytes. Decode only matches, not all task history.
+    rows = reg.db.execute("SELECT response FROM requests WHERE instr(response, ?)",
+                          (encode(target),))
+    for row in rows:
+        other = decode(row["response"])
+        if (isinstance(other, dict) and other.get("schema") == call["schema"]
+                and other.get("target_sha256") == target):
+            return True
+    return False
+
+
 def status(reg, key):
     call = reserved(reg, key)
     require(call, "unknown call", 3)
@@ -152,6 +166,7 @@ def run(reg, key, root, profile, output):
         nonlocal fresh
         require(node.admitted(reg), "local admission refused", 4)
         require(not destination.exists() and not destination.is_symlink(), "output already exists", 4)
+        require(not target_reserved(reg, call), "output reserved by another call", 4)
         require(not reg.db.execute("SELECT 1 FROM records WHERE kind IN (?,?) AND ref=?",
                                    (CAP, "receipt", call["id"])).fetchone(), "call id in use", 4)
         fresh = True
