@@ -17,7 +17,7 @@ FILES = {
 }
 
 
-def run(root, evidence, timeout):
+def run(root, evidence, timeout, *, placement=False):
     with tempfile.TemporaryDirectory() as tmp:
         for name, sha in FILES.items():
             data = blob(root, REV, name, timeout)
@@ -27,7 +27,10 @@ def run(root, evidence, timeout):
             dest.write_bytes(data)
         env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ}
         env["OPENBLAS_NUM_THREADS"] = "1"
-        process = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).with_name("simulate.py").resolve())],
+        command = [sys.executable, "-I", "-B", str(Path(__file__).with_name("simulate.py").resolve())]
+        if placement:
+            command.append("--placement")
+        process = subprocess.run(command,
                                  input=encode(evidence["frames"]), capture_output=True,
                                  timeout=timeout, check=True, cwd=tmp, env=env)
         return decode(process.stdout)

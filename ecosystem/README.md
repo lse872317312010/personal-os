@@ -63,6 +63,27 @@ python3 integrations/local_catalog.py --archive "$ARCHIVE"
 
 verify 从本地投影独立重算，检查摘要和每个采样，不读取原模型或重新运行仿真。再次验证原始材料时使用新幂等键重新执行 study。原始材料版本变化须另行登记。完整 JSON 产物通过 payload 显式读取。不同条件不应复用同一结论。
 
+## 用历史结果回答第二个问题
+
+相同周期、占空比与伏秒积分下，改用恒定平均电压或把高电平移到周期末，是否保留原来的末值？只有明确需要做新实验时才启动对照。仅查询上次结果时使用上面的只读命令。
+
+先用 reuse 核对条件，取得完整 REF。以下第一行适用于已有原始研究的本地索引，第二行适用于只有已授权私有副本的新工作区。两者选一。COMMIT 为刚复核过的副本提交，也可用 `--from-git "$STORE"` 代替 `--from-github`。OEAL 为上面的固定模型检出。
+
+```sh
+python3 integrations/oeal_compare.py run --ref "$REF" --oeal "$OEAL" --key comparison-001
+python3 integrations/oeal_compare.py run --from-github --commit "$COMMIT" --ref "$REF" --oeal "$OEAL" --key comparison-002
+```
+
+原前置脉冲直接复用。新运行只计算恒定平均电压和后置脉冲，分别按 10 µs 与 5 µs 核对。输出中的 asset 为新的 RESULT，receipt 为 RID。逐点解析误差达标时只表示数值核验通过。检查每组的 resolved_front_lt_average_lt_back 判断是否支持预设次序。差距不超过两倍误差上限时不判定有区分度。
+
+```sh
+./pos --read-only trace "$RESULT"
+./pos --read-only receipt "$RID"
+python3 integrations/oeal_compare.py review "$RESULT"
+```
+
+review 在本地复算新增轨迹，无需 OEAL 或网络。原索引保留完整父链。使用 Git 副本时，新增的本地依赖只保存复核摘要及固定引用，复核原波形仍需原副本。新实验和该摘要均为本地候选，不上传、不改变原资产的可信等级。仅在指定理想单周期模型内解释末值，不外推长期平均电流、控制参数或实机安全边界。
+
 ## 登记其他成果
 
 `./pos register asset FILE --key KEY` 和 `./pos register receipt FILE --key KEY` 接收[契约](contracts/README.md)限定的单个 JSON 对象。外部资产只接受 candidate，外部回执不允许自称验收通过。不会读取 location 对应的文件或 URL。已有后续版本时增补依赖关系，不覆盖旧版。
