@@ -58,8 +58,10 @@ def parser():
     select.add_argument("--list", action="store_true", help="List references in --from-git")
     pick.add_argument("--from-git", type=Path, help="Read a local private checkout, not the registry")
     pick.add_argument("--commit", help="Full private store commit, defaults to local HEAD")
+    pick.add_argument("--receipt", help="Require the exact original simulation receipt")
     pack = sub.add_parser("handoff", help="Print one approved experiment for private owner review")
     pack.add_argument("ref")
+    pack.add_argument("--receipt", help="Use a particular original simulation receipt")
     pack.add_argument("--owner-private", required=True, action="store_true",
                       help="Only for a separately authorized private destination")
     reg = sub.add_parser("register")
@@ -109,9 +111,9 @@ def dispatch(reg, a):
         return replay(reg, a.ref)
     if cmd == "reuse":
         require(a.commit is None and not a.list, "--commit and --list require --from-git")
-        return reuse(reg, ref=a.ref, query=a.query)
+        return reuse(reg, ref=a.ref, query=a.query, receipt_id=a.receipt)
     if cmd == "handoff":
-        return handoff.prepare(reg, a.ref)
+        return handoff.prepare(reg, a.ref, receipt_id=a.receipt)
     if cmd == "task":
         return jobs.get(reg, a.ref)
     if cmd == "node" and a.action == "status":
@@ -141,7 +143,8 @@ def execute():
     a = parser().parse_args()
     require(1 <= a.timeout <= 300, "timeout must be 1..300 seconds")
     if a.cmd == "reuse" and a.from_git is not None:
-        return handoff.from_git(a.from_git, a.commit, a.ref, a.query, a.timeout, list_only=a.list)
+        return handoff.from_git(a.from_git, a.commit, a.ref, a.query, a.timeout, list_only=a.list,
+                                receipt_id=a.receipt)
     if a.cmd in ("intent", "projects", "capabilities"):
         return dispatch(Catalog(directory(True, catalog_only=True)), a)
     if a.cmd == "node" and a.action == "status":

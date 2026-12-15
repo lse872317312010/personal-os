@@ -17,6 +17,16 @@ python3 -B pos --read-only reuse --from-git "$STORE" --query PWM
 
 读取会重建两个内容版本、校验原始回执的字段与关联、检查仿真假设并逐点复核数值。远程或本地 Git 投影均不写入索引，不执行材料内容。摘要能发现内容损坏，没有签名时不能证明原始采集、执行者或签发者身份。保留已知正确的引用和提交以便对照。
 
+相同内容可以由多次运行产生。REF 标识资产内容，RID 标识某一次运行。默认取当前本地索引中最先登记的匹配回执，不能由此推断其他索引或设备上的先后。Git 副本只含制作时所选的一次。要复核特定执行，使用已知 RID 并保留 REF、RID 和副本提交。若仅知 REF，可先从 receipts 找到 capability 为 oeal.pulse、artifacts 同时关联输入与结果的候选。
+
+```sh
+./pos --read-only receipts --query "$REF"
+./pos --read-only reuse --ref "$REF" --receipt "$RID"
+python3 -B integrations/github/reuse.py --commit "$COMMIT" --ref "$REF" --receipt "$RID"
+```
+
+只在授权范围内选用相应来源。离线 Git 的 reuse、生成私有投影的 handoff 以及下文 oeal_compare.py run 也可加 `--receipt "$RID"`。缺失或不匹配时停止，不退回其他执行。`--list` 只读目录，不与此选项组合。同一对照实验键绑定原回执，切换运行需另选键。
+
 只有另行获准整理这一个实验供所有者私下复用时，才可运行 `./pos --read-only handoff "$REF" --owner-private`。它向标准输出写一份 [限定格式](contracts/README.md) 的 JSON，不写外部存储。仅在私有环境审阅。版本文件相对路径为 `experiments/pwm.pulse/<64位版本>.json`。单次许可不会授权其他结果、公开发布或自动同步。不要传输整个注册表。
 
 ## 本地目录与依赖

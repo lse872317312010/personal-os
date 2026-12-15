@@ -168,10 +168,11 @@ class Registry(Catalog):
             require(identity == ref, "record identity mismatch", 4)
         return doc
 
-    def records(self, kind, prefix):
+    def records(self, kind, prefix, *, insertion_order=False):
         """Read checked records in one namespace. Prefix is literal, never a pattern."""
         for row in self.db.execute(
-            "SELECT ref FROM records WHERE kind=? AND instr(ref,?)=1 ORDER BY ref",
+            "SELECT ref FROM records WHERE kind=? AND instr(ref,?)=1 ORDER BY " +
+            ("rowid" if insertion_order else "ref"),
             (kind, prefix),
         ):
             yield row["ref"], self.get(kind, row["ref"])

@@ -31,6 +31,7 @@ class Placement(Local):
         self.addCleanup(self.reg.db.close)
         args = SimpleNamespace(source=archive, sample="test", project=archive.name, oeal=self.model,
                                key="base", timeout=20)
+        self.args = args
         self.asset = study(self.reg, args)["asset"]
         self.basis = reuse(self.reg, ref=self.asset)
 
@@ -53,6 +54,22 @@ class Placement(Local):
             [sys.executable, "integrations/oeal_compare.py", "review", result["asset"]],
             env={**os.environ, "POS_HOME": str(self.home)}, capture_output=True, check=True)
         self.assertEqual(json.loads(reader.stdout)["data"], report)
+
+    def test_exact_baseline_binding_preserves_existing_idempotency_keys(self):
+        old = compare(self.reg, self.basis, self.model, "prior", 20)
+        self.args.key = "repeated-study"
+        second = study(self.reg, self.args)
+        basis = reuse(self.reg, ref=self.asset, receipt_id=second["receipt"])
+        self.assertNotEqual(basis["receipt"], self.basis["receipt"])
+        with patch.object(oeal, "run", side_effect=AssertionError("unexpected simulation")):
+            with self.assertRaisesRegex(Error, "different original execution"):
+                compare(self.reg, basis, self.model, "prior", 20)
+            self.assertEqual(compare(self.reg, self.basis, self.model, "prior", 20), old)
+        new = compare(self.reg, basis, self.model, "next", 20)
+        self.assertEqual(old["dependency"], new["dependency"])
+        self.assertNotEqual(old["asset"], new["asset"])
+        for result, source in ((old, self.basis), (new, basis)):
+            self.assertEqual(review(self.reg, result["asset"])["original_receipt"], source["receipt"])
 
     def test_snapshot_is_not_a_promoted_study(self):
         doc = handoff.prepare(self.reg, self.asset)

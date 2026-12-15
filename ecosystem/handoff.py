@@ -74,13 +74,13 @@ def inspect_record(doc, ref):
     return summary(evidence, check, doc["receipt"])
 
 
-def prepare(reg, ref):
+def prepare(reg, ref, *, receipt_id=None):
     """No private catalog, command history, credentials, unrelated assets, or raw media."""
     asset, source, evidence, _ = inspect_pulse(reg, ref)
     project = reg.projects.get(source["project"])
     require(project and project["level"] in ("L2", "L3") and
             project["version"] == evidence["revision"], "source project not current", 4)
-    receipt = origin(reg, ref, asset["dependencies"][0])
+    receipt = origin(reg, ref, asset["dependencies"][0], receipt_id=receipt_id)
     result = reg.payload(ref)
     output = result["output"]
     # The other four columns are exactly 0.0 in this experiment. Round-trip the
@@ -114,19 +114,22 @@ def locate(paths, ref, query):
     return ref, path
 
 
-def read_record(raw, revision, ref, path):
+def read_record(raw, revision, ref, path, *, receipt_id=None):
     require(len(raw) <= 2_000_000, "oversized handoff", 4)
     record = decode(raw)
     _keys(record, "schema ok data")
     require(record["schema"] == "pos.cli/1" and record["ok"] is True, "invalid envelope", 4)
     info = inspect_record(record["data"], ref)
+    require(receipt_id is None or info["receipt"] == receipt_id,
+            "stored receipt differs from requested run", 4)
     return dict(info, rechecked="committed_projection", sharing="owner-private",
                 commit=revision, file=path, sha256=digest(raw), matches_catalog=None,
                 origin_authenticated=False)
 
 
-def from_git(root, commit, ref, query, timeout, *, list_only=False):
+def from_git(root, commit, ref, query, timeout, *, list_only=False, receipt_id=None):
     """Read only committed Git blobs. A private checkout is supplied by the owner."""
+    require(not list_only or receipt_id is None, "--list does not read receipts")
     revision = commit if commit is not None else archive.head(root, timeout)
     _text(r"[0-9a-f]{40}|[0-9a-f]{64}", revision)
     require(archive.git(root, timeout, "cat-file", "-t", revision).strip() == b"commit",
@@ -137,4 +140,5 @@ def from_git(root, commit, ref, query, timeout, *, list_only=False):
     if list_only:
         return listing(paths, revision)
     ref, path = locate(paths, ref, query)
-    return read_record(archive.blob(root, revision, path, timeout), revision, ref, path)
+    return read_record(archive.blob(root, revision, path, timeout), revision, ref, path,
+                       receipt_id=receipt_id)
