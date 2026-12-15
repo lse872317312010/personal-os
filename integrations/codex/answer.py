@@ -66,6 +66,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("schema")
     check = sub.add_parser("check")
+    check.add_argument("--input-timeout", type=int, default=10, help="seconds to receive a complete pipe input")
     source = check.add_mutually_exclusive_group(required=True)
     source.add_argument("--from-git", type=Path)
     source.add_argument("--from-github", action="store_true")
@@ -74,7 +75,7 @@ def main():
     args = parser.parse_args()
     if args.command == "schema":
         return READER
-    raw = sys.stdin.buffer.read(65537)
+    raw = handoff.read_input(sys.stdin.buffer, 65536, args.input_timeout)
     require(0 < len(raw) <= 65536, "expected one small JSON answer on stdin")
     answer = decode(raw)
     if args.from_github:

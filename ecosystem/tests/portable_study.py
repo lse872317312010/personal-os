@@ -14,6 +14,33 @@ from ecosystem.tests.test_handoff import git
 
 
 class PortableStudy(unittest.TestCase):
+    def test_stalled_input_never_uses_a_partial_study_or_answer(self):
+        ref = "pwm.pulse@" + "a" * 64
+        with tempfile.TemporaryDirectory() as scratch:
+            empty = Path(scratch) / "absent"
+            env = {**os.environ, "POS_HOME": str(empty), "PYTHONUTF8": "1"}
+            for command in (
+                ["pos", "--read-only", "--timeout", "1", "reuse", "--from-stdin", "b" * 64, "--ref", ref],
+                ["integrations/codex/answer.py", "check", "--input-timeout", "1", "--from-git", empty,
+                 "--ref", ref, "--commit", "c" * 40, "--receipt", "sim-" + "d" * 64],
+            ):
+                with self.subTest(command=command[0]), subprocess.Popen(
+                    [sys.executable, "-B", "-S", *command], env=env, stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                ) as proc:
+                    try:
+                        proc.stdin.write(b'{"incomplete":')
+                        proc.stdin.flush()
+                        self.assertEqual(proc.wait(timeout=8), 5)
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                        output, errors = proc.communicate(timeout=5)
+                    self.assertFalse(errors)
+                    self.assertEqual(json.loads(output), dict(schema="pos.cli/1", ok=False,
+                                                              error="input pipe timed out", code=5))
+                    self.assertFalse(empty.exists())
+
     def test_lookup_in_a_clean_checkout_without_packages(self):
         with tempfile.TemporaryDirectory() as scratch:
             empty = Path(scratch) / "no-index"
