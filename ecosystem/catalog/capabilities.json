@@ -125,7 +125,7 @@
     "project": "QuantOs",
     "invoke": "python3 integrations/quantos_call.py run --quantos DIR --profile standard --output NEW.json --key KEY",
     "inputs": "明确发起一次固定版本的公开合成回放，配置限 standard、fee-limit 或 insufficient-cash",
-    "outputs": "本地新报告、候选、原生退出码、回执或待核对。用 status --key KEY 只读查询",
+    "outputs": "本地新报告、候选、原生退出码、回执或待核对。status --key KEY 查原状态。inspect --key KEY --quantos DIR --output FILE 只读核对原位置的报告",
     "environment": "本机 Git 对象、Python 3.12、POS 依赖和 Backtrader 1.9.78.123",
     "permissions": "local-demo-only",
     "resources": "本机前台，子进程限 35 秒，无账户、行情或后台触发",

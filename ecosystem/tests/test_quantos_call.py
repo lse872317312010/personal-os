@@ -47,6 +47,13 @@ class Call(Local):
         self.assertNotIn(b'"equity"', before)
         self.assertNotIn(str(self.out).encode(), before)
         self.assertEqual(result, cli("status"))
+        observed = cli("inspect", "--quantos", self.root, "--output", self.out)
+        self.assertEqual(observed["receipt"], result["receipt"])
+        self.assertEqual(observed["check"], result["check"])
+        self.assertEqual(observed["file_sha256"], digest(report))
+        self.assertEqual(observed["checked_native_exit"], 0)
+        self.assertTrue(observed["bytes_match"])
+        self.assertFalse(observed["file_origin_authenticated"])
         self.assertEqual(result, cli("run", "--quantos", self.folder / "absent", "--profile",
                                      "standard", "--output", self.out))
         self.assertEqual(self.out.read_bytes(), report)
@@ -75,6 +82,10 @@ class Call(Local):
             self.assertEqual(result["check"], review(self.reg, result["asset"], raw,
                                                      decode(out.read_bytes())))
             self.assertEqual(calls.status(self.reg, profile), result)
+            inspected = calls.inspect_report(self.reg, profile, self.root, out)
+            self.assertEqual(inspected["check"], result["check"])
+            self.assertEqual(inspected["execution"], "failed")
+            self.assertEqual(inspected["checked_native_exit"], 1)
 
     def test_no_dispatch_on_denial_or_unreviewed_input(self):
         with patch.object(calls, "launch", side_effect=AssertionError("unexpected invocation")):
@@ -108,9 +119,51 @@ class Call(Local):
             reopened.db.close()
         self.assertEqual(pending["execution"], "unknown")
         self.assertIsNone(pending["receipt"])
+        original = (self.home / "registry.db").read_bytes()
         with patch.object(calls, "launch", side_effect=AssertionError("no retries")):
             self.assertEqual(self.submit(), pending)
-        self.assertFalse(self.reg.status()["records"])
+            report = calls.inspect_report(self.reg, "test", self.root, self.out)
+        self.assertEqual(report["execution"], "unknown")
+        self.assertEqual(report["verification"], "unknown")
+        self.assertIsNone(report["receipt"])
+        self.assertIsNone(report["asset"])
+        self.assertFalse(report["file_origin_authenticated"])
+        self.assertEqual(report["check"]["status"], "complete")
+        self.assertEqual(calls.status(self.reg, "test"), pending)
+        self.assertEqual((self.home / "registry.db").read_bytes(), original)
+        self.assertEqual(self.reg.status()["records"], {calls.CHECKED: 1})
+
+        raw = self.out.read_bytes()
+        copy = self.folder / "another.json"
+        copy.write_bytes(raw)
+        with self.assertRaisesRegex(Error, "destination"):
+            calls.inspect_report(self.reg, "test", self.root, copy)
+        self.out.write_bytes(raw + b" ")
+        with self.assertRaisesRegex(Error, "bytes changed"):
+            calls.inspect_report(self.reg, "test", self.root, self.out)
+        self.out.write_bytes(raw)
+        with self.reg.db:
+            self.reg.db.execute("UPDATE records SET digest='bad' WHERE kind=?", (calls.CHECKED,))
+        with self.assertRaisesRegex(Error, "digest"):
+            calls.inspect_report(self.reg, "test", self.root, self.out)
+
+    def test_unpublished_or_uncorroborated_bytes_cannot_supply_a_receipt(self):
+        def stop(src, dest):
+            self.assertFalse(Path(dest).exists())
+            raw = Path(src).read_bytes()
+            checked = calls.reserved(self.reg, "test")
+            self.assertEqual(self.reg.get(calls.CHECKED, checked["id"])["file_sha256"], digest(raw))
+            # Another writer publishes identical bytes. It cannot prove authorship.
+            Path(dest).write_bytes(raw)
+            raise FileExistsError()
+
+        with patch.object(calls.os, "link", stop):
+            result = self.submit()
+        self.assertIsNotNone(result["receipt"])
+        self.assertEqual(result["execution"], "unknown")
+        with self.assertRaisesRegex(Error, "publication"):
+            calls.inspect_report(self.reg, "test", self.root, self.out)
+        self.assertFalse(self.reg.find("asset", "", 10, 0))
 
     def test_only_one_request_per_target_even_before_publication(self):
         native = calls.launch
@@ -153,6 +206,8 @@ class Call(Local):
             self.assertEqual(self.submit("old")["execution"], "unknown")
         self.assertIsNone(calls.reserved(self.reg, "test"))
         self.assertFalse(self.out.exists())
+        with self.assertRaisesRegex(Error, "no pre-publication check"):
+            calls.inspect_report(self.reg, "old", self.root, self.out)
 
     def test_publication_race_and_timeout_do_not_produce_a_candidate(self):
         native = calls.launch
@@ -189,12 +244,14 @@ class Call(Local):
             self.assertEqual(calls.launch(stage, "standard"), 0)
             for code, profile in ((1, "standard"), (2, "standard"), (0, "fee-limit")):
                 with patch.object(calls, "launch", return_value=code):
-                    actual, data, error = calls.execute(stage, raw, profile, self.out)
+                    actual, data, error = calls.execute(stage, raw, profile, self.out,
+                                                        before_publish=self.fail)
                 self.assertEqual(actual, code)
                 self.assertIsNone(data)
                 self.assertTrue(error)
                 self.assertFalse(self.out.exists())
             (stage / "costs.json").write_bytes(encode({"status": "complete"}))
             with patch.object(calls, "launch", return_value=0):
-                self.assertIsNone(calls.execute(stage, raw, "standard", self.out)[1])
+                self.assertIsNone(calls.execute(stage, raw, "standard", self.out,
+                                               before_publish=self.fail)[1])
             self.assertFalse(self.out.exists())
