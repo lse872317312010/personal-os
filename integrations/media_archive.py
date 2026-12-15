@@ -90,6 +90,8 @@ def exported(folder, deadline):
 
 def validate_reports(reports, files):
     require(type(reports) is list and len(reports) == len(FILES), "incomplete report set", 4)
+    require(type(files) is list and [f["name"] for f in files] == list(FILES),
+            "unexpected media pair", 4)
     attempts = set()
     for report, item in zip(reports, files, strict=True):
         attempt = report["attempt"]
@@ -98,6 +100,18 @@ def validate_reports(reports, files):
         attempts.add(attempt)
         require(encode(report) == encode(dict(**item, attempt=attempt, contents_verified=True)),
                 "readback report does not match file", 4)
+
+
+def _receipt(key, ref, parent):
+    return dict(schema="pos.receipt/1", id="media-" + digest(encode(key)),
+                capability="media.readback", node="local", version=VERIFY, attempt=1,
+                execution="completed", verification="pending", scope="sample",
+                result="两项本地文件摘要、长度与给定回读报告一致", artifacts=[ref, parent],
+                failure=None, unknowns=["报告来源与实际设备", "长期可用性", "创作及发布验收"])
+
+
+def _request(media, proof):
+    return ["media.readback/1", ASSEMBLY, VERIFY, media, proof]
 
 
 def register(reg, timeline, original, restored, reports, key, deadline):
@@ -120,17 +134,13 @@ def register(reg, timeline, original, restored, reports, key, deadline):
                                  ASSEMBLY + ":assemble.py", EXPORT, [], media)
         ref = reg._projection("media.readback", DRIVE, "evidence", "成片与字幕的取回核对",
                               VERIFY + ":scripts/drive_verify.py", COPY, [parent], proof)
-        receipt = dict(schema="pos.receipt/1", id="media-" + digest(encode(key)),
-                       capability="media.readback", node="local", version=VERIFY, attempt=1,
-                       execution="completed", verification="pending", scope="sample",
-                       result="两项本地文件摘要、长度与给定回读报告一致", artifacts=[ref, parent],
-                       failure=None, unknowns=["报告来源与实际设备", "长期可用性", "创作及发布验收"])
+        receipt = _receipt(key, ref, parent)
         return dict(asset=ref, export=parent, receipt=reg.receipt(receipt))
 
-    return reg.transaction(key, ["media.readback/1", ASSEMBLY, VERIFY, media, proof], insert)
+    return reg.transaction(key, _request(media, proof), insert)
 
 
-def review(reg, ref, restored, deadline):
+def _stored(reg, ref):
     def read(address, name, project, source, scope):
         doc = reg.get("asset", address)
         require(doc["id"] == name and doc["project"] == project and doc["source"] == source and
@@ -141,11 +151,37 @@ def review(reg, ref, restored, deadline):
     proof, parents = read(ref, "media.readback", DRIVE, VERIFY + ":scripts/drive_verify.py", COPY)
     require(len(parents) == 1 and proof["schema"] == "pos.media-readback/1", "missing export", 4)
     media, inputs = read(parents[0], "media.export", STUDIO, ASSEMBLY + ":assemble.py", EXPORT)
+    require(not inputs and media["schema"] == "pos.media-export/1", "invalid export", 4)
+    validate_reports(proof["reports"], media["files"])
+    return parents[0], media, proof
+
+
+def status(reg, key):
+    """Recover the exact pair of upload attempts without reading or transferring files."""
+    require(isinstance(key, str) and key.strip() and len(key) <= 128, "invalid key")
+    with reg.db:
+        reg.db.execute("BEGIN")
+        row = reg.db.execute("SELECT hash,response FROM requests WHERE key=?", (key,)).fetchone()
+        require(row, "unknown media registration", 3)
+        saved = decode(row["response"])
+        require(type(saved) is dict and saved.keys() == {"asset", "export", "receipt"} and
+                all(isinstance(v, str) for v in saved.values()), "expected a media registration", 4)
+        ref = saved["asset"]
+        parent, media, proof = _stored(reg, ref)
+        require(saved["export"] == parent and row["hash"] == digest(encode(_request(media, proof))),
+                "media request mismatch", 4)
+        receipt = reg.get("receipt", saved["receipt"])
+        require(encode(receipt) == encode(_receipt(key, ref, parent)), "media receipt mismatch", 4)
+        return dict(schema="pos.media-status/1", registration=saved, receipt=receipt,
+                    reports=proof["reports"], rechecked="stored_metadata",
+                    bytes_match=None, device_verified=False)
+
+
+def review(reg, ref, restored, deadline):
+    parent, media, _ = _stored(reg, ref)
     files = exported(restored, deadline)
-    require(not inputs and media["schema"] == "pos.media-export/1" and
-            encode(files) == encode(media["files"]), "different export version", 4)
-    validate_reports(proof["reports"], files)
-    return dict(asset=ref, export=parents[0], files=files, declared=media["declared"],
+    require(encode(files) == encode(media["files"]), "different export version", 4)
+    return dict(asset=ref, export=parent, files=files, declared=media["declared"],
                 bytes_match=True, device_verified=False, verification="candidate")
 
 
@@ -160,13 +196,17 @@ def main():
     read = sub.add_parser("review")
     read.add_argument("ref")
     read.add_argument("--restored", type=Path, required=True)
+    lookup = sub.add_parser("status", help="Find the original upload attempts by registration key")
+    lookup.add_argument("--key", required=True)
     args = parser.parse_args()
     require(1 <= args.timeout <= 300, "timeout must be 1..300")
     deadline = time.monotonic() + args.timeout
-    readonly = args.command == "review"
+    readonly = args.command in ("review", "status")
     reg = Registry(directory(readonly), timeout=args.timeout, readonly=readonly)
     try:
-        if readonly:
+        if args.command == "status":
+            return status(reg, args.key)
+        if args.command == "review":
             return review(reg, args.ref, args.restored, deadline)
         return register(reg, args.timeline, args.original, args.restored, args.reports,
                         args.key, deadline)

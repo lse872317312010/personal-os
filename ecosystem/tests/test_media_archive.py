@@ -38,6 +38,64 @@ class Archive(Local):
         return media.register(self.reg, self.timeline, self.render, self.restore, self.reports,
                               key, self.deadline)
 
+    def status(self, key, *, home=None, code=0):
+        command = [sys.executable, "integrations/media_archive.py", "status", "--key", key]
+        proc = subprocess.run(command, env={**os.environ, "POS_HOME": str(home or self.home)},
+                              capture_output=True, timeout=20)
+        self.assertEqual(proc.returncode, code, proc)
+        return decode(proc.stdout).get("data")
+
+    def test_recover_exact_attempts_before_remounting_any_files(self):
+        original = self.save()
+        self.report.write_bytes(encode({**decode(self.report.read_bytes()), "attempt": "a" * 32}))
+        wanted = self.save("lost")
+        self.report.write_bytes(encode({**decode(self.report.read_bytes()), "attempt": "b" * 32}))
+        latest = self.save("later")
+        self.assertEqual(len({x["asset"] for x in (original, wanted, latest)}), 3)
+        self.assertEqual(len({x["export"] for x in (original, wanted, latest)}), 1)
+        for folder in (self.render, self.restore, self.reports):
+            folder.rename(folder.with_suffix(".offline"))
+        before = (self.home / "registry.db").read_bytes()
+        found = self.status("lost")
+        self.assertEqual(found["registration"], wanted)
+        self.assertEqual(found["receipt"]["id"], wanted["receipt"])
+        self.assertEqual(found["receipt"]["verification"], "pending")
+        self.assertEqual(found["rechecked"], "stored_metadata")
+        self.assertIsNone(found["bytes_match"])
+        self.assertFalse(found["device_verified"])
+        self.assertEqual([(x["name"], x["attempt"]) for x in found["reports"]],
+                         [(media.FILES[0], "0" * 32), (media.FILES[1], "a" * 32)])
+        self.assertNotIn(b"private-text", encode(found))
+        self.assertEqual(before, (self.home / "registry.db").read_bytes())
+        missing = self.home / "missing"
+        self.assertIsNone(self.status("lost", home=missing, code=3))
+        self.assertFalse(missing.exists())
+
+    def test_status_rejects_unrelated_requests_and_swapped_receipts(self):
+        self.assertIsNone(self.status("missing", code=3))
+        self.reg.transaction("elsewhere", ["other"], lambda: {"asset": "unrelated"})
+        with self.assertRaisesRegex(Error, "expected a media"):
+            media.status(self.reg, "elsewhere")
+        first = self.save()
+        second = self.save("same-files")
+        self.assertEqual(first["asset"], second["asset"])
+        with self.reg.db:
+            self.reg.db.execute("UPDATE requests SET response=? WHERE key='copy1'", (encode(second),))
+        with self.assertRaisesRegex(Error, "receipt mismatch"):
+            media.status(self.reg, "copy1")
+        with self.reg.db:
+            self.reg.db.execute("UPDATE requests SET response=?,hash='wrong' WHERE key='copy1'",
+                                (encode(first),))
+        with self.assertRaisesRegex(Error, "request mismatch"):
+            media.status(self.reg, "copy1")
+        record = self.reg.get("receipt", second["receipt"])
+        raw = encode(dict(record, verification="passed"))
+        with self.reg.db:
+            self.reg.db.execute("UPDATE records SET body=?,digest=? WHERE kind='receipt' AND ref=?",
+                                (raw, digest(raw), second["receipt"]))
+        with self.assertRaisesRegex(Error, "receipt mismatch"):
+            media.status(self.reg, "same-files")
+
     def test_fresh_process_needs_only_index_and_restored_files(self):
         result = self.save()
         self.assertEqual(result, self.save())
