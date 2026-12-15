@@ -11,15 +11,14 @@ from ecosystem.core import Registry, decode, digest, directory, encode, require
 PROJECT = "embedded-project-pipeline"
 REV = "8210b6a647395d3d26acc39c92de0f052b5a69c3"
 ORDER = "4c824bf65b4f1c8bb4d881e0f81bb2320ee1e7a57f0691546a73e6ce144120c8"
+# Full canonical pair from the two native --json commands, including the demo warning.
+PAIR = "ee50a55c0b0a9804e9de17567ea08de62bd26c95e6757ae1c5129c9834287b25"
 
 
 def register(reg, plan, review, key):
     require(reg.projects[PROJECT]["version"] == REV, "pipeline revision changed")
-    require(plan["stage"] == "quote_review" and review["stage"] == "demo_review"
-            and plan["order_sha256"] == review["order_sha256"] == ORDER
-            and plan["estimate"] == review["estimate"] == {"hours": [14, 24], "cny": [2420, 4020]}
-            and review["revision"] == "d" * 40, "expected the pinned public example", 4)
     raw = encode([plan, review])
+    require(digest(raw) == PAIR, "expected both complete public demo decisions", 4)
     asset = dict(schema="pos.asset/1", id="pipeline.demo", version=digest(raw),
                  project=PROJECT, kind="experience", title="订单与交付证据示例的两次审核门槛",
                  source=REV + ":examples/order.json", location=REV + ":examples/evidence.demo.json",

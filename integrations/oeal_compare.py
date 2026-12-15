@@ -8,6 +8,7 @@ from ecosystem import handoff, oeal
 from ecosystem.cli import Parser, respond
 from ecosystem.core import Registry, digest, directory, encode, require
 from ecosystem.reuse import reuse
+from integrations.pulse_basis import link_original
 from ecosystem.verification import PULSE_CONDITIONS, TOLERANCE_A, check_motor, measured
 
 PROJECT = "open-engineering-agent-lab"
@@ -71,15 +72,6 @@ def assess(basis, output):
     return dict(schema=METHOD, source=basis["asset"], original_receipt=basis["receipt"],
                 scope="simulation", conditions=CONDITIONS, cases=findings,
                 tolerance_a=TOLERANCE_A, unknowns=LIMITS)
-
-
-def link_original(reg, basis):
-    """Keep the original dependency, or a candidate summary of a rechecked Git projection."""
-    if basis["rechecked"] == "committed_projection":
-        return reg._projection("pwm.snapshot", "personal-os", "evidence", "历史仿真只读摘要",
-                               basis["commit"] + ":" + basis["file"],
-                               "仅投影复核，来源未独立认证", [], basis)
-    return basis["asset"]
 
 
 def compare(reg, basis, model_root, key, timeout):

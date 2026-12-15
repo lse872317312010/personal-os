@@ -113,7 +113,7 @@ Android Automation 先查 `./pos --read-only discover --query android-automation
 
 `./pos register asset FILE --key KEY` 和 `./pos register receipt FILE --key KEY` 接收[契约](contracts/README.md)限定的单个 JSON 对象。外部资产只接受 candidate，外部回执不允许自称验收通过。不会读取 location 对应的文件或 URL。已有后续版本时增补依赖关系，不覆盖旧版。
 
-接单领域只支持公开样例的受限登记。在 8210b6a 的独立项目上执行以下操作，PIPELINE 为该目录，OUT 为本地私有临时目录的绝对路径。这里校验演示输出字段，无法仅凭输入 JSON 证明命令真正运行过。
+接单领域的原有 CAN FD 演示在 8210b6a 的独立项目执行。PIPELINE 为该目录，OUT 为本地私有临时目录的绝对路径。登记前比对两份完整输出的规范化摘要，包含未实测提示。文件匹配本身不能证明作者或执行过程。登记成功仍保留原命令的 asset、receipt 字段。旧索引若有不同内容的候选，须回到该版本重新核对。
 
 ```sh
 (cd "$PIPELINE" && python3 -m pipeline plan examples/order.json --json > "$OUT/plan.json" &&
@@ -121,6 +121,27 @@ Android Automation 先查 `./pos --read-only discover --query android-automation
 python3 integrations/pipeline_demo.py "$OUT/plan.json" "$OUT/review.json" --key demo-001
 ./pos receipts --query pipeline
 ```
+
+### 用已有仿真检查接单证据缺口
+
+只想知道仿真能支持哪一步时，先查 `./pos --read-only discover --query pipeline`。取得同一份 PWM 实验的 REF 和原仿真回执 RID。下列两条命令分别使用本机记录或已有 Git 副本。都不重跑仿真，不启动设备。
+
+```sh
+python3 integrations/pipeline_pulse.py --pipeline "$PIPELINE" --ref "$REF" --receipt "$RID"
+python3 -B -S integrations/pipeline_pulse.py --pipeline "$PIPELINE" --from-git "$STORE" \
+  --commit "$COMMIT" --ref "$REF" --receipt "$RID"
+```
+
+在网页空工作区中，只有明确获准使用本人的私有实验时，才可将第二条命令的 `--from-git "$STORE"` 换为 `--from-github`。没有固定引用时用 `--query PWM` 检索。多个版本先确认范围。指定旧回执但本机只有其他相同结果时必须停止。需要留存对照时使用带 POS 依赖的解释器，去掉 `-S` 并加 `--key KEY`。重复调用会重新核对，登记按键去重。不会回写来源或上传对照结果。
+
+核对原引用、回执和全部采样点后，把两组的最大绝对误差、点数和绑定摘要交给固定 Pipeline 的本地 plan、verify。原始轨迹、媒体、来源目录和客户资料不交给接单程序。用同一虚构工时和预算对照两种范围，所有价格仅作为测试条件。
+
+| 要求 | 看 comparison 中的字段 | 可以得出的结论 |
+|---|---|---|
+| 主机逐点核对单周期模型，误差 ≤ 1e-8 A | host_plan、host_review | quote_review 到 demo_review。只核对数值和文件，无法证明固件或硬件表现 |
+| 另需两组实物台架记录 | bench_plan、bench_review | 未落实台架时 renegotiate，bench_review 为空。不得拿主机日志替代 |
+
+本机候选保留原引用与回执。Git 来源另记录提交和副本摘要，仅建立候选依赖。没有订单批准、外部报价、实际工时或交付事实。需要真实业务流程时回到独立项目，由负责人确认。
 
 ## 一次性核验工作单
 
@@ -205,9 +226,9 @@ cpu_capacity 计入可见的 CPU 亲和性和 Linux cgroup v2 配额，memory_av
 命令返回 pos.cli/1 单个 JSON 对象。成功取 data，错误检查 code 和 error。0 成功，2 参数或契约错误，3 引用不存在，4 冲突、权限或完整性拒绝，5 文件、数据库、工具或超时失败。目录和索引列表支持 query、limit（1–100）与 offset。全局 --timeout 单位为秒，作用于每次本地工具和数据库锁等待。--read-only 不创建索引。intent、projects 与 capabilities 可在无索引时查询。写入使用全局幂等键，相同请求返回原结果，不同请求冲突。键不能包含机密。SQLite 在提交成功后才回传结果。
 
 ```sh
-OEAL_ROOT="$OEAL" QUANTOS_ROOT="$QUANTOS" python3 -m unittest discover -s ecosystem/tests -v
+OEAL_ROOT="$OEAL" QUANTOS_ROOT="$QUANTOS" PIPELINE_ROOT="$PIPELINE" python3 -m unittest discover -s ecosystem/tests -v
 bash tool/check_contracts.sh
 npm --prefix services/agent_gateway test
 ```
 
-不指定 OEAL_ROOT 或 QUANTOS_ROOT 时跳过对应的模型集成测试。全量运行还需 Python 3.12 和 `backtrader==1.9.78.123`。CI 仅用合成输入和已审查的真实工具。原生验收见[宿主说明](../integrations/codex/README.md)。
+未指定 OEAL_ROOT、QUANTOS_ROOT 或 PIPELINE_ROOT 时跳过相应集成测试。三者一起运行还需 Python 3.12 和 `backtrader==1.9.78.123`。CI 仅用公开演示、合成输入和已审查的真实工具。原生验收见[宿主说明](../integrations/codex/README.md)。

@@ -6,7 +6,7 @@
 |---|---|
 | personal-os | 公共治理与索引。原策略应用保留本地业务、协议、导出与授权。初查 main 为 ee89d99，开放草稿 #106 等待 Redmi，未纳入 |
 | open-engineering-agent-lab | 以 0fa22bb 的 PMSM 模型和示例运行分段仿真，外部适配器核对固定输入及结果。41 个开放 PR 仅盘点标题和状态，研究分支不视为主线能力 |
-| embedded-project-pipeline | 原生 Python CLI 的示例评估与审核结果可登记。客户行动独立确认 |
+| embedded-project-pipeline | 限定 L2，原生 CLI 样例与[仿真证据范围对照](../ecosystem/README.md#用已有仿真检查接单证据缺口)。实物和客户行动独立确认 |
 | QuantOs | [前台回放与回执](QUANTOS.md)达限定 L3，仅本机公开合成日线。专业账本、事前预测、风险与市场验证归原项目。开放 #62 另验 |
 | android-pocket-nas | [成片回读](MEDIA_ARCHIVE.md)达限定 L2。用本地目录验证超时核对与取回。双手机、实际网络和授权同步待验 |
 | android-automation | [预发布包和框架回执](ANDROID_FRAMEWORK.md)达限定 L2。Redmi 和真机执行回执未验，不能推定为在线节点 |
@@ -28,6 +28,7 @@ flowchart LR
   C -->|实验与回执| D[POS 索引]
   D -->|固定引用| E[后续会话]
   F[接单流水线] -->|演示审核记录| D
+  D -->|获准的主机数值复核摘要| F
   G[合成日线] --> H[QuantOs 回放与逐笔对账]
   H -->|候选和失败摘要| D
   I[媒体项目] -.-> J[已授权计算节点]
