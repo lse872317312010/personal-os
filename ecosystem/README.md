@@ -99,6 +99,10 @@ python3 integrations/oeal_compare.py review "$RESULT"
 
 review 在本地复算新增轨迹，无需 OEAL 或网络。原索引保留完整父链。使用 Git 副本时，新增的本地依赖只保存复核摘要及固定引用，复核原波形仍需原副本。新实验和该摘要均为本地候选，不上传、不改变原资产的可信等级。仅在指定理想单周期模型内解释末值，不外推长期平均电流、控制参数或实机安全边界。
 
+## 从首周期推导稳态
+
+重复相同输入时，周期末采样与整周期均值有什么区别？用 `python3 integrations/oeal_periodic.py --ref "$REF" --receipt "$RID"` 复核原始单周期并解析计算。只需原始实验，未保存上一步的对照也能使用。默认只读。见[使用条件、Git 副本入口和公式](../docs/PWM_PERIODIC.md)。
+
 ## 登记其他成果
 
 Local Motion Comic 与 Pocket NAS 按[成片归档核对](../docs/MEDIA_ARCHIVE.md)关联分镜参数、成片和字幕摘要、取回证据。查 `./pos --read-only assets --query media.readback` 后可用固定版本与已取回文件离线复核。不会自动传输或发布。

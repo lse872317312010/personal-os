@@ -74,7 +74,7 @@ class Handoff(Local):
         self.assertNotIn(str(self.home).encode(), self.blob)
         self.assertNotIn(b"only-local-key", self.blob)
 
-    def test_uncached_reader_without_site_packages(self):
+    def committed_study(self):
         store = self.home / "owner-store"
         dest = store / self.path
         dest.parent.mkdir(parents=True)
@@ -83,7 +83,52 @@ class Handoff(Local):
         dest.write_bytes(self.blob)
         git(store, "add", self.path)
         git(store, "commit", "-qm", "test")
-        commit = git(store, "rev-parse", "HEAD")
+        return store, dest, git(store, "rev-parse", "HEAD")
+
+    def test_periodic_limit_without_model_and_optional_local_registration(self):
+        store, dest, commit = self.committed_study()
+        dest.unlink()
+        fresh = self.home / "separate"
+        args = ["integrations/oeal_periodic.py", "--ref", self.ref, "--receipt", self.run_info["receipt"]]
+        external = [*args, "--from-git", str(store), "--commit", commit]
+
+        def call(*cmd, home=fresh, code=0):
+            proc = subprocess.run([sys.executable, "-B", *cmd], capture_output=True, timeout=20,
+                                  env={**os.environ, "POS_HOME": str(home), "OEAL_ROOT": ""})
+            self.assertEqual(proc.returncode, code, proc)
+            if not code:
+                return json.loads(proc.stdout)["data"]
+
+        original = call(*args, home=self.home)
+        direct = call("-S", *external)
+        self.assertIsNone(direct["registration"])
+        self.assertFalse(direct["analysis"]["simulation_rerun"])
+        self.assertEqual(direct["analysis"]["cases"], original["analysis"]["cases"])
+        self.assertEqual(direct["analysis"]["original_receipt"], self.run_info["receipt"])
+        self.assertEqual(direct["analysis"]["commit"], commit)
+        self.assertEqual(direct["analysis"]["projection_sha256"], digest(self.blob))
+        call("-S", *external[:4], "sim-" + "f" * 64, *external[5:], code=4)
+        self.assertFalse(fresh.exists())
+        saved = call(*external, "--key", "derived")
+        self.assertEqual(saved, call(*external, "--key", "derived"))
+        self.assertEqual(saved["analysis"], direct["analysis"])
+        isolated = Registry(fresh, readonly=True)
+        self.addCleanup(isolated.db.close)
+        ref = saved["registration"]["asset"]
+        chain = isolated.trace(ref)
+        self.assertEqual([a["id"] for a in chain], ["pwm.periodic", "pwm.snapshot"])
+        self.assertTrue(all(a["verification"] == "candidate" for a in chain))
+        self.assertEqual(isolated.payload(ref), direct["analysis"])
+        receipt = isolated.get("receipt", saved["registration"]["receipt"])
+        self.assertEqual((receipt["execution"], receipt["verification"]), ("completed", "pending"))
+        with self.assertRaises(Error):
+            reuse(isolated, query="PWM")
+        local = call(*args, "--key", "derive-on-original", home=self.home)
+        self.assertEqual(local["registration"]["dependency"], self.ref)
+        self.assertEqual(len(self.reg.trace(local["registration"]["asset"])), 3)
+
+    def test_uncached_reader_without_site_packages(self):
+        store, dest, commit = self.committed_study()
         dest.write_text("ignored local change")
         missing = self.home / "fresh"
         args = [sys.executable, "-S", "-B", "pos", "--read-only", "reuse",
