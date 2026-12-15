@@ -21,6 +21,8 @@ description: Discover project capabilities, check evidence before research, and 
 
 工作单提交或执行回复丢失时，先在原索引运行 `./pos --read-only outcome --key 原提交键`。区分提交凭证、当前任务、最近一次尝试和回执。输入相同可能有多张单，缺回复时不要按相似度猜测或重复提交。
 
+单张工作单的控制回复丢失时，用 `./pos --read-only task "$JOB" --control-key "$CONTROL_KEY"` 查[原控制与当前状态](../../../ecosystem/README.md#单张工作单的控制回复丢失)。旧记录的历史状态可能无法确定。缺记录或键冲突时先核对原索引，重发可能改变后来者的决定。
+
 本机已开放的混合队列先用 `./pos --read-only node plan` 检查节点限制和下一张可领的单。只获准执行指定任务时，必须确认 selected 与它相同，使用 `./pos worker --expect "$JOB"`。拒绝后重新核对，不省略 ID 尝试其他单。
 
 刚从快照恢复且只获准续办一张单时，不执行整队 `node resume`。按[单次续办条件](../../../docs/LOCAL_RECOVERY.md#仅续办一个断点)核对唯一目录、原提交键、回执、暂停来源和所有旧进程。前提都满足且所有者明确授权时，才可用 `node resume-one` 在前台续办指定断点。普通暂停、无断点或结果未知时保持现状。

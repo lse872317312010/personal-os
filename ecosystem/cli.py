@@ -84,8 +84,11 @@ def parser():
             q.add_argument("--query", default="")
         q.add_argument("--limit", type=int, default=50)
         q.add_argument("--offset", type=int, default=0)
-    for name in ("show", "trace", "payload", "receipt", "verify", "task"):
+    for name in ("show", "trace", "payload", "receipt", "verify"):
         sub.add_parser(name).add_argument("ref")
+    task = sub.add_parser("task")
+    task.add_argument("ref")
+    task.add_argument("--control-key", help="Check a previous control for this task without replay")
     pick = sub.add_parser("reuse", help="Recheck a stored pulse experiment and return its sources")
     select = pick.add_mutually_exclusive_group(required=True)
     select.add_argument("--ref")
@@ -197,6 +200,8 @@ def dispatch(reg, a):
     if cmd == "handoff":
         return handoff.prepare(reg, a.ref, receipt_id=a.receipt)
     if cmd == "task":
+        if a.control_key is not None:
+            return jobs.control_status(reg, a.ref, a.control_key)
         return jobs.get(reg, a.ref)
     if cmd == "outcome":
         return jobs.outcome(reg, a.key, recorded_cases=a.recorded_cases)

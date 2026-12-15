@@ -159,7 +159,54 @@ TRANSITIONS = {
 }
 
 
+def _binding(key, fingerprint, reply):
+    return digest(encode(["task.control/1", key, fingerprint, reply]))
+
+
+def check_control_reply(key, fingerprint, stored):
+    """A task control must match both the original action and the immutable job ID."""
+    require(isinstance(stored, dict) and isinstance(stored.get("id"), str),
+            "expected a task control", 4)
+    bound = "task_control_sha256" in stored
+    reply = {k: v for k, v in stored.items() if k != "task_control_sha256"}
+    if bound:
+        require(stored["task_control_sha256"] == _binding(key, fingerprint, reply),
+                "task control binding mismatch", 4)
+    action = next((name for name in TRANSITIONS
+                   if digest(encode([name, reply["id"]])) == fingerprint), None)
+    require(action, "task control request mismatch", 4)
+    targets = TRANSITIONS[action].values()
+    state = reply.get("state")
+    require((state in targets or (state == "node_held" and "queued" in targets))
+            and type(reply.get("attempt")) is int and reply["attempt"] >= 0,
+            "invalid task control result", 4)
+    return reply, action, bound
+
+
+def control_status(reg, job, key):
+    """Read the saved decision and current task from the same database snapshot."""
+    validate_key(key)
+    with reg.db:
+        reg.db.execute("BEGIN")
+        task = get(reg, job)
+        entry = reg.db.execute("SELECT hash,response FROM requests WHERE key=?", (key,)).fetchone()
+        require(entry, "unknown task control", 3)
+        reply, action, bound = check_control_reply(key, entry["hash"], decode(entry["response"]))
+        require(reply["id"] == job and encode(reply.get("spec")) == encode(task["spec"])
+                and reply.get("checkpoint") == task["checkpoint"] and reply["attempt"] <= task["attempt"],
+                "task control does not match current task", 4)
+        # Old requests identify the action, but two identical requests under
+        # different keys could have returned different states or attempt numbers.
+        task["recorded_control"] = dict(action=action, key_bound=bound,
+                                        state=reply["state"] if bound else None,
+                                        attempt=reply["attempt"] if bound else None)
+        return task
+
+
 def control(reg, job, action, key):
+    request = [action, job]
+    fingerprint = digest(encode(request))
+
     def change():
         row = _row(reg, job)
         target = TRANSITIONS[action].get(row["state"])
@@ -170,8 +217,12 @@ def control(reg, job, action, key):
             finish(reg, row, "unknown", "owner requested reconciliation")
         else:
             reg.db.execute("UPDATE jobs SET state=?,updated=CURRENT_TIMESTAMP WHERE id=?", (target, job))
-        return get(reg, job)
-    return reg.transaction(key, [action, job], change)
+        reply = get(reg, job)
+        return dict(reply, task_control_sha256=_binding(key, fingerprint, reply))
+
+    stored = reg.transaction(key, request, change)
+    reply, _, _ = check_control_reply(key, fingerprint, stored)
+    return reply
 
 
 def recover(reg, key):
