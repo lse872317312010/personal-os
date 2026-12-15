@@ -25,7 +25,10 @@ class Costs(Local):
         cls.results = {}
         with tempfile.TemporaryDirectory() as tmp:
             # Ignore dirty and untracked files in a developer's working tree.
-            code = archive.git(root, 20, "archive", "--format=zip", REV, "src/quantos")
+            # A pathspec on a commit can make Git prefetch even unrelated blobs.
+            # Start at the actual subtree so a sparse checkout stays offline.
+            code = archive.git(root, 20, "archive", "--format=zip", "--prefix=src/quantos/",
+                               REV + ":src/quantos")
             with zipfile.ZipFile(io.BytesIO(code)) as pinned:
                 for name in pinned.namelist():
                     if name.startswith("src/quantos/") and name.endswith(".py"):
