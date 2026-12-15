@@ -1,5 +1,9 @@
 """Cross-check the periodic limit using time integrals of both smooth segments."""
+import json
 import math
+import os
+import subprocess
+import sys
 import unittest
 
 from ecosystem.core import Error
@@ -7,6 +11,37 @@ from integrations.oeal_periodic import periodic
 
 
 class PeriodicLimit(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("OEAL_ROOT"), "requires the pinned OEAL model")
+    def test_rotation_changes_the_signed_order_for_the_same_pulses(self):
+        # Keep the third-party project out of the test runner's module path.
+        raw = subprocess.check_output(
+            [sys.executable, "-B", "-m", "ecosystem.tests.rotating_pulse",
+             "--oeal", os.environ["OEAL_ROOT"]], timeout=75)
+        data = json.loads(raw)
+        self.assertEqual(data["fixture_points"], 1002)
+        self.assertIsNone(data["stationary_flux"])
+        self.assertEqual(data["reported_step_s"], 2.5e-6)
+        cases = {(c["duty_pct"], c["initial_mechanical_rad_s"]): c for c in data["cases"]}
+        self.assertEqual(set(cases), {(d, s) for d in (40, 80) for s in (0, 100, 200, 300, 400)})
+        rest = ["front", "constant", "back"]
+        changed = {k: c["ascending_end_id"] for k, c in cases.items() if c["ascending_end_id"] != rest}
+        self.assertEqual(changed, {(40, 300): ["constant", "back", "front"],
+                                   (80, 300): ["front", "back", "constant"],
+                                   (40, 400): ["front", "back", "constant"]})
+        for duty in (40, 80):
+            self.assertGreater(cases[duty, 0]["front_1ms_id_a"], 0)
+            self.assertLess(cases[duty, 100]["front_1ms_id_a"], 0)
+            self.assertGreater(cases[duty, 100]["front_1ms_mechanical_rad_s"], 0)
+
+    @unittest.skipUnless(os.getenv("OEAL_ROOT"), "requires NumPy for grid checks")
+    def test_unresolved_or_inconsistent_pulse_order_is_rejected(self):
+        import numpy as np
+        from ecosystem.tests.rotating_pulse import resolved_order
+        for unresolved in ([1, 1, 1], [1.000001, 2, 2], [.5, 2, 2], [2, 2, 2, .5]):
+            with self.subTest(mid=unresolved), self.assertRaises(Error):
+                resolved_order(dict(front=np.ones(len(unresolved)), constant=np.array(unresolved),
+                                    back=np.full(len(unresolved), 3.)))
+
     @staticmethod
     def integrals(initial, equilibrium, duration):
         # Integral of (a + b exp(-k t)) and of its square. No energy balance here.
