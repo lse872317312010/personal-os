@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from ecosystem import jobs, node, snapshot, verification
-from ecosystem.core import Error, Registry
+from ecosystem.core import Error, Registry, digest, encode
 from ecosystem.study import study
 from ecosystem.tests.test_registry import Local
 from ecosystem.tests.test_study import fixture
@@ -33,6 +33,84 @@ class Recovery(Local):
                                oeal=model, key="model")
         self.ref = study(self.reg, args)["asset"]
         self.job = jobs.submit(self.reg, self.ref, "task-A", 7, 10)["id"]
+
+    def test_retrieve_by_key_after_both_client_replies_are_lost(self):
+        # Discard both stdout streams. A second request has the same work spec.
+        for args in (("submit", self.ref, "--priority", "7", "--key", "task-B"), ("worker",)):
+            subprocess.run([sys.executable, "pos", *args], env=self.env, check=True,
+                           stdout=subprocess.DEVNULL, timeout=30)
+        index = self.home / "registry.db"
+        before = index.read_bytes()
+        first = self.cli("outcome", "--key", "task-A")
+        self.assertEqual(first, self.cli("--read-only", "outcome", "--key", "task-A"))
+        self.assertEqual(first["task"]["id"], self.job)
+        self.assertEqual(first["submission"]["input"], self.ref)
+        self.assertEqual(first["receipt"]["verification"], "passed")
+        self.assertEqual(first["receipt"]["id"], first["task"]["receipt"])
+        self.assertEqual(first["attempt"]["completed"], 2)
+        other = self.cli("outcome", "--key", "task-B")
+        self.assertNotEqual(other["submission"]["id"], self.job)
+        self.assertEqual(other["task"]["state"], "queued")
+        self.assertIsNone(other["attempt"])
+        self.assertIsNone(other["receipt"])
+        self.cli("outcome", "--key", "unsubmitted", code=3)
+        self.cli("outcome", "--key", "model", code=3)
+        self.cli("outcome", "--key", " ", code=2)
+        self.assertEqual(index.read_bytes(), before)
+
+    def test_receipt_belongs_to_attempt_not_a_new_queue_or_cancellation(self):
+        self.abandoned_claim()
+        self.assertEqual(jobs.outcome(self.reg, "task-A")["task"]["state"], "running")
+        jobs.control(self.reg, self.job, "reconcile", "lost")
+        jobs.control(self.reg, self.job, "recheck", "checked")
+        again = jobs.outcome(self.reg, "task-A")
+        self.assertEqual(again["task"]["state"], "queued")
+        self.assertEqual(again["receipt"]["execution"], "unknown")
+        self.assertEqual(again["attempt"]["id"], self.job + ".1")
+        jobs.work(self.reg, 1)
+        partial = jobs.outcome(self.reg, "task-A")
+        self.assertIsNone(partial["receipt"])
+        self.assertEqual(partial["attempt"]["state"], "paused")
+        jobs.control(self.reg, self.job, "cancel", "stop")
+        stopped = jobs.outcome(self.reg, "task-A")
+        self.assertEqual(stopped["task"]["state"], "cancelled")
+        self.assertEqual(stopped["attempt"], partial["attempt"])
+        self.assertIsNone(stopped["receipt"])
+
+    def test_swapped_task_receipts_or_changed_journal_do_not_survive_audit(self):
+        second = jobs.submit(self.reg, self.ref, "task-B", 7, 10)["id"]
+        jobs.work(self.reg)
+        jobs.work(self.reg)
+        rid = self.job + ".1"
+        with self.reg.db:
+            self.reg.db.execute("UPDATE jobs SET receipt=? WHERE id=?", (second + ".1", self.job))
+        with self.assertRaises(Error):
+            jobs.outcome(self.reg, "task-A")
+        with self.assertRaises(Error):
+            snapshot.save(self.home, self.home / "broken", 10)
+        self.assertFalse((self.home / "broken").exists())
+        with self.reg.db:
+            self.reg.db.execute("UPDATE jobs SET receipt=? WHERE id=?", (rid, self.job))
+        self.assertEqual(jobs.outcome(self.reg, "task-A")["receipt"]["id"], rid)
+        for kind, changes in (("receipt", dict(version="pulse.verify/1")),
+                              ("receipt", dict(artifacts=[])), ("work.end", dict(completed=1)),
+                              ("work.end", dict(results_sha256="a" * 64))):
+            original = self.reg.get(kind, rid)
+            altered = encode({**original, **changes})
+            sql = "UPDATE records SET body=?, digest=? WHERE kind=? AND ref=?"
+            with self.reg.db:
+                self.reg.db.execute(sql, (altered, digest(altered), kind, rid))
+            with self.subTest(kind=kind, changed=changes), self.assertRaises(Error):
+                jobs.outcome(self.reg, "task-A")
+            with self.reg.db:
+                self.reg.db.execute(sql, (encode(original), digest(encode(original)), kind, rid))
+        with self.reg.db:
+            self.reg.db.execute("UPDATE requests SET hash=? WHERE key='task-A'", ("a" * 64,))
+        with self.assertRaises(Error):
+            jobs.outcome(self.reg, "task-A")
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM records WHERE kind='receipt' AND ref=?", (second + ".1",))
+        self.cli("outcome", "--key", "task-B", code=4)
 
     def test_backup_holds_queue_preserves_manual_pause_and_reuses_clean_checkpoint(self):
         manual = jobs.submit(self.reg, self.ref, "manual", 9, 10)["id"]
@@ -190,6 +268,7 @@ jobs.work(reg)
         self.assertEqual(row["state"], "running")
         self.assertIsNone(row["receipt"])
         self.assertEqual(row["progress"]["completed"], 2)
+        self.assertIsNone(jobs.outcome(self.reg, "task-A")["receipt"])
         self.assertEqual(self.cli("worker")["state"], "idle")
         self.cli("control", "reconcile", self.job, "--key", "lost")
         self.cli("control", "recheck", self.job, "--key", "review")

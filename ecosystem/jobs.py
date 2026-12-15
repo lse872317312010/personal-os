@@ -44,6 +44,85 @@ def history(reg, job, limit, offset):
     return attempts.history(reg, _row(reg, job), limit, offset)
 
 
+def submission(reg, key, fingerprint, reply):
+    """Validate a persisted submission, never a control or registration response."""
+    expected = "job-" + digest(encode(key))
+    row = get(reg, expected)
+    spec = row["spec"]
+    validate("task", spec)
+    require(spec["id"] == expected and fingerprint == digest(encode(spec)) and
+            encode(reply) == encode(dict(persisted=True, id=expected, input=spec["input"])),
+            "invalid work submission receipt", 4)
+    return row
+
+
+def latest_outcome(reg, row):
+    """Keep the latest attempt distinct from a subsequent cancel, hold or requeue."""
+    state, epoch = row["state"], row["attempt"]
+    waiting = ("queued", "node_held", "paused", "cancelled")
+    require(type(epoch) is int and epoch >= 0, "invalid attempt number", 4)
+    if not epoch:
+        require(state in waiting and row["receipt"] is None, "invalid unstarted task", 4)
+        return None, None
+    rid = attempts.key(row)
+    latest, = attempts.history(reg, row, 1, epoch - 1)
+    start = attempts.optional(reg, "work.start", rid)
+    end = attempts.optional(reg, "work.end", rid)
+    if start is not None:
+        require(start["snapshot"] == attempts.snapshot(row) and start["verifier"] == attempts.VERSION,
+                "attempt input or verifier changed", 4)
+    if state in attempts.ACTIVE:
+        require(end is None and row["receipt"] is None and latest["receipt"] is None,
+                "active attempt closed", 4)
+        return latest, None
+    if start is not None:
+        checked, _ = attempts.steps(reg, start)
+        require(end and end["id"] == rid and end["completed"] == len(checked)
+                and end["results_sha256"] == digest(encode(checked))
+                and (end["state"] != "completed" or len(checked) == attempts.STEPS),
+                "invalid attempt outcome", 4)
+    else:
+        require(end is None and latest["receipt"] == rid, "incomplete legacy attempt", 4)
+    last = latest["state"]
+    require(state == last or (state in waiting and last in ("unknown", "failed", "paused")),
+            "task and attempt disagree", 4)
+    if last in ("paused", "cancelled"):
+        require(row["receipt"] is None and latest["receipt"] is None, "unexpected stop receipt", 4)
+        return latest, None
+    require(last in ("completed", "failed", "unknown") and row["receipt"] == latest["receipt"] == rid,
+            "wrong outcome receipt", 4)
+    receipt = attempts.optional(reg, "receipt", rid)
+    require(receipt is not None, "outcome receipt missing: reconcile before any retry", 4)
+    version = receipt["version"]
+    # Older tasks have no journal. A subsequent manual reconciliation can
+    # still produce a new unknown receipt, but cannot certify completion.
+    require(version == (attempts.VERSION if start else "pulse.verify/1") or
+            (not start and last == "unknown" and version == attempts.VERSION),
+            "receipt and journal disagree", 4)
+    require((last == "completed") == (receipt["failure"] is None) and
+            encode(receipt) == encode(_receipt(row, last, receipt["failure"], version)),
+            "outcome receipt mismatch", 4)
+    if last == "completed":
+        asset = reg.get("asset", row["spec"]["input"])
+        require(asset["id"] == "pwm.pulse" and asset["verification"] == "verified"
+                and asset["sha256"] == row["checkpoint"], "completed input mismatch", 4)
+    return latest, receipt
+
+
+def outcome(reg, key):
+    """One read transaction. Never repeat a submission or grant a new lease."""
+    require(isinstance(key, str) and key.strip() and len(key) <= 128, "invalid key")
+    with reg.db:
+        reg.db.execute("BEGIN")
+        entry = reg.db.execute("SELECT hash,response FROM requests WHERE key=?", (key,)).fetchone()
+        require(entry, "unknown task submission", 3)
+        saved = decode(entry["response"])
+        task = submission(reg, key, entry["hash"], saved)
+        latest, receipt = latest_outcome(reg, task)
+        return dict(schema="pos.outcome/1", submission=saved, task=task, attempt=latest,
+                    receipt=receipt)
+
+
 TRANSITIONS = {
     "pause": {"queued": "paused", "running": "pause_requested", "node_held": "paused"},
     "resume": {"paused": "queued"},
@@ -140,13 +219,16 @@ def finish(reg, row, state, failure, expected=None):
         WHERE id=? AND attempt=? AND state=?""",
         (state, rid, row["id"], row["attempt"], current["state"]))
     require(changed.rowcount == 1, "stale attempt", 4)
-    reg._receipt(dict(schema="pos.receipt/1", id=rid, node="local", version=attempts.VERSION,
-                      capability="pulse.verify", attempt=row["attempt"], execution=state,
-                      verification="passed" if state == "completed" else state,
-                      scope="simulation", result="trajectory replay " + state,
-                      artifacts=[row["spec"]["input"]] if state == "completed" else [],
-                      failure=failure, unknowns=["lost outcome"] if state == "unknown" else []),
-                 internal=True)
+    reg._receipt(_receipt(row, state, failure, attempts.VERSION), internal=True)
+
+
+def _receipt(row, state, failure, version):
+    return dict(schema="pos.receipt/1", id=attempts.key(row), node="local", version=version,
+                capability="pulse.verify", attempt=row["attempt"], execution=state,
+                verification="passed" if state == "completed" else state,
+                scope="simulation", result="trajectory replay " + state,
+                artifacts=[row["spec"]["input"]] if state == "completed" else [],
+                failure=failure, unknowns=["lost outcome"] if state == "unknown" else [])
 
 
 def _requested_stop(reg, row):
