@@ -15,6 +15,8 @@ description: Discover project capabilities, check evidence before research, and 
 
 仅共享获授权的最少内容。禁止将本地注册表、个人资料、客户数据或完整会话写入公开仓库。
 
+工作单提交或执行回复丢失时，先在原索引运行 `./pos --read-only outcome --key 原提交键`。区分提交凭证、当前任务、最近一次尝试和回执。输入相同可能有多张单，缺回复时不要按相似度猜测或重复提交。
+
 相同实验内容可有不同执行回执。需要匹配指定的历史运行时，按[复核手册](../../../ecosystem/README.md)用 `--ref REF --receipt RID` 同时核对。Git 副本另固定提交。回执冲突时保留差异，不重新仿真补发。
 
 用户要求收回本机资源时先用 `./pos node pause --key KEY`，再用 `./pos --read-only node status` 核实阻止领单、活动尝试及原进程是否退出。只覆盖当前索引的核验 worker。不能仅凭 paused 或进程号判断资源已经释放。只有在用户明确恢复时才重新允许领单，手动暂停的任务保持原状。

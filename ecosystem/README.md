@@ -137,6 +137,19 @@ python3 integrations/pipeline_demo.py "$OUT/plan.json" "$OUT/review.json" --key 
 
 JOB 取自 persisted=true 的 id。重复提交或控制返回原凭证，当前状态查 task，历次结果查 attempts。示例假定队列里只有这项工作。一次 worker 仅领取一个排队任务，按优先级再按提交顺序选择，不启动常驻服务。检查返回的任务 ID、state、progress 和回执。worker 命令成功仅表示返回了状态。
 
+### 命令断开后查询
+
+保留提交用的非机密键。若提交或执行完没有收到回复，回到同一 POS_HOME 运行 `./pos --read-only outcome --key handoff-001`。只需原 submit 的键，不用重填参数。命令不新建索引、不重新提交或领取。不要根据相同输入、优先级或时间猜测工作单。
+
+| 字段 | 看什么 |
+|---|---|
+| submission | 原始持久化凭证与任务 ID |
+| task | 当前状态、输入、进度和可用的租约信息 |
+| attempt | 最近一次尝试。尚未领取时为 null。旧版缺日志时检查 legacy |
+| receipt | 最近尝试的回执。未写入、暂停结束或取消结束时可为 null |
+
+例如重新排队后，task.state 可以为 queued，而最近的 attempt.state 和 receipt.execution 仍是 unknown。先看这三项分别描述哪次工作。已完成时核对任务 ID、回执和输入版本。此查询只核对已存记录，没有重跑数值验证。查不到时先核实索引、备份时间和提交键。副本缺少记录无法证明原目录没有执行。检测到记录冲突时保留原件再核对。
+
 当前只支持本机已验证波形的纯读取核验。每组是一个步骤，单次尝试默认处理两组。`--max-steps 1` 表示最多新增一组，未完成时提交检查点，结束本次尝试并暂停。再次 resume 后启动另一个 worker。检查点与任务、输入摘要、验证器版本绑定，恢复时需要当前来源仍可用。检查 progress.reused 可知本次跳过的组数。工作单保存在本节点的 POS_HOME。保留该目录及环境才能在日后继续。私有实验副本不含工作单。
 
 | 场景 | 操作与完成依据 |

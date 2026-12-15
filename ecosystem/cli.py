@@ -41,6 +41,8 @@ def parser():
             operation.add_argument("--to", required=True, type=Path, help="A new local POS_HOME")
     attempts = sub.add_parser("attempts")
     attempts.add_argument("ref")
+    outcome = sub.add_parser("outcome", help="Look up current task and receipt by original submit key")
+    outcome.add_argument("--key", required=True)
     attempts.add_argument("--limit", type=int, default=50)
     attempts.add_argument("--offset", type=int, default=0)
     local = sub.add_parser("node", help="Manage workers sharing this local index")
@@ -151,6 +153,8 @@ def dispatch(reg, a):
         return handoff.prepare(reg, a.ref, receipt_id=a.receipt)
     if cmd == "task":
         return jobs.get(reg, a.ref)
+    if cmd == "outcome":
+        return jobs.outcome(reg, a.key)
     if cmd == "node" and a.action == "status":
         return node.status(reg)
     require(not a.read_only, "read-only request", 4)
@@ -195,7 +199,7 @@ def execute():
             if a.cmd == "discover":
                 return dispatch(Catalog(home), a)
             return node.uninitialized(home)
-    readonly = a.read_only or a.cmd in ("discover", "reuse", "handoff") or (
+    readonly = a.read_only or a.cmd in ("discover", "reuse", "handoff", "outcome") or (
         a.cmd == "node" and a.action == "status")
     reg = Registry(directory(readonly), a.timeout, readonly)
     try:

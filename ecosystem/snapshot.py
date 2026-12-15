@@ -97,11 +97,9 @@ def _audit(home, timeout, deadline):
             require(isinstance(key, str) and key.strip() and len(key) <= 128 and
                     re.fullmatch("[0-9a-f]{64}", fingerprint), "invalid stored request", 4)
             if isinstance(reply, dict) and reply.get("persisted") is True and "input" in reply:
-                job = "job-" + digest(encode(key))
-                task = jobs.get(reg, job)["spec"]
-                require(fingerprint == digest(encode(task)) and reply["id"] == job and
-                        reply["input"] == task["input"], "invalid work submission receipt", 4)
-                submissions.add(job)
+                row = jobs.submission(reg, key, fingerprint, reply)
+                jobs.latest_outcome(reg, row)
+                submissions.add(row["id"])
         for job, in db.execute("SELECT id FROM jobs"):
             _tick(deadline)
             row = jobs.get(reg, job)
@@ -110,8 +108,6 @@ def _audit(home, timeout, deadline):
             require(job in submissions and spec["id"] == job and
                     reg.get("asset", spec["input"])["sha256"] == row["checkpoint"],
                     "task input differs from checkpoint", 4)
-            if row["receipt"] is not None:
-                reg.get("receipt", row["receipt"])
         node.policy(reg)
         status = reg.status()
         return dict(records=status["records"], tasks=status["tasks"],
