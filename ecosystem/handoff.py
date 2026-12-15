@@ -11,6 +11,7 @@ FOLDER = "experiments/pwm.pulse"
 FORMAT = "pos.pulse-handoff/1"
 ID = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}"
 HEX = r"[0-9a-f]{64}"
+MAX_HANDOFF_BYTES = 2_000_000
 
 
 def _keys(value, names):
@@ -114,17 +115,35 @@ def locate(paths, ref, query):
     return ref, path
 
 
-def read_record(raw, revision, ref, path, *, receipt_id=None):
-    require(len(raw) <= 2_000_000, "oversized handoff", 4)
+def _projection(raw, ref, receipt_id):
+    require(len(raw) <= MAX_HANDOFF_BYTES, "oversized handoff", 4)
     record = decode(raw)
     _keys(record, "schema ok data")
     require(record["schema"] == "pos.cli/1" and record["ok"] is True, "invalid envelope", 4)
     info = inspect_record(record["data"], ref)
     require(receipt_id is None or info["receipt"] == receipt_id,
             "stored receipt differs from requested run", 4)
-    return dict(info, rechecked="committed_projection", sharing="owner-private",
-                commit=revision, file=path, sha256=digest(raw), matches_catalog=None,
+    return dict(info, sharing="owner-private", sha256=digest(raw), matches_catalog=None,
                 origin_authenticated=False)
+
+
+def read_record(raw, revision, ref, path, *, receipt_id=None):
+    return dict(_projection(raw, ref, receipt_id), rechecked="committed_projection",
+                commit=revision, file=path)
+
+
+def from_stream(stream, ref, pin, *, receipt_id=None):
+    """Check one owner-supplied file against independent pins, with no Git claims."""
+    _text(r"pwm\.pulse@" + HEX, ref)
+    _text(HEX, pin)
+    if receipt_id is not None:
+        _text("sim-" + HEX, receipt_id)
+    require(not stream.isatty(), "provide a file or a closed-ended pipe")
+    raw = stream.read(MAX_HANDOFF_BYTES + 1)
+    require(0 < len(raw) <= MAX_HANDOFF_BYTES and digest(raw) == pin,
+            "invalid handoff length or digest", 4)
+    return dict(_projection(raw, ref, receipt_id), rechecked="supplied_projection",
+                commit=None, file=None)
 
 
 def from_git(root, commit, ref, query, timeout, *, list_only=False, receipt_id=None):

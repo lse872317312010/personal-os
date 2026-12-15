@@ -9,6 +9,8 @@
 python3 -B integrations/github/reuse.py --query PWM
 # 已授权的本地 Git 副本，只读提交，不读工作树或网络
 python3 -B pos --read-only reuse --from-git "$STORE" --query PWM
+# 已获准的单个文件，须另有此前留存的文件 SHA-256 和完整资产引用
+python3 -B -S pos --read-only reuse --from-stdin "$SHA256" --ref "$REF" < "$FILE"
 # 原始本地 POS 索引，需 jsonschema
 ./pos --read-only reuse --query PWM
 ```
@@ -16,6 +18,8 @@ python3 -B pos --read-only reuse --from-git "$STORE" --query PWM
 查询仅匹配 pwm.pulse 的完整引用或其子串。多个命中时拒绝猜测。Git 入口可用 `--list` 代替查询，取出 commit 和 refs，再用 `--commit SHA --ref REF` 固定版本。本地索引用 assets 查询后改用 `--ref REF`。当前目录版本已变化时仅允许按固定引用查看历史，检查 matches_catalog。Git 入口无本地目录对照，该字段为 null。
 
 读取会重建两个内容版本、校验原始回执的字段与关联、检查仿真假设并逐点复核数值。远程或本地 Git 投影均不写入索引，不执行材料内容。摘要能发现内容损坏，没有签名时不能证明原始采集、执行者或签发者身份。保留已知正确的引用和提交以便对照。
+
+单文件入口只读标准输入中的原始字节，最多 2,000,000 字节。用文件重定向或发送完即关闭的二进制管道，勿粘贴文本或改动换行。摘要和引用须来自独立留存的可信记录。要核对指定执行可加 `--receipt "$RID"`。该入口不搜索、访问网络或写入索引。成功时 `rechecked=supplied_projection`，commit、file 和 matches_catalog 均为空，不能据此断言提交、仓库归属或可见性已经核对。
 
 相同内容可以由多次运行产生。REF 标识资产内容，RID 标识某一次运行。默认取当前本地索引中最先登记的匹配回执，不能由此推断其他索引或设备上的先后。Git 副本只含制作时所选的一次。要复核特定执行，使用已知 RID 并保留 REF、RID 和副本提交。若仅知 REF，可先从 receipts 找到 capability 为 oeal.pulse、artifacts 同时关联输入与结果的候选。
 

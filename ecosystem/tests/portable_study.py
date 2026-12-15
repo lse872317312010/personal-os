@@ -63,6 +63,12 @@ class PortableStudy(unittest.TestCase):
         self.assertEqual((answer["asset"], answer["source"], answer["receipt"]), (ref, source, rid))
         self.assertEqual((answer["commit"], answer["sha256"]), (commit, expected))
         self.assertFalse(answer["origin_authenticated"])
+        supplied = subprocess.run([sys.executable, "-B", "-S", *reuse, "--from-stdin", expected,
+                                   "--ref", ref, "--receipt", rid],
+                                  env={**env, "PATH": str(root / "no-tools")}, cwd=reader,
+                                  input=raw, timeout=30, capture_output=True, check=True)
+        self.assertEqual(json.loads(supplied.stdout)["data"],
+                         dict(answer, rechecked="supplied_projection", commit=None, file=None))
         self.assertEqual(answer["scope"], "simulation")
         self.assertEqual([c["duty_pct"] for c in answer["cases"]], [40, 80])
         self.assertEqual([c["points"] for c in answer["cases"]], [501, 501])

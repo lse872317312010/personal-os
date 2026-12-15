@@ -83,7 +83,9 @@ def parser():
     select.add_argument("--ref")
     select.add_argument("--query")
     select.add_argument("--list", action="store_true", help="List references in --from-git")
-    pick.add_argument("--from-git", type=Path, help="Read a local private checkout, not the registry")
+    source = pick.add_mutually_exclusive_group()
+    source.add_argument("--from-git", type=Path, help="Read an authorized local Git checkout")
+    source.add_argument("--from-stdin", metavar="SHA256", help="Check one private projection with --ref")
     pick.add_argument("--commit", help="Full private store commit, defaults to local HEAD")
     pick.add_argument("--receipt", help="Require the exact original simulation receipt")
     pack = sub.add_parser("handoff", help="Print one approved experiment for private owner review")
@@ -217,6 +219,9 @@ def execute(options=None):
     if a.cmd == "snapshot":
         from . import snapshot
         return snapshot.execute(a)
+    if a.cmd == "reuse" and a.from_stdin is not None:
+        require(a.ref is not None and a.commit is None, "--from-stdin needs --ref and excludes --commit")
+        return handoff.from_stream(sys.stdin.buffer, a.ref, a.from_stdin, receipt_id=a.receipt)
     if a.cmd == "reuse" and a.from_git is not None:
         return handoff.from_git(a.from_git, a.commit, a.ref, a.query, a.timeout, list_only=a.list,
                                 receipt_id=a.receipt)

@@ -88,9 +88,9 @@
     "id": "pulse.reuse",
     "project": "personal-os",
     "invoke": "./pos --read-only reuse --query PWM",
-    "inputs": "固定版本或唯一检索命中。本地索引或获准的 Git 副本",
+    "inputs": "本地索引或获准的 Git 副本支持版本与唯一命中。--from-stdin SHA256 另需固定 --ref 和已获准的单个文件",
     "outputs": "pos.reuse/1 固定引用、条件、原回执 ID、逐点核对摘要和未知项",
-    "environment": "Python 3.10+，本地索引需 jsonschema，Git 副本只需 Git",
+    "environment": "Python 3.10+，本地索引需 jsonschema，Git 副本需 Git，单个文件仅需标准库",
     "permissions": "local-read",
     "resources": "CPU，不执行仿真",
     "acceptance": "版本、回执、解析核验一致。只复核仿真，不认证原始来源"
