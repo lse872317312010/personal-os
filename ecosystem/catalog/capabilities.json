@@ -209,7 +209,7 @@
     "project": "personal-os",
     "invoke": "./pos --read-only node status",
     "inputs": "本机当前 POS_HOME。用 node plan 预览固定任务。显式 node pause、resume、configure 需要幂等键",
-    "outputs": "pos.node/1 资源与进程观测，pos.node-plan/1 可领取的工作单和等待原因",
+    "outputs": "pos.node/1 资源与进程观测，node status --key 只读核对暂停、恢复接单或配置的原记录和当前策略。pos.node-plan/1 可领取的工作单和等待原因",
     "environment": "Python 3.10+，psutil 提供跨平台资源与进程观测",
     "permissions": "owner-local-only",
     "resources": "单次读取，无后台监控",

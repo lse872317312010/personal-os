@@ -54,7 +54,8 @@ def parser():
     attempts.add_argument("--offset", type=int, default=0)
     local = sub.add_parser("node", help="Manage workers sharing this local index")
     actions = local.add_subparsers(dest="action", required=True)
-    actions.add_parser("status")
+    status = actions.add_parser("status")
+    status.add_argument("--key", help="Check a previous node pause, resume or configure without replay")
     once = actions.add_parser("resume-one", help="Owner: continue one pinned checkpoint from a fresh restore")
     once.add_argument("ref", metavar="JOB")
     once.add_argument("--from-snapshot", required=True, metavar="SHA256")
@@ -200,7 +201,7 @@ def dispatch(reg, a):
     if cmd == "outcome":
         return jobs.outcome(reg, a.key, recorded_cases=a.recorded_cases)
     if cmd == "node" and a.action == "status":
-        return node.status(reg)
+        return node.status(reg, key=a.key)
     require(not a.read_only, "read-only request", 4)
     if cmd == "node" and a.action == "resume-one":
         return jobs.resume_one(reg, a.ref, a.from_snapshot, a.key)
@@ -275,6 +276,9 @@ def execute(options=None):
         except FileNotFoundError:
             if a.cmd == "discover":
                 return dispatch(Catalog(home, lookup_only=True), a)
+            if a.key is not None:
+                validate_key(a.key)
+                raise Error("no index", 3) from None
             return node.uninitialized(home)
     reg = _open_registry(a)
     try:
