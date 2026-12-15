@@ -27,41 +27,51 @@ def measured(row, time):
     return t, current
 
 
-def verify(evidence, output):
-    r, inductance, dt = check_motor(output)
+def check_layout(evidence, output):
+    check_motor(output)
     require(len(output["cases"]) == len(evidence["frames"]) == 2, "incomplete cases")
     first, second = evidence["frames"]
     require(first["at_s"] < second["at_s"] and first["id"] != second["id"] and
             first["period_ms"] == second["period_ms"] and first["duty_pct"] != second["duty_pct"]
             and first["media_sha256"] == second["media_sha256"], "unpaired pulse cases", 4)
-    summaries = []
-    for frame, case in zip(evidence["frames"], output["cases"], strict=True):
-        require(all(type(frame[k]) is int and frame[k] >= 0
-                    for k in ("at_s", "high_ms", "period_ms", "duty_pct")), "invalid timing")
-        on = frame["high_ms"] / 1000
-        period = frame["period_ms"] / 1000
-        require(case["frame"] == frame["id"] and 0 < on < period <= 0.1 and
-                frame["duty_pct"] * frame["period_ms"] == 100 * frame["high_ms"] and
-                len(case["trace"]) == round(period / dt) + 1, "invalid case coverage")
-        worst = 0.0
-        for n, row in enumerate(case["trace"]):
-            t, current = measured(row, n * dt)
-            expected = -math.expm1(-r * min(t, on) / inductance) / r
-            expected *= math.exp(-r * max(0, t - on) / inductance)
-            worst = max(worst, abs(current - expected))
-        require(worst <= TOLERANCE_A, "current outside analytic bound", 4)
-        summaries.append(dict(frame_s=frame["at_s"], period_ms=frame["period_ms"],
-                              duty_pct=frame["duty_pct"], final_id_a=case["trace"][-1][1],
-                              max_error_a=worst, points=len(case["trace"])))
+
+
+def verify_case(frame, case, output):
+    r, inductance, dt = check_motor(output)
+    require(all(type(frame[k]) is int and frame[k] >= 0
+                for k in ("at_s", "high_ms", "period_ms", "duty_pct")), "invalid timing")
+    on = frame["high_ms"] / 1000
+    period = frame["period_ms"] / 1000
+    require(case["frame"] == frame["id"] and 0 < on < period <= 0.1 and
+            frame["duty_pct"] * frame["period_ms"] == 100 * frame["high_ms"] and
+            len(case["trace"]) == round(period / dt) + 1, "invalid case coverage")
+    worst = 0.0
+    for n, row in enumerate(case["trace"]):
+        t, current = measured(row, n * dt)
+        expected = -math.expm1(-r * min(t, on) / inductance) / r
+        expected *= math.exp(-r * max(0, t - on) / inductance)
+        worst = max(worst, abs(current - expected))
+    require(worst <= TOLERANCE_A, "current outside analytic bound", 4)
+    return dict(frame_s=frame["at_s"], period_ms=frame["period_ms"],
+                duty_pct=frame["duty_pct"], final_id_a=case["trace"][-1][1],
+                max_error_a=worst, points=len(case["trace"]))
+
+
+def verify(evidence, output):
+    check_layout(evidence, output)
+    summaries = [verify_case(frame, case, output) for frame, case in
+                 zip(evidence["frames"], output["cases"], strict=True)]
     return dict(cases=summaries, tolerance_a=TOLERANCE_A, scope="simulation")
 
 
 def check_result(evidence, result):
     require(result["revision"] == REV and result["files"] == FILES, "model pin mismatch", 4)
-    check = verify(evidence, result["output"])
+    return match_report(result["check"], verify(evidence, result["output"]))
+
+
+def match_report(saved, check):
     # libm can round exp/expm1 differently. Both measurements must meet the
     # original limit. Allow rounding only when comparing the two error reports.
-    saved = result["check"]
     require(len(saved["cases"]) == 2, "incomplete verification", 4)
     cases = []
     for old, current in zip(saved["cases"], check["cases"], strict=True):
@@ -73,8 +83,8 @@ def check_result(evidence, result):
     return check
 
 
-def inspect_pulse(registry, ref):
-    """Recheck stored inputs and every sample without a checkout or model process."""
+def load_pulse(registry, ref):
+    """Load and pin both inputs before running any individual verification step."""
     asset = registry.get("asset", ref)
     require(asset["id"] == "pwm.pulse" and asset["kind"] == "experiment" and
             asset["verification"] == "verified" and asset["project"] == "open-engineering-agent-lab"
@@ -91,6 +101,14 @@ def inspect_pulse(registry, ref):
             source["source"] == evidence["revision"] + ":" + evidence["index"],
             "frame source mismatch", 4)
     result = registry.payload(ref)
+    require(result["revision"] == REV and result["files"] == FILES, "model pin mismatch", 4)
+    check_layout(evidence, result["output"])
+    return asset, source, evidence, result
+
+
+def inspect_pulse(registry, ref):
+    """Recheck stored inputs and every sample without a checkout or model process."""
+    asset, source, evidence, result = load_pulse(registry, ref)
     return asset, source, evidence, check_result(evidence, result)
 
 

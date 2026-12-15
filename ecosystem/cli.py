@@ -24,8 +24,15 @@ def parser():
     p.add_argument("--read-only", action="store_true")
     p.add_argument("--version", action="version", version="pos/1")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("intent", "status", "worker"):
+    for name in ("intent", "status"):
         sub.add_parser(name)
+    run_worker = sub.add_parser("worker")
+    run_worker.add_argument("--max-steps", type=int, choices=(1, 2), default=2)
+    recover = sub.add_parser("recover", help="Mark expired local attempts unknown without retrying")
+    attempts = sub.add_parser("attempts")
+    attempts.add_argument("ref")
+    attempts.add_argument("--limit", type=int, default=50)
+    attempts.add_argument("--offset", type=int, default=0)
     for name in ("projects", "capabilities", "assets", "receipts", "tasks"):
         q = sub.add_parser(name)
         q.add_argument("--query", default="")
@@ -59,7 +66,7 @@ def parser():
     ctl = sub.add_parser("control")
     ctl.add_argument("action", choices=jobs.TRANSITIONS)
     ctl.add_argument("ref")
-    for q in (reg, run, submit, ctl):
+    for q in (reg, run, submit, ctl, recover):
         q.add_argument("--key", required=True)
     return p
 
@@ -68,6 +75,8 @@ def dispatch(reg, a):
     cmd = a.cmd
     if hasattr(a, "limit"):
         require(1 <= a.limit <= 100 and 0 <= a.offset <= 2147483647, "invalid page")
+        if cmd == "attempts":
+            return jobs.history(reg, a.ref, a.limit, a.offset)
         if cmd in ("assets", "receipts"):
             return reg.find(cmd[:-1], a.query, a.limit, a.offset)
         if cmd == "tasks":
@@ -106,7 +115,9 @@ def dispatch(reg, a):
     if cmd == "control":
         return jobs.control(reg, a.ref, a.action, a.key)
     if cmd == "worker":
-        return jobs.work(reg)
+        return jobs.work(reg, a.max_steps)
+    if cmd == "recover":
+        return jobs.recover(reg, a.key)
     raise Error("unsupported operation")
 
 
