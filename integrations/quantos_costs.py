@@ -12,6 +12,7 @@ from ecosystem.cli import Parser, respond
 from ecosystem.core import Registry, decode, digest, directory, encode, require
 
 PROJECT = "QuantOs"
+NATIVE_SCHEMA = "quantos.costs.v1"
 REV = "09521714f704bf2ef53213666161b93814848081"
 CSV = "examples/backtrader_demo.csv"
 INPUT = "d9cdec2e86d24292fa95e776b95643ed603f00d8269efaf4dc8ff109eee4e15e"
@@ -102,7 +103,7 @@ def portfolio(report, rule, rows, initial, fee, slip):
 def reconcile(raw, report):
     require(digest(raw) == INPUT, "only the reviewed synthetic demo is eligible", 4)
     rows = list(csv.DictReader(io.StringIO(raw.decode())))
-    fields(report, "settings status cases", dict(schema="quantos.costs.v1", **META))
+    fields(report, "settings status cases", dict(schema=NATIVE_SCHEMA, **META))
     initial, rate = (amount(report["settings"][name]) for name in ("cash", "fee_bps"))
     status = PROFILES.get((initial, rate))
     require(status and report["status"] == status and type(report["cases"]) is list and
@@ -179,8 +180,12 @@ def review(reg, ref, raw, report):
             asset["source"] == REV + ":" + CSV and asset["conditions"] == CONDITIONS,
             "wrong cost report", 4)
     data = reg.payload(ref)
-    require(encode(data) == encode(projection(raw, report)), "report version mismatch", 4)
-    return data["check"]
+    # Early development indexes kept the whole native report. Reconcile the
+    # supplied ledger in both cases, without importing or rewriting either.
+    verified = projection(raw, report)
+    native = isinstance(data, dict) and data.get("schema") == NATIVE_SCHEMA
+    require(encode(data) == encode(report if native else verified), "report version mismatch", 4)
+    return verified["check"]
 
 
 def main():
