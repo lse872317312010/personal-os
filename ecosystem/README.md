@@ -105,13 +105,26 @@ python3 integrations/pipeline_demo.py "$OUT/plan.json" "$OUT/review.json" --key 
 ./pos submit "$REF" --key handoff-001 --priority 2 --seconds 10
 ./pos control pause "$JOB" --key pause-001
 ./pos control resume "$JOB" --key resume-001
+./pos worker --max-steps 1
+./pos --read-only task "$JOB"
+./pos control resume "$JOB" --key resume-002
 ./pos worker
-./pos task "$JOB"
+./pos --read-only attempts "$JOB"
 ```
 
-JOB 取自 persisted=true 的 id。重复提交返回原提交凭证，当前状态查 task。worker 仅领取一个排队任务，无常驻服务。只能核验本地已验证的固定输入，任务按优先级再按提交顺序处理。每次尝试保存输入摘要、代次和回执。seconds 为执行后核对的时限，不是进程硬限额。worker 命令成功表示返回状态，仍须检查 state 和回执。
+JOB 取自 persisted=true 的 id。重复提交或控制返回原凭证，当前状态查 task，历次结果查 attempts。示例假定队列里只有这项工作。一次 worker 仅领取一个排队任务，按优先级再按提交顺序选择，不启动常驻服务。检查返回的任务 ID、state、progress 和回执。worker 命令成功仅表示返回了状态。
 
-排队时可以 pause、resume、cancel。failed 后人工 retry。进程丢失不自动重发，确认中断后以 reconcile 标记 unknown，核对结果后才可 recheck 同一纯读取任务或 cancel。迟到尝试不能覆盖新状态。没有运行中抢占、跨机租约或资源释放保证。
+当前只支持本机已验证波形的纯读取核验。每组是一个步骤，单次尝试默认处理两组。`--max-steps 1` 表示最多新增一组，未完成时提交检查点，结束本次尝试并暂停。再次 resume 后启动另一个 worker。检查点与任务、输入摘要、验证器版本绑定，恢复时需要当前来源仍可用。检查 progress.reused 可知本次跳过的组数。工作单保存在本节点的 POS_HOME。保留该目录及环境才能在日后继续。私有实验副本不含工作单。
+
+| 场景 | 操作与完成依据 |
+|---|---|
+| 尚未开始 | 用 control pause、resume 或 cancel。取消后不重启 |
+| 正在执行 | 另一进程可用 control pause 或 cancel。pause_requested 和 cancel_requested 只是请求。worker 在步骤边界确认并退出，无专业通过回执。进程退出和资源释放需另外核实 |
+| 验证失败 | 先查 receipt 的 failure。排除问题后 control retry 在新尝试中从头核验 |
+| 进程丢失 | 先看 task 的 lease。确认中断后 control reconcile 可显式登记 unknown。也可用 `./pos recover --key recovery-001` 将**所有**租约已过期的活动尝试转为 unknown。不会自行重排。旧版无租约的工作需逐项核对 |
+| 输出存在但回执缺失 | 即使 progress 已达 2/2 也保留 unknown。查原输入和记录，确认允许纯读取重验后才可 control recheck 或 cancel。普通 retry 被拒绝。重验从头开始，旧尝试继续可查 |
+
+租约只限同一个本地数据库。领取时生成代次，提交步骤时刷新进度时间。连续 15 秒无新进度或超出尝试预算 5 秒时租约到期，以较早者为准。系统时钟回退至上次进度之前也按过期处理。旧代次或过期进程不能提交完成回执。seconds 是每次核验的时间预算，不支持强制终止任意进程。此能力没有跨机接替保证。
 
 ## 稳定接口与测试
 
