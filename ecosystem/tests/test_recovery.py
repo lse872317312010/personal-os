@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ecosystem import jobs, verification
+from ecosystem import jobs, node, snapshot, verification
 from ecosystem.core import Error, Registry
 from ecosystem.study import study
 from ecosystem.tests.test_registry import Local
@@ -33,6 +33,75 @@ class Recovery(Local):
                                oeal=model, key="model")
         self.ref = study(self.reg, args)["asset"]
         self.job = jobs.submit(self.reg, self.ref, "task-A", 7, 10)["id"]
+
+    def test_backup_holds_queue_preserves_manual_pause_and_reuses_clean_checkpoint(self):
+        manual = jobs.submit(self.reg, self.ref, "manual", 9, 10)["id"]
+        jobs.control(self.reg, manual, "pause", "manual-hold")
+        waiting = jobs.submit(self.reg, self.ref, "waiting", 2, 10)["id"]
+        node.control(self.reg, "configure", "limits", {"max_workers": 2})
+        self.assertEqual(jobs.work(self.reg, 1)["progress"]["completed"], 1)
+        bundle, target = self.home / "backup", self.home / "fresh"
+        saved = snapshot.save(self.home, bundle, 10)
+        report = snapshot.restore(bundle, saved["sha256"], target, 10)
+        self.assertEqual(report["counts"]["tasks"], {"paused": 2, "node_held": 1})
+        self.assertEqual(jobs.get(self.reg, waiting)["state"], "queued")
+        self.assertFalse(node.policy(self.reg)["paused"])
+        self.assertEqual((target / "private.json").read_bytes(), (self.home / "private.json").read_bytes())
+        recovered = Registry(target)
+        self.addCleanup(recovered.db.close)
+        self.assertEqual(node.policy(recovered)["limits"]["max_workers"], 2)
+        self.assertEqual(jobs.work(recovered)["state"], "idle")
+        self.assertEqual(jobs.submit(recovered, self.ref, "task-A", 7, 10)["id"], self.job)
+        self.assertEqual(jobs.get(recovered, self.job)["state"], "paused")
+        node.control(recovered, "resume", "new-node")
+        self.assertEqual(jobs.get(recovered, manual)["state"], "paused")
+        self.assertEqual(jobs.get(recovered, waiting)["state"], "queued")
+        jobs.control(recovered, self.job, "resume", "continue")
+        with patch.object(verification, "verify_case", wraps=verification.verify_case) as verify:
+            result = jobs.work(recovered)
+            verify.assert_called_once()
+        self.assertEqual(result["state"], "completed")
+        self.assertEqual(result["progress"]["reused"], 1)
+        self.assertEqual(jobs.get(self.reg, self.job)["state"], "paused")
+
+    def test_active_snapshot_never_resumes_or_closes_the_source_attempt(self):
+        node.control(self.reg, "configure", "limits", {"max_workers": 3})
+        paused = jobs.submit(self.reg, self.ref, "other", 3, 10)["id"]
+        cancelled = jobs.submit(self.reg, self.ref, "cancel", 1, 10)["id"]
+        for task in (self.job, paused, cancelled):
+            self.assertEqual(jobs.claim(self.reg)["id"], task)
+        jobs.control(self.reg, paused, "pause", "please-stop")
+        jobs.control(self.reg, cancelled, "cancel", "cancel-running")
+        bundle, target = self.home / "snapshot", self.home / "target"
+        saved = snapshot.save(self.home, bundle, 10)
+        resumed = snapshot.restore(bundle, saved["sha256"], target, 10)
+        self.assertEqual(set(resumed["reconciled"]), {self.job, paused, cancelled})
+        old = [jobs.get(self.reg, t)["state"] for t in (self.job, paused, cancelled)]
+        self.assertEqual(old, ["running", "pause_requested", "cancel_requested"])
+        restored = Registry(target)
+        self.addCleanup(restored.db.close)
+        for task in resumed["reconciled"]:
+            row = jobs.get(restored, task)
+            self.assertEqual(row["state"], "unknown")
+            self.assertIsNone(row["lease"])
+            receipt = restored.get("receipt", row["receipt"])
+            self.assertEqual(receipt["verification"], "unknown")
+            self.assertIn("snapshot", receipt["failure"])
+            with self.assertRaises(Error):
+                jobs.control(restored, task, "retry", "blind")
+        node.control(restored, "resume", "allow-new")
+        self.assertEqual(jobs.work(restored), {"state": "idle"})
+        jobs.control(restored, self.job, "recheck", "confirmed")
+        self.assertEqual(jobs.work(restored)["progress"]["reused"], 0)
+        self.assertEqual([a["state"] for a in jobs.history(restored, self.job, 10, 0)],
+                         ["unknown", "completed"])
+
+    def test_missing_submission_does_not_become_a_usable_backup(self):
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM requests WHERE key='task-A'")
+        with self.assertRaises(Error):
+            snapshot.save(self.home, self.home / "broken", 10)
+        self.assertFalse((self.home / "broken").exists())
 
     def test_slice_resume_runs_only_remaining_case(self):
         first = self.cli("worker", "--max-steps", "1")
