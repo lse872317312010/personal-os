@@ -12,7 +12,7 @@ from pathlib import Path
 from ecosystem import archive
 from ecosystem.core import Error, decode, encode
 from ecosystem.tests.test_registry import Local
-from integrations.quantos_costs import CSV, REV, reconcile, register, review
+from integrations.quantos_costs import CONDITIONS, CSV, PROJECT, REV, reconcile, register, review
 
 
 @unittest.skipUnless(os.getenv("QUANTOS_ROOT"), "requires reviewed QuantOs and Backtrader")
@@ -71,6 +71,41 @@ class Costs(Local):
                     failures = [c for c in check["cases"] if c["status"] == "failed"]
                     self.assertEqual(len(failures), 1 if name == "partial" else 3)
                     self.assertTrue(all(c["failure"] and "strategy" not in c for c in failures))
+
+    def test_read_only_review_of_early_native_reports(self):
+        def early(key, report):
+            return self.reg.transaction(key, [key], lambda: self.reg._projection(
+                "quantos.costs", PROJECT, "experiment", "demo", REV + ":" + CSV, CONDITIONS, [], report))
+
+        for status, report in self.results.items():
+            with self.subTest(status=status):
+                ref = early(status, report)
+                before = self.reg.db.total_changes
+                check = review(self.reg, ref, self.raw, report)
+                self.assertEqual(check, reconcile(self.raw, report))
+                self.assertEqual(check["status"], status)
+                self.assertNotIn(b'"equity"', encode(check))
+                for other, alt in self.results.items():
+                    if other != status:
+                        with self.assertRaisesRegex(Error, "version mismatch"):
+                            review(self.reg, ref, self.raw, alt)
+                self.assertEqual(self.reg.db.total_changes, before)
+
+        original = self.results["complete"]
+        ref = early("complete", original)
+        changed = copy.deepcopy(original)
+        changed["settings"]["fee_bps"] = int(changed["settings"]["fee_bps"])
+        self.assertEqual(reconcile(self.raw, changed), reconcile(self.raw, original))
+        with self.assertRaisesRegex(Error, "version mismatch"):
+            review(self.reg, ref, self.raw, changed)
+
+        # Even byte-identical ledgers must pass independent reconciliation.
+        invalid = copy.deepcopy(original)
+        invalid["cases"][0]["report"]["strategy"]["equity"][10] = 0
+        ref = early("invalid", invalid)
+        with self.assertRaisesRegex(Error, "inconsistent accounting"):
+            review(self.reg, ref, self.raw, invalid)
+        self.assertNotIn("receipt", self.reg.status()["records"])
 
     def test_pinned_input_and_review_do_not_allow_cross_substitution(self):
         doc = self.results["complete"]

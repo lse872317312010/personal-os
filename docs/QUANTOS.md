@@ -29,7 +29,7 @@
 ./pos --read-only payload "$REF"
 ```
 
-核对资产的 source、settings、metadata、report_sha256 和 check。来源一致且仍有原报告时，优先执行下方的 review。只有摘要时明确说明无法复核逐笔账本。不要用其他报告替换旧引用。
+核对资产的 source、正文格式和参数。现行摘要 `pos.costs/1` 包含 settings、metadata、report_sha256 和 check。来源一致且仍有原报告时，优先执行下方的 review。只有摘要时明确说明无法复核逐笔账本。不要用其他报告替换旧引用。
 
 首次试验使用 QuantOs 的 09521714f704bf2ef53213666161b93814848081 和其原生[单标的回放说明](https://github.com/lse872317312010/QuantOs/blob/09521714f704bf2ef53213666161b93814848081/docs/research/013-backtrader.md)。只需所选项目，无需拉取全部仓库。QUANTOS 是该固定检出的路径，QPY 是独立 Python 3.12 解释器的绝对路径，安装 Backtrader 1.9.78.123（GPL-3.0-or-later）。OUT 指向已有、受限的本地试验目录，报告名每次换新。原始报告由专业项目的操作者管理。以下为 Bash 示例。
 
@@ -50,7 +50,9 @@ python3 integrations/quantos_costs.py --quantos "$QUANTOS" register "$OUT/costs.
 python3 integrations/quantos_costs.py --quantos "$QUANTOS" review "$REF" "$OUT/costs.json"
 ```
 
-REF、RID 分别取自登记返回的 asset、receipt。登记成功表示保存了候选。查看 check.status、各 case 和原项目回执再解释成败。命令不上传文件。POS 只存规范化报告摘要值、运行参数、范围、对账摘要和失败原因。原报告不进入索引。再次 review 会从固定 Git 对象取合成 CSV，按提供的报告逐笔核对后对照已存版本，没有调用回测引擎。
+REF、RID 分别取自登记返回的 asset、receipt。登记成功表示保存了候选。查看 check.status、各 case 和原项目回执再解释成败。命令不上传文件。register 只存规范化报告摘要值、运行参数、范围、对账摘要和失败原因。原报告不进入新登记的索引记录。
+
+review 从固定 Git 对象取合成 CSV，按另行提供的报告逐笔核对后对照已存版本，无需回测引擎。若本机早期开发索引中已有 `quantos.costs.v1` 原生演示报告，使用同一命令复核。此时比对两份报告的完整规范化内容。仅空白和键顺序有别时可通过，数字类型改变也会导致版本不符。复核只返回本次对账摘要，不改写旧记录、不补发回执，也不认证原执行来源。
 
 ## 按键发起和找回一次回放
 
