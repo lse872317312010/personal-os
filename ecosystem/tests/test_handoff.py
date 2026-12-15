@@ -74,6 +74,60 @@ class Handoff(Local):
         self.assertNotIn(str(self.home).encode(), self.blob)
         self.assertNotIn(b"only-local-key", self.blob)
 
+    def test_reuse_one_pinned_owner_file_without_git_packages_network_or_catalog(self):
+        empty = self.home / "unopened"
+        rid = self.run_info["receipt"]
+        pin = digest(self.blob)
+        args = ["--read-only", "reuse", "--from-stdin", pin, "--ref", self.ref, "--receipt", rid]
+
+        def read(flags, data, code):
+            env = {**os.environ, "POS_HOME": str(empty), "PATH": str(empty), "OEAL_ROOT": ""}
+            result = subprocess.run([sys.executable, "-B", "-S", "pos", *flags], env=env, input=data,
+                                    capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, code, result.stderr)
+            self.assertFalse(empty.exists())
+            self.assertNotIn(b'"traces"', result.stdout)
+            if code:
+                self.assertNotIn(rid.encode(), result.stdout + result.stderr)
+                self.assertNotIn(self.ref.encode(), result.stdout + result.stderr)
+            return json.loads(result.stdout)
+
+        actual = read(args, self.blob, 0)["data"]
+        checked = handoff.inspect_record(self.record, self.ref)
+        self.assertEqual({key: actual[key] for key in checked}, checked)
+        self.assertEqual(actual["sha256"], pin)
+        self.assertEqual(actual["rechecked"], "supplied_projection")
+        self.assertEqual(actual["sharing"], "owner-private")
+        self.assertFalse(actual["origin_authenticated"])
+        for field in ("commit", "file", "matches_catalog"):
+            self.assertIsNone(actual[field])
+        read(args, self.blob.rstrip(), 4)
+        read(args[:-1] + ["sim-" + "a"*64], self.blob, 4)
+        read(args + ["--commit", "a"*40], self.blob, 2)
+        read(args + ["--from-git", str(empty)], self.blob, 2)
+        read(["reuse", "--from-stdin", pin, "--query", "PWM"], self.blob, 2)
+
+    def test_a_matching_byte_digest_does_not_certify_the_projection(self):
+        from io import BytesIO
+        altered = copy.deepcopy(self.record)
+        altered["traces"][0][40][1] += 1.0
+        for record in (altered, {**self.record, "audience": "public"},
+                       {**self.record, "extra": "discard"}):
+            raw = encode(dict(schema="pos.cli/1", ok=True, data=record))
+            with self.assertRaises(Error):
+                handoff.from_stream(BytesIO(raw), self.ref, digest(raw))
+        with self.assertRaises(Error):
+            handoff.from_stream(BytesIO(self.blob), "pwm.pulse@" + "0"*64, digest(self.blob))
+        oversized = b" " * 2000001 + self.blob
+        stream = BytesIO(oversized)
+        with self.assertRaises(Error):
+            handoff.from_stream(stream, self.ref, digest(oversized))
+        self.assertEqual(stream.tell(), 2000001)
+        stream = BytesIO(self.blob)
+        with self.assertRaises(Error):
+            handoff.from_stream(stream, self.ref, "bad pin")
+        self.assertEqual(stream.tell(), 0)
+
     def committed_study(self):
         store = self.home / "owner-store"
         dest = store / self.path
