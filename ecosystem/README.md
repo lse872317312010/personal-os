@@ -31,6 +31,11 @@ python3 -B integrations/github/reuse.py --commit "$COMMIT" --ref "$REF" --receip
 
 ## 本地目录与依赖
 
+需要了解一个主题时，用 `./pos --read-only discover --query QuantOs` 同时查询目标、项目、能力和本地历史资产。沿用以下各命令的字面匹配规则，忽略大小写，不执行清单、不读取资产正文、不访问 GitHub。输入为 1–256 个字符的非空主题。查到候选后另按项目规则复核。
+
+* 返回 pos.discovery/1。index 为 available 且 assets 为空数组，表示本页没有命中。index 为 missing 且 assets 为 null，表示没有本地索引可查，历史未知。索引损坏返回错误。目录和本地索引仍须安装契约校验依赖。
+* `--limit` 和 `--offset` 同时应用于每类记录。more 列出仍有下一页的类别。使用相同查询和页长，offset 增加一个页长继续。若只关心单一类别，仍可使用原命令。每次查询读取当时状态，跨页不保证快照一致。
+
 在仓库根目录运行。CLI 使用 Python 3.10+、SQLite、Git 和 jsonschema。实际仿真还需要 OEAL 的 NumPy 依赖。可在虚拟环境内运行下列命令，Windows 可用 `python pos` 代替 `./pos`。
 
 ```sh

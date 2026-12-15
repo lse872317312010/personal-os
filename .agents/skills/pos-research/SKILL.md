@@ -7,8 +7,8 @@ description: Discover project capabilities, check evidence before research, and 
 
 若用户明确要求从自己的私有资产库续查 PWM，在仓库根运行 `python3 -B integrations/github/reuse.py --query PWM`，然后按第 3 步解释结果。如有多个版本，用 `--list` 查看引用，改用 `--commit SHA --ref REF`。不默认选择最新版本。已有获准的本地副本时也可用 `python3 -B pos --read-only reuse --from-git DIR --query PWM`。读取失败按[宿主说明](../../../integrations/codex/README.md)报告缺口，不重采、不上传、不改权限。
 
-1. 用 `./pos --read-only intent`、`./pos --read-only projects --query 关键词`、`./pos --read-only capabilities --query 关键词` 定位项目和入口。阅读专业项目的限制与实际暂停状态。清单仅供发现。
-2. 先用 `./pos --read-only assets --query 关键词` 检索。按 `id@version` 执行 `./pos --read-only trace REF`。检查来源、依赖、版本、适用条件和验证状态。存在冲突时保留两个版本，列出证据差异。
+1. 用 `./pos --read-only discover --query 关键词` 一次查目标、项目、能力及历史资产。more 非空时继续翻页，index 为 missing 时本机未查到索引。此时历史未知，不自动建库或访问其他来源。阅读专业项目的限制与实际暂停状态。清单仅供发现。
+2. 按需换词或单独查询 projects、capabilities、assets。按 `id@version` 执行 `./pos --read-only trace REF`。检查来源、依赖、版本、适用条件和验证状态。存在冲突时保留两个版本，列出证据差异。
 3. 本地索引用 `./pos --read-only reuse --ref REF` 复核 PWM。仅在命令成功、schema 为 pos.reuse/1 且 scope 为 simulation 时引用结果。向被授权的用户说明版本、帧时刻、周期、占空比、假设、末值和误差单位、未验项。远程投影的原始来源没有重新认证。若材料缺失、来源变化或假设不同，说明缺口后再实验。不要将归档核对说成重新采集。
 4. 优先调用原项目工具。仅对已授权的离线归档，按 [手册](../../../ecosystem/README.md) 使用 study。通用资料以 candidate 登记，独立核验后才能改变可信等级。证据不足保留未知。
 5. 普通交互不提交后台工作。仅在明确需要持续交接且已有受支持工作类型时用 submit，检查 persisted 和任务 ID，再查询 task。提交、执行、专业验收和实际收益分别报告。未知结果先核对。任何恢复均受原授权和本地策略限制。
