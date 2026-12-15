@@ -37,6 +37,8 @@ POS_HOME="$FRESH" ./pos --read-only attempts "$JOB"
 
 **先确认哪一份索引有权继续。** 新索引不能阻止原进程或原目录继续运行。先停用旧执行端，核对备份时间之后的变化、当前本地授权和资源限制，再由所有者显式恢复。过期的历史记录不能授予新权限。不要并行使用两份索引分配同一工作。
 
+本机恢复会保留快照中活动尝试的进程观测。若匹配的原进程仍在运行，恢复副本拒绝接单。无法观测时，按[本机暂停与恢复规则](../ecosystem/README.md#优先把本机留给用户)核对。旧快照无法发现快照之后在原目录启动的新进程。
+
 ```sh
 POS_HOME="$FRESH" ./pos node resume --key recovery-open-001
 POS_HOME="$FRESH" ./pos control resume "$PAUSED_JOB" --key resume-one-001

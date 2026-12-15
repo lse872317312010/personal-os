@@ -161,6 +161,8 @@ JOB 取自 persisted=true 的 id。重复提交或控制返回原凭证，当前
 ```
 
 * 暂停在同一事务内阻止领单，排队单和新单进入 node_held，正在工作的进程收到暂停请求。等待 active 为空再核实 workers 和 watched_processes_exited。已知进程以 PID 和创建时间匹配，避免误认被复用的 PID。仅当受观察的原进程全部消失时该值才为 true。没有可核对的对象或缺少观测时为 null。无清理其他进程的操作。
+* 领取权失效后，旧进程可能仍占用资源。用本版执行 recover、reconcile 或从快照恢复活动尝试时，即使 active 已空，workers 仍保留旧尝试和 recorded_pid。查看 present 与 rss_bytes，内存读数为 null 不能推断退出。尚在运行或状态未知的旧进程继续计入 max_workers，直到确认退出或处理未知观测。取消任务不会清除进程观测。升级前已结算的尝试没有补建观察记录。
+* 观察失败时优先恢复 psutil 与本机可见性，再查 node status。若仍为未知且所有者另行确认原进程已退出，可先暂停节点，再由所有者用 `./pos node resume --ack-unobserved --key KEY` 恢复接单。此确认只用于未知观测，不会覆盖已知存活或仍活动的尝试，也不确认工作结果。该操作会解除整个节点的暂停。
 * 恢复接单时只释放 node_held。手动暂停的任务和因暂停结束本次尝试的任务仍为 paused，须显式 control resume 才能继续。状态为 unknown 的任务不参与。失联时先按上一节核对。暂停状态跨进程持久化。
 * 默认最多一项活动工作。可配置下次领取时所需的空闲空间和电源条件。以下命令仅为示例。0 关闭对应的空间门槛，`--no-require-ac` 关闭接电要求。任一明确要求的指标未知或不足时拒绝领取，检查 blocked_by。调整门槛不终止运行中的进程，主动收回资源用 node pause。
 

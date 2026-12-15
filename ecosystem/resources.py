@@ -30,7 +30,11 @@ def process_sample(start):
         worker = psutil.Process(start["pid"])
         if worker.create_time() != start["process_birth"] or worker.status() == psutil.STATUS_ZOMBIE:
             return dict(present=False, rss_bytes=None)
-        rss = worker.memory_info().rss
+        try:
+            rss = worker.memory_info().rss
+        except psutil.AccessDenied:
+            # Inability to read RSS does not erase a positive process match.
+            rss = None
         if not worker.is_running():
             return dict(present=False, rss_bytes=None)
         return dict(present=True, rss_bytes=rss)

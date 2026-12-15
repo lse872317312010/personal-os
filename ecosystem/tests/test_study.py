@@ -98,7 +98,7 @@ class Study(Local):
         jobs.control(reg, job, "pause", "a")
         self.assertEqual(jobs.work(reg)["state"], "idle")
         jobs.control(reg, job, "resume", "b")
-        old = jobs.claim(reg)
+        old = self.abandoned_claim()
         self.assertIsNone(jobs.claim(reg))
         self.assertEqual(jobs.control(reg, job, "reconcile", "c")["state"], "unknown")
         with self.assertRaises(Error):

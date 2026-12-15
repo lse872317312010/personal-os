@@ -69,7 +69,7 @@ class Recovery(Local):
         paused = jobs.submit(self.reg, self.ref, "other", 3, 10)["id"]
         cancelled = jobs.submit(self.reg, self.ref, "cancel", 1, 10)["id"]
         for task in (self.job, paused, cancelled):
-            self.assertEqual(jobs.claim(self.reg)["id"], task)
+            self.assertEqual(self.abandoned_claim()["id"], task)
         jobs.control(self.reg, paused, "pause", "please-stop")
         jobs.control(self.reg, cancelled, "cancel", "cancel-running")
         bundle, target = self.home / "snapshot", self.home / "target"
@@ -89,6 +89,7 @@ class Recovery(Local):
             self.assertIn("snapshot", receipt["failure"])
             with self.assertRaises(Error):
                 jobs.control(restored, task, "retry", "blind")
+        self.assertTrue(node.status(restored)["watched_processes_exited"])
         node.control(restored, "resume", "allow-new")
         self.assertEqual(jobs.work(restored), {"state": "idle"})
         jobs.control(restored, self.job, "recheck", "confirmed")
@@ -149,7 +150,7 @@ class Recovery(Local):
         self.assertEqual(jobs.work(self.reg)["state"], "idle")
 
     def test_expiry_does_not_blindly_requeue(self):
-        claimed = jobs.claim(self.reg)
+        claimed = self.abandoned_claim()
         expires = claimed["lease"]["expires_ms"]
         self.assertEqual(jobs.recover(self.operator, "too-soon")["unknown"], [])
         with patch.object(jobs, "now_ms", return_value=expires):

@@ -134,6 +134,8 @@ def finish(reg, row, state, failure, expected=None):
         state, failure = "failed", "verification over budget"
     rid = attempts.key(row)
     attempts.close(reg, row, state, rid, now, expected)
+    if state == "unknown":
+        node.watch_lost(reg, rid)
     changed = reg.db.execute("""UPDATE jobs SET state=?,receipt=?,updated=CURRENT_TIMESTAMP
         WHERE id=? AND attempt=? AND state=?""",
         (state, rid, row["id"], row["attempt"], current["state"]))

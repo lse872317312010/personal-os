@@ -26,6 +26,17 @@ class Local(unittest.TestCase):
         self.reg = Registry(self.home)
         self.addCleanup(self.reg.db.close)
 
+    def abandoned_claim(self):
+        """Leave a live lease but no live worker. The test runner itself stays alive."""
+        script = """from ecosystem import jobs
+from ecosystem.core import Registry, directory, encode
+import sys
+sys.stdout.buffer.write(encode(jobs.claim(Registry(directory()))))
+"""
+        proc = subprocess.run([sys.executable, "-c", script], capture_output=True,
+                              env={**os.environ, "POS_HOME": str(self.home)}, timeout=30, check=True)
+        return decode(proc.stdout)
+
     def cli(self, *args, code=0):
         result = subprocess.run([sys.executable, "pos", *args], capture_output=True,
                                 env={**os.environ, "POS_HOME": str(self.home)})

@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ecosystem import jobs, node, resources
+from ecosystem import jobs, node, resources, snapshot
 from ecosystem.core import Error, Registry
 from ecosystem.study import study
 from ecosystem.tests.test_registry import Local
@@ -88,6 +88,12 @@ class Policy(Local):
             other_birth = dict(pid=os.getpid(), process_birth=0)
             self.assertFalse(resources.process_sample(other_birth)["present"])
 
+    @unittest.skipIf(resources.psutil is None, "psutil needed for process measurements")
+    def test_unavailable_rss_does_not_hide_a_known_process(self):
+        start = dict(pid=os.getpid(), process_birth=resources.process_birth())
+        with patch.object(resources.psutil.Process, "memory_info", side_effect=resources.psutil.AccessDenied()):
+            self.assertEqual(resources.process_sample(start), dict(present=True, rss_bytes=None))
+
 
 @unittest.skipUnless(os.getenv("OEAL_ROOT"), "requires the pinned OEAL model")
 class NodeWork(Local):
@@ -139,6 +145,78 @@ class NodeWork(Local):
         node.control(self.reg, "configure", "two", dict(max_workers=2))
         self.assertIsNotNone(jobs.claim(self.reg))
         self.assertIsNone(jobs.claim(self.reg))
+
+    @unittest.skipIf(resources.psutil is None, "psutil needed for process measurements")
+    def test_lost_writer_keeps_its_slot_until_exit_even_after_reconcile_or_restore(self):
+        task = self.submit("a")
+        other = self.submit("b")
+        script = """from ecosystem import jobs
+from ecosystem.core import Registry, directory, Error
+import sys
+reg = Registry(directory())
+row = jobs.claim(reg)
+print(row["id"], flush=True)
+sys.stdin.readline()
+try:
+    with reg.db:
+        jobs.finish(reg, row, "failed", "late write")
+except Error as exc:
+    print(str(exc))
+"""
+        with subprocess.Popen([sys.executable, "-u", "-c", script], env=self.env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True) as proc:
+            try:
+                self.assertEqual(proc.stdout.readline().strip(), task)
+                folder, dest = self.home / "backup", self.home / "copy"
+                pin = snapshot.save(self.home, folder, 15)["sha256"]
+                snapshot.restore(folder, pin, dest, 15)
+                copy = Registry(dest)
+                self.addCleanup(copy.db.close)
+                with self.assertRaises(Error):
+                    node.control(copy, "resume", "early")
+                jobs.control(self.reg, task, "reconcile", "lost")
+                status = node.status(self.reg)
+                self.assertEqual(status["active"], [])
+                self.assertIn("worker_limit", status["blocked_by"])
+                self.assertFalse(status["watched_processes_exited"])
+                self.assertEqual(status["workers"][0]["recorded_pid"], proc.pid)
+                self.assertTrue(status["workers"][0]["present"])
+                self.assertIsNone(jobs.claim(self.reg))
+                node.control(self.reg, "configure", "two", dict(max_workers=2))
+                self.assertTrue(node.admitted(self.reg))
+                jobs.control(self.reg, task, "cancel", "abandon")
+                node.control(self.reg, "pause", "hold")
+                with self.assertRaises(Error):
+                    node.control(self.reg, "resume", "still-live", ack_unobserved=True)
+                out, err = proc.communicate("finish\n", timeout=30)
+                self.assertEqual(proc.returncode, 0, err)
+                self.assertEqual(out.strip(), "stale attempt")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        self.assertTrue(node.status(self.reg)["watched_processes_exited"])
+        self.assertTrue(node.status(copy)["watched_processes_exited"])
+        self.assertEqual(jobs.get(copy, task)["state"], "unknown")
+        node.control(self.reg, "resume", "reopen")
+        self.assertEqual(jobs.work(self.reg)["id"], other)
+        self.assertEqual(jobs.get(self.reg, task)["state"], "cancelled")
+
+    def test_unobserved_exit_needs_owner_acknowledgement(self):
+        task = self.submit("a")
+        with patch.object(resources, "psutil", None):
+            jobs.claim(self.reg)
+        jobs.control(self.reg, task, "reconcile", "lost")
+        self.assertFalse(node.admitted(self.reg))
+        node.control(self.reg, "pause", "hold")
+        status = node.status(self.reg)
+        self.assertIsNone(status["watched_processes_exited"])
+        self.assertIsNone(status["workers"][0]["present"])
+        self.cli("node", "resume", "--key", "plain", code=4)
+        self.cli("node", "resume", "--ack-unobserved", "--key", "confirmed")
+        self.cli("node", "resume", "--key", "confirmed", code=4)
+        self.assertTrue(node.admitted(self.reg))
+        self.assertEqual(jobs.get(self.reg, task)["state"], "unknown")
 
     @unittest.skipIf(resources.psutil is None, "psutil needed for process measurements")
     def test_running_worker_pauses_exits_and_is_observed(self):
