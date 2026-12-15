@@ -114,9 +114,15 @@ class TestRegistry(Local):
 
     def test_pipeline_only_demo(self):
         plan = dict(stage="quote_review", order_sha256=ORDER, estimate=dict(hours=[14, 24],
-                                                                            cny=[2420, 4020]))
-        review = dict(plan, stage="demo_review", revision="d"*40)
+                    cny=[2420, 4020]), actions=["人工核对报价、范围和交期，确认后再对外沟通。"])
+        review = dict(plan, stage="demo_review", revision="d"*40,
+                      actions=["演示记录校验已完成，未进行真机测试，不能用于客户验收。"])
         info = register(self.reg, plan, review, "sample")
         self.assertEqual(self.reg.get("receipt", info["receipt"])["verification"], "pending")
+        for change in (dict(stage="delivery_review"), dict(actions=[]), dict(actions=["已验收"]),
+                       dict(approval=True), dict(estimate=dict(hours=[14.0, 24], cny=[2420, 4020]))):
+            with self.subTest(change=change), self.assertRaises(Error):
+                register(self.reg, plan, dict(review, **change), "real")
         with self.assertRaises(Error):
-            register(self.reg, plan, dict(review, stage="delivery_review"), "real")
+            register(self.reg, dict(plan, actions=[]), review, "altered")
+        self.assertEqual(self.reg.status()["records"]["receipt"], 1)

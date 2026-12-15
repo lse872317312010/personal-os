@@ -43,8 +43,14 @@ jobs:
           git -C "$RUNNER_TEMP/quantos" sparse-checkout set src/quantos examples
           git -C "$RUNNER_TEMP/quantos" fetch --filter=blob:none --depth=1 origin 09521714f704bf2ef53213666161b93814848081
           git -C "$RUNNER_TEMP/quantos" checkout --detach FETCH_HEAD
+      - name: Retrieve the public Pipeline CLI and demonstration
+        shell: bash
+        run: |
+          git init "$RUNNER_TEMP/pipeline"
+          git -C "$RUNNER_TEMP/pipeline" fetch --depth=1 https://github.com/lse872317312010/embedded-project-pipeline.git 8210b6a647395d3d26acc39c92de0f052b5a69c3
       - name: Verify contracts and models with synthetic inputs
         env:
           OEAL_ROOT: ${{ runner.temp }}/oeal
           QUANTOS_ROOT: ${{ runner.temp }}/quantos
+          PIPELINE_ROOT: ${{ runner.temp }}/pipeline
         run: python -m unittest discover -s ecosystem/tests -v

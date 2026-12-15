@@ -136,12 +136,24 @@
     "id": "pipeline.review",
     "project": "embedded-project-pipeline",
     "invoke": "python3 -m pipeline verify ORDER EVIDENCE --json",
-    "inputs": "本地订单与证据",
+    "inputs": "固定公开演示订单与证据。POS 仅登记原生演示结果",
     "outputs": "评估与待复核状态",
     "environment": "Python 3.10+",
     "permissions": "project-local",
     "resources": "CPU",
-    "acceptance": "demo_review 只接受为演示，交付由人决定"
+    "acceptance": "完整匹配公开的 quote_review 与 demo_review，交付由人决定"
+  },
+  {
+    "schema": "pos.capability/1",
+    "id": "pipeline.pulse",
+    "project": "embedded-project-pipeline",
+    "invoke": "python3 integrations/pipeline_pulse.py --pipeline DIR --ref REF --receipt RID",
+    "inputs": "已获准在本机复核的 OEAL 单周期 PWM 仿真与原回执，固定虚构需求",
+    "outputs": "主机数值审核、台架缺口。指定 --key 时可在本机保存候选和回执",
+    "environment": "Python 3.10+，Git，固定 Pipeline 对象。本地索引需 POS 依赖",
+    "permissions": "local-demo-only",
+    "resources": "本机临时目录，子命令各限 10 秒，无实物或客户操作",
+    "acceptance": "先逐点复核，主机仅允许 demo_review。要求台架时保留 renegotiate，无交付或验收"
   },
   {
     "schema": "pos.capability/1",

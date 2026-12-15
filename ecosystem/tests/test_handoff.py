@@ -85,6 +85,52 @@ class Handoff(Local):
         git(store, "commit", "-qm", "test")
         return store, dest, git(store, "rev-parse", "HEAD")
 
+    @unittest.skipUnless(os.getenv("PIPELINE_ROOT"), "requires reviewed Pipeline Git objects")
+    def test_pipeline_checks_host_evidence_but_stops_before_bench(self):
+        store, dest, commit = self.committed_study()
+        dest.unlink()
+        fresh = self.home / "separate"
+        args = ["integrations/pipeline_pulse.py", "--pipeline", os.environ["PIPELINE_ROOT"],
+                "--ref", self.ref, "--receipt", self.run_info["receipt"]]
+        external = [*args, "--from-git", str(store), "--commit", commit]
+
+        def read(*cmd, home=fresh, code=0):
+            proc = subprocess.run([sys.executable, "-B", *cmd], capture_output=True, timeout=25,
+                                  env={**os.environ, "POS_HOME": str(home), "OEAL_ROOT": ""})
+            self.assertEqual(proc.returncode, code, proc)
+            if not code:
+                return json.loads(proc.stdout)["data"]
+
+        direct = read("-S", *external)
+        check = direct["comparison"]
+        self.assertFalse(check["simulation_rerun"])
+        self.assertEqual(check["original_receipt"], self.run_info["receipt"])
+        self.assertEqual(check["projection_sha256"], digest(self.blob))
+        self.assertEqual(check["host_review"]["stage"], "demo_review")
+        self.assertEqual(check["bench_plan"]["stage"], "renegotiate")
+        self.assertIsNone(check["bench_review"])
+        self.assertEqual(check["metric"]["points"], 2002)
+        self.assertNotIn(b"final_id_a", encode(check))
+        self.assertNotIn(b"evidence_id", encode(check))
+        self.assertIsNone(direct["registration"])
+        read("-S", *args[:-1], "sim-" + "f" * 64, "--from-git", str(store), code=4)
+        self.assertFalse(fresh.exists())
+        saved = read(*external, "--key", "compare")
+        self.assertEqual(saved, read(*external, "--key", "compare"))
+        index = Registry(fresh, readonly=True)
+        self.addCleanup(index.db.close)
+        ref = saved["registration"]["asset"]
+        self.assertEqual(index.payload(ref), check)
+        chain = index.trace(ref)
+        self.assertEqual([a["id"] for a in chain], ["pipeline.pulse", "pwm.snapshot"])
+        self.assertTrue(all(a["verification"] == "candidate" for a in chain))
+        receipt = index.get("receipt", saved["registration"]["receipt"])
+        self.assertEqual((receipt["scope"], receipt["verification"]), ("demo", "pending"))
+        local = read(*args, "--key", "local", home=self.home)
+        self.assertEqual(local["registration"]["dependency"], self.ref)
+        self.assertEqual(local["comparison"]["metric"], check["metric"])
+        self.assertEqual(len(self.reg.trace(local["registration"]["asset"])), 3)
+
     def test_periodic_limit_without_model_and_optional_local_registration(self):
         store, dest, commit = self.committed_study()
         dest.unlink()

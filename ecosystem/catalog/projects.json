@@ -275,7 +275,7 @@
     "schema": "pos.project/1",
     "id": "embedded-project-pipeline",
     "category": "领域应用",
-    "role": "接单计划和交付证据检查，样例限人工复核",
+    "role": "接单计划和证据检查。用 PWM 仿真对照主机复核与台架缺口，限演示",
     "repository": "https://github.com/lse872317312010/embedded-project-pipeline",
     "version": "8210b6a647395d3d26acc39c92de0f052b5a69c3",
     "entry": "https://github.com/lse872317312010/embedded-project-pipeline/blob/8210b6a647395d3d26acc39c92de0f052b5a69c3/README.md",

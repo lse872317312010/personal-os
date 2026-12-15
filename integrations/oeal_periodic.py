@@ -4,12 +4,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ecosystem import handoff, oeal
+from ecosystem import oeal
 from ecosystem.cli import Parser, respond
 from ecosystem.core import Registry, digest, directory, encode, require
-from ecosystem.reuse import reuse
 from ecosystem.verification import PULSE_CONDITIONS, TOLERANCE_A
-from integrations.oeal_compare import MODEL, PROJECT, link_original
+from integrations.oeal_compare import MODEL, PROJECT
+from integrations.pulse_basis import add_source, link_original, read_basis
 
 METHOD = "pos.pulse-periodic/1"
 SCOPE = ("将同一周期无限重复，d 轴 1 V 和 0 V，恒定组电压等于占空比乘以 1 V。"
@@ -80,29 +80,10 @@ def register(reg, basis, result, key):
 
 def main():
     parser = Parser(description=__doc__)
-    selector = parser.add_mutually_exclusive_group(required=True)
-    selector.add_argument("--ref")
-    selector.add_argument("--query")
-    source = parser.add_mutually_exclusive_group()
-    source.add_argument("--from-git", type=Path)
-    source.add_argument("--from-github", action="store_true")
-    parser.add_argument("--commit", help="pin the Git source revision")
-    parser.add_argument("--receipt", help="pin the original simulation execution")
+    add_source(parser)
     parser.add_argument("--key", help="also save a candidate to the local index")
     args = parser.parse_args()
-    if args.from_github:
-        from integrations.github.reuse import recover
-        basis = recover(args.ref, args.query, args.commit, receipt_id=args.receipt)
-    elif args.from_git is not None:
-        basis = handoff.from_git(args.from_git, args.commit, args.ref, args.query, 30,
-                                 receipt_id=args.receipt)
-    else:
-        require(args.commit is None, "--commit requires a Git source")
-        reg = Registry(directory(True), readonly=True)
-        try:
-            basis = reuse(reg, ref=args.ref, query=args.query, receipt_id=args.receipt)
-        finally:
-            reg.db.close()
+    basis = read_basis(args)
     data = derive(basis)
     saved = None
     if args.key is not None:
