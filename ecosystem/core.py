@@ -5,6 +5,7 @@ import math
 import os
 import sqlite3
 import stat
+from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 
@@ -120,6 +121,8 @@ class Catalog:
 class Registry(Catalog):
     def __init__(self, home, timeout=10, readonly=False):
         super().__init__(home)
+        self.timeout = timeout
+        self.readonly = readonly
         path = home / "registry.db"
         require(not path.is_symlink(), "unsafe index", 4)
         if readonly:
@@ -146,18 +149,47 @@ class Registry(Catalog):
             if version == 0:
                 self.db.execute("PRAGMA user_version=1")
 
-    def transaction(self, key, request, action):
+    @staticmethod
+    def _fingerprint(key, request):
         require(isinstance(key, str) and key.strip() and len(key) <= 128, "invalid key")
-        fingerprint = digest(encode(request))
+        return digest(encode(request))
+
+    def _prior(self, key, fingerprint):
+        row = self.db.execute("SELECT hash,response FROM requests WHERE key=?", (key,)).fetchone()
+        if row:
+            require(row["hash"] == fingerprint, "idempotency key conflict", 4)
+        return row
+
+    def transaction(self, key, request, action):
+        fingerprint = self._fingerprint(key, request)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            row = self.db.execute("SELECT * FROM requests WHERE key=?", (key,)).fetchone()
+            row = self._prior(key, fingerprint)
             if row:
-                require(row["hash"] == fingerprint, "idempotency key conflict", 4)
                 return decode(row["response"])
             reply = action()
             self.db.execute("INSERT INTO requests VALUES(?,?,?)", (key, fingerprint, encode(reply)))
             return reply
+
+    def compute(self, key, request, measure, publish):
+        """Serialize pure foreground experiments without blocking owner controls."""
+        require(not self.readonly and not self.db.in_transaction, "need an idle writable registry", 4)
+        fingerprint = self._fingerprint(key, request)
+        prior = self._prior(key, fingerprint)
+        if prior:
+            return decode(prior["response"])
+        # A separate SQLite lock has no tables or persistent state. It is released
+        # on process exit. Never use this for commands with external effects.
+        path = self.home / "compute.lock"
+        require(not path.is_symlink(), "invalid computation lock", 4)
+        with closing(sqlite3.connect(path, timeout=self.timeout)) as gate:
+            gate.execute("BEGIN IMMEDIATE")
+            prior = self._prior(key, fingerprint)
+            if prior:
+                return decode(prior["response"])
+            result = measure()
+            # A different command may have committed the same key during measurement.
+            return self.transaction(key, request, lambda: publish(result))
 
     def get(self, kind, ref):
         row = self.db.execute("SELECT * FROM records WHERE kind=? AND ref=?", (kind, ref)).fetchone()

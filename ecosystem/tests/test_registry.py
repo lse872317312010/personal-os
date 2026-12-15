@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,59 @@ sys.stdout.buffer.write(encode(jobs.claim(Registry(directory()))))
 
 
 class TestRegistry(Local):
+    def test_pure_measurement_releases_index_and_serializes_other_experiments(self):
+        other = Registry(self.home, timeout=0)
+        self.addCleanup(other.db.close)
+        calls = []
+
+        def run():
+            self.assertFalse(self.reg.db.in_transaction)
+            self.assertEqual(other.transaction("control", [], lambda: "ok"), "ok")
+            with self.assertRaises(sqlite3.OperationalError):
+                other.compute("experiment", [1], self.fail, self.fail)
+            calls.append("run")
+            return 7
+
+        def publish(result):
+            self.assertTrue(self.reg.db.in_transaction)
+            return self.reg.asset(candidate(version=str(result)))
+
+        ref = self.reg.compute("experiment", [1], run, publish)
+        self.assertEqual(ref, "note@7")
+        self.assertEqual(other.compute("experiment", [1], run, publish), ref)
+        with self.assertRaises(Error):
+            other.compute("experiment", [2], run, publish)
+        self.assertEqual(calls, ["run"])
+
+    def test_measurement_cannot_replace_an_intervening_command(self):
+        other = Registry(self.home)
+        self.addCleanup(other.db.close)
+
+        def intervene():
+            other.transaction("shared", ["control"], lambda: "stopped")
+
+        with self.assertRaisesRegex(Error, "idempotency key conflict"):
+            self.reg.compute("shared", ["experiment"], intervene, self.fail)
+        self.assertEqual(self.reg.transaction("shared", ["control"], self.fail), "stopped")
+
+    def test_failure_and_read_only_do_not_publish_or_hold_compute_lock(self):
+        readonly = Registry(self.home, readonly=True)
+        self.addCleanup(readonly.db.close)
+        with self.assertRaises(Error):
+            readonly.compute("key", [], self.fail, self.fail)
+        self.assertFalse((self.home / "compute.lock").exists())
+
+        def abort(result=None):
+            if result:
+                self.reg.asset(candidate())
+            raise Error("interrupted")
+
+        for measure in (abort, lambda: True):
+            with self.assertRaisesRegex(Error, "interrupted"):
+                self.reg.compute("key", [], measure, abort)
+            self.assertEqual(self.reg.find("asset", "", 1, 0), [])
+        self.assertEqual(self.reg.compute("key", [1], lambda: 3, str), "3")
+
     def test_contracts_and_catalog(self):
         for kind in ("asset", "receipt", "project", "capability", "task"):
             validator(kind)

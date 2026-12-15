@@ -8,6 +8,7 @@ from ecosystem import handoff, oeal
 from ecosystem.cli import Parser, respond
 from ecosystem.core import Registry, digest, directory, encode, require
 from ecosystem.reuse import reuse
+from ecosystem.study import check_projects
 from integrations.pulse_basis import link_original
 from ecosystem.verification import PULSE_CONDITIONS, TOLERANCE_A, check_motor, measured
 
@@ -80,12 +81,19 @@ def compare(reg, basis, model_root, key, timeout):
             reg.projects[PROJECT]["level"] in ("L2", "L3"), "model no longer registered", 4)
     request = [METHOD, basis["asset"], basis.get("commit"), basis.get("sha256"), oeal.REV]
 
-    def execute():
-        parent = link_original(reg, basis)
+    def measure():
+        local = basis["rechecked"] == "stored_projection"
+        source = reg.get("asset", basis["source"])["project"] if local else None
+        check_projects(reg, source)
         frames = [dict(id=c["evidence_id"], high_ms=c["high_ms"], period_ms=c["period_ms"])
                   for c in basis["cases"]]
         output = oeal.run(model_root, {"frames": frames}, timeout, placement=True)
-        check = assess(basis, output)
+        return source, output, assess(basis, output)
+
+    def publish(measurement):
+        source, output, check = measurement
+        check_projects(reg, source)
+        parent = link_original(reg, basis)
         data = dict(method=METHOD, files=oeal.FILES, output=output, original=basis["asset"],
                     original_receipt=basis["receipt"])
         result = reg._projection("pwm.placement", PROJECT, "experiment", "相同伏秒下的单周期末值对照",
@@ -100,7 +108,7 @@ def compare(reg, basis, model_root, key, timeout):
 
     # Preserve the v1 idempotency fingerprint. A replay must still be tied
     # to the execution selected by the caller, including on older indexes.
-    result = reg.transaction(key, request, execute)
+    result = reg.compute(key, request, measure, publish)
     require(result["check"]["original_receipt"] == basis["receipt"],
             "comparison key belongs to a different original execution", 4)
     return result

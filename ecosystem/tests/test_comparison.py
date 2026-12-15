@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ecosystem import handoff, oeal
+from ecosystem import handoff, node, oeal
 from ecosystem.core import Error, Registry, encode
 from ecosystem.reuse import reuse
 from ecosystem.study import study
@@ -54,6 +54,52 @@ class Placement(Local):
             [sys.executable, "integrations/oeal_compare.py", "review", result["asset"]],
             env={**os.environ, "POS_HOME": str(self.home)}, capture_output=True, check=True)
         self.assertEqual(json.loads(reader.stdout)["data"], report)
+
+    def test_owner_can_pause_queue_during_both_foreground_models(self):
+        run = oeal.run
+        owner = Registry(self.home, timeout=0)
+        self.addCleanup(owner.db.close)
+        keys = iter(["stop-study", "stop-compare"])
+
+        def interrupt(*args, **kwargs):
+            self.assertFalse(self.reg.db.in_transaction)
+            self.assertTrue(node.control(owner, "pause", next(keys))["policy"]["paused"])
+            return run(*args, **kwargs)
+
+        with patch.object(oeal, "run", side_effect=interrupt) as engine:
+            self.args.key = "second"
+            self.assertEqual(study(self.reg, self.args)["asset"], self.asset)
+            node.control(owner, "resume", "release-study")
+            result = compare(self.reg, self.basis, self.model, "compare", 20)
+            self.assertEqual(review(self.reg, result["asset"]), result["check"])
+            self.assertEqual(engine.call_count, 2)
+        self.assertTrue(node.policy(self.reg)["paused"])
+
+    def test_source_removed_before_or_during_experiment(self):
+        overlay = self.home / "private.json"
+        saved = overlay.read_bytes()
+        run = oeal.run
+
+        def revoke(*args, **kwargs):
+            outcome = run(*args, **kwargs)
+            overlay.write_bytes(b"[]")
+            return outcome
+
+        self.args.key = "unused-study"
+        for operation in (lambda: study(self.reg, self.args),
+                          lambda: compare(self.reg, self.basis, self.model, "unused-compare", 20)):
+            before = self.reg.status()
+            overlay.write_bytes(b"[]")
+            with patch.object(oeal, "run", side_effect=AssertionError("unexpected run")):
+                with self.assertRaisesRegex(Error, "project unavailable"):
+                    operation()
+            overlay.write_bytes(saved)
+            with patch.object(oeal, "run", side_effect=revoke):
+                with self.assertRaisesRegex(Error, "project unavailable"):
+                    operation()
+            self.assertEqual(before, self.reg.status())
+            self.assertIsNone(self.reg.db.execute(
+                "SELECT 1 FROM requests WHERE key LIKE 'unused-%'").fetchone())
 
     def test_exact_baseline_binding_preserves_existing_idempotency_keys(self):
         old = compare(self.reg, self.basis, self.model, "prior", 20)
