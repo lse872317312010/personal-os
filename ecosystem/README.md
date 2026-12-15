@@ -245,11 +245,25 @@ setsid --fork ./pos worker --expect "$JOB" </dev/null >/dev/null 2>&1
 * 领取权失效后，旧进程可能仍占用资源。用本版执行 recover、reconcile 或从快照恢复活动尝试时，即使 active 已空，workers 仍保留旧尝试和 recorded_pid。查看 present 与 rss_bytes，内存读数为 null 不能推断退出。尚在运行或状态未知的旧进程继续计入 max_workers，直到确认退出或处理未知观测。取消任务不会清除进程观测。升级前已结算的尝试没有补建观察记录。
 * 观察失败时优先恢复 psutil 与本机可见性，再查 node status。若仍为未知且所有者另行确认原进程已退出，可先暂停节点，再由所有者用 `./pos node resume --ack-unobserved --key KEY` 恢复接单。此确认只用于未知观测，不会覆盖已知存活或仍活动的尝试，也不确认工作结果。该操作会解除整个节点的暂停。
 * 恢复接单时只释放 node_held。手动暂停的任务和因暂停结束本次尝试的任务仍为 paused，须显式 control resume 才能继续。状态为 unknown 的任务不参与。失联时先按上一节核对。暂停状态跨进程持久化。
-* 默认最多一项活动工作。可配置下次领取时所需的空闲空间和电源条件。以下命令仅为示例。0 关闭对应的空间门槛，`--no-require-ac` 关闭接电要求。任一明确要求的指标未知或不足时拒绝领取，检查 blocked_by。调整门槛不终止运行中的进程，主动收回资源用 node pause。
+* 默认最多一项活动工作。可配置下次领取时所需的空闲空间和电源条件。以下命令仅为示例。0 关闭对应的空间门槛，`--no-require-ac` 关闭接电要求。任一明确要求的指标未知或不足时拒绝领取，检查 blocked_by。主动收回资源用 node pause。
 
 ```sh
 ./pos node configure --max-workers 1 --reserve-memory-mib 256 --reserve-disk-mib 128 --require-ac --key policy-001
 ```
+
+### 领取后资源不足时暂停
+
+普通 worker 在领取时检查门槛。要让本次核验在运行期间也遵守节点已配置的内存、磁盘和电源条件，加 `--pause-on-pressure`。以下命令限定本次可执行的工作单。
+
+```sh
+./pos worker --expect "$JOB" --pause-on-pressure
+./pos --read-only attempts "$JOB"
+./pos --read-only node status
+```
+
+* 读取输入正文前和每组核验开始前复查。发现不足或要求的指标未知时，再采样一次。若第二次按最新策略判断仍不能继续，本次尝试保存已提交的进度，任务变成 paused。进程正常退出，无完成回执。检查实际退出和最近一次尝试的 pause_reasons，例如 memory_below_reserve、disk_below_reserve、power_unknown。所有者取消、暂停和失效的租约优先按原规则处理。
+* 资源恢复不会自动恢复任务。确认仍获授权后使用 `./pos control resume "$JOB" --key KEY`，重新检查节点计划，下一次执行按需再次加该选项。先前明确暂停的其他任务不受影响。
+* 仅在上述位置复查，无法中止当前步骤或阻塞的系统调用。最后一组已开始时可正常完成。保留足够空间提交检查点。该选项没有常驻轮询，不修改节点配置，不会仅因工作进程名额用满而暂停，也不改变排队的单或前台工具。
 
 cpu_capacity 计入可见的 CPU 亲和性和 Linux cgroup v2 配额，memory_available_bytes 取可用内存与可见 cgroup 余量的较小值。这些是采样值，不能当作预留成功或硬限额。未建索引时仍可用标准库查节点，返回 index_missing，不自动初始化。未获取 GPU、温度、用户活动与模型额度，不猜测其值。
 

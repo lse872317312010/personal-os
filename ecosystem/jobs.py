@@ -170,7 +170,7 @@ def recover(reg, key):
     return reg.transaction(key, ["recover/1"], expire)
 
 
-def claim(reg, *, expect=None, one_shot=False):
+def claim(reg, *, expect=None, one_shot=False, pause_on_pressure=False):
     with reg.db:
         reg.db.execute("BEGIN IMMEDIATE")
         job = scheduling.next_job(reg) if node.admitted(reg) else None
@@ -183,7 +183,7 @@ def claim(reg, *, expect=None, one_shot=False):
         claimed = _row(reg, job)
         validate("task", claimed["spec"])
         require(claimed["spec"]["id"] == job, "task identity mismatch", 4)
-        attempts.start_attempt(reg, claimed, now_ms())
+        attempts.start_attempt(reg, claimed, now_ms(), pause_on_pressure=pause_on_pressure)
         if one_shot:
             # A dedicated worker can still hold memory while delivering a committed reply.
             node.watch_exit(reg, attempts.key(claimed))
@@ -201,8 +201,8 @@ def _live(reg, claimed, *, reconcile=False):
     return row
 
 
-def _stop(reg, row, state):
-    attempts.close(reg, row, state, None, now_ms())
+def _stop(reg, row, state, *, pause_reasons=None):
+    attempts.close(reg, row, state, None, now_ms(), pause_reasons=pause_reasons)
     reg.db.execute("UPDATE jobs SET state=?,updated=CURRENT_TIMESTAMP WHERE id=?",
                    (state, row["id"]))
 
@@ -243,15 +243,25 @@ def _receipt(row, state, failure, version):
                 failure=failure, unknowns=["lost outcome"] if state == "unknown" else [])
 
 
-def _requested_stop(reg, row):
+def _requested_stop(reg, row, pause_on_pressure):
+    sample = None
     if _live(reg, row)["state"] == "running":
-        return False
+        if pause_on_pressure:
+            sample = node.pressure_sample(reg)
+        if sample is None:
+            return False
     with reg.db:
         reg.db.execute("BEGIN IMMEDIATE")
         current = _live(reg, row)
         if current["state"] == "running":
-            return False
-        _stop(reg, row, "paused" if current["state"] == "pause_requested" else "cancelled")
+            # Confirm under the same lock that settles the attempt. An intervening
+            # owner request takes precedence over the earlier resource sample.
+            reasons = node.resource_reasons(reg, sample=sample) if sample is not None else []
+            if not reasons:
+                return False
+            _stop(reg, row, "paused", pause_reasons=reasons)
+        else:
+            _stop(reg, row, "paused" if current["state"] == "pause_requested" else "cancelled")
         return True
 
 
@@ -274,9 +284,9 @@ def _save(reg, row, index, result, yield_after):
     return False
 
 
-def work(reg, max_steps=attempts.STEPS, *, expect=None, one_shot=False):
+def work(reg, max_steps=attempts.STEPS, *, expect=None, one_shot=False, pause_on_pressure=False):
     require(1 <= max_steps <= attempts.STEPS, "invalid step limit")
-    row = claim(reg, expect=expect, one_shot=one_shot)
+    row = claim(reg, expect=expect, one_shot=one_shot, pause_on_pressure=pause_on_pressure)
     if row is None:
         return {"state": "idle"}
     spec = row["spec"]
@@ -285,6 +295,8 @@ def work(reg, max_steps=attempts.STEPS, *, expect=None, one_shot=False):
     try:
         record = reg.get("work.start", attempts.key(row))
         require(record["checkpoint_valid"], "invalid recovery checkpoint", 4)
+        if pause_on_pressure and _requested_stop(reg, row, True):
+            return get(reg, row["id"])
         scheduling.require_pin(reg, spec)
         asset, _, evidence, result = verification.load_pulse(reg, spec["input"])
         if "input_receipt" not in spec:
@@ -294,7 +306,7 @@ def work(reg, max_steps=attempts.STEPS, *, expect=None, one_shot=False):
         checked = record["restored"]
         done = len(checked)
         for index in range(done, attempts.STEPS):
-            if _requested_stop(reg, row):
+            if _requested_stop(reg, row, pause_on_pressure):
                 return get(reg, row["id"])
             summary = verification.verify_case(evidence["frames"][index], output["cases"][index], output)
             require(time.monotonic() - start <= spec["budget"]["seconds"], "verification over budget")

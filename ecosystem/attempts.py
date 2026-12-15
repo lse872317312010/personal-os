@@ -60,7 +60,7 @@ def _restore(reg, row, stamp):
     return restored
 
 
-def start_attempt(reg, row, now):
+def start_attempt(reg, row, now, *, pause_on_pressure=False):
     """Only a cleanly paused attempt can donate work. Unknowns require fresh verification."""
     stamp = snapshot(row)
     try:
@@ -72,6 +72,8 @@ def start_attempt(reg, row, now):
                   pid=os.getpid(), process_birth=process_birth(), started_ms=now,
                   restored=restored, checkpoint_valid=valid,
                   deadline_ms=now + row["spec"]["budget"]["seconds"] * 1000)
+    if pause_on_pressure:
+        record["pause_on_pressure"] = True
     reg._store("work.start", key(row), record)
 
 
@@ -99,7 +101,7 @@ def checkpoint(reg, row, index, summary, now):
                     summary=summary))
 
 
-def close(reg, row, state, receipt, now, expected=None):
+def close(reg, row, state, receipt, now, expected=None, *, pause_reasons=None):
     start = optional(reg, "work.start", key(row))
     if start is None:
         require(state == "unknown", "missing attempt", 4)
@@ -107,8 +109,13 @@ def close(reg, row, state, receipt, now, expected=None):
     results, _ = steps(reg, start)
     require(state != "completed" or (len(results) == STEPS and
             digest(encode(results)) == expected), "incomplete or changed result", 4)
-    reg._store("work.end", key(row), dict(id=key(row), state=state, receipt=receipt,
-               finished_ms=now, completed=len(results), results_sha256=digest(encode(results))))
+    record = dict(id=key(row), state=state, receipt=receipt, finished_ms=now,
+                  completed=len(results), results_sha256=digest(encode(results)))
+    if pause_reasons:
+        require(state == "paused" and start.get("pause_on_pressure") is True,
+                "unexpected pause reason", 4)
+        record["pause_reasons"] = pause_reasons
+    reg._store("work.end", key(row), record)
 
 
 def history(reg, row, limit, offset):
@@ -129,4 +136,8 @@ def history(reg, row, limit, offset):
                          finished_ms=end["finished_ms"] if end else None,
                          verifier=start["verifier"], pid=start["pid"], heartbeat_ms=last,
                          completed=len(results), reused=len(start["restored"])))
+        if start.get("pause_on_pressure") is True:
+            page[-1]["pause_on_pressure"] = True
+        if end and "pause_reasons" in end:
+            page[-1]["pause_reasons"] = end["pause_reasons"]
     return page
