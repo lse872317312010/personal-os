@@ -109,6 +109,30 @@
   },
   {
     "schema": "pos.capability/1",
+    "id": "media.export",
+    "project": "local-motion-comic",
+    "invoke": "python3 assemble.py TIMELINE",
+    "inputs": "已授权的本地分镜、图片或帧和可选音频，使用新的输出目录",
+    "outputs": "episode.mp4 和 episode.srt，按需交给 media.readback",
+    "environment": "独立工具需要 PyAV、Pillow、NumPy、libx264。H3 另验",
+    "permissions": "project-local-authorized-media",
+    "resources": "CPU 编码，写出成片与字幕",
+    "acceptance": "原项目核对尺寸、帧率、帧数和音轨。创作质量及发布权单独确认"
+  },
+  {
+    "schema": "pos.capability/1",
+    "id": "media.readback",
+    "project": "android-pocket-nas",
+    "invoke": "python3 integrations/media_archive.py register --help",
+    "inputs": "已授权本地分镜、成片与字幕、两份 drive_verify 报告及取回副本",
+    "outputs": "候选分镜参数、文件摘要、取回证据、局部回执。可按引用离线核对",
+    "environment": "Python 3.10+ 与本地索引，传输和回读由独立项目负责",
+    "permissions": "explicit-owner-local-files",
+    "resources": "顺序读取指定文件，不读媒体源路径，不接设备或网络",
+    "acceptance": "核对文件名、字节数、完整摘要和不同尝试编号。不认证设备、素材许可或制作质量"
+  },
+  {
+    "schema": "pos.capability/1",
     "id": "node.local",
     "project": "personal-os",
     "invoke": "./pos --read-only node status",

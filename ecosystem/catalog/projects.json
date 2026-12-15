@@ -237,13 +237,13 @@
     "schema": "pos.project/1",
     "id": "android-pocket-nas",
     "category": "存储基础设施",
-    "role": "按需传输与授权存储，双机常驻待验",
+    "role": "按需传输与授权存储，限定成片回读对账，双机常驻待验",
     "repository": "https://github.com/lse872317312010/android-pocket-nas",
     "version": "7b1ada069d4e4e50f0330de957f22634dc8b3cc4",
     "entry": "https://github.com/lse872317312010/android-pocket-nas/blob/7b1ada069d4e4e50f0330de957f22634dc8b3cc4/README.md",
     "authority": "https://github.com/lse872317312010/android-pocket-nas/tree/main",
     "dependencies": [],
-    "level": "L1"
+    "level": "L2"
   },
   {
     "schema": "pos.project/1",
@@ -263,13 +263,13 @@
     "schema": "pos.project/1",
     "id": "local-motion-comic",
     "category": "领域应用",
-    "role": "分镜、生成与合成工具，渲染待验",
+    "role": "分镜、生成与合成。限成片参数及文件摘要，H3 待验",
     "repository": "https://github.com/lse872317312010/local-motion-comic",
     "version": "060a05a90265f9cd0deb8f0ecf0e2b0650c64042",
     "entry": "https://github.com/lse872317312010/local-motion-comic/blob/060a05a90265f9cd0deb8f0ecf0e2b0650c64042/README.md",
     "authority": "https://github.com/lse872317312010/local-motion-comic/tree/main",
     "dependencies": [],
-    "level": "L1"
+    "level": "L2"
   },
   {
     "schema": "pos.project/1",

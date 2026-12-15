@@ -1,0 +1,168 @@
+"""Compare an explicitly selected local export, Pocket NAS reports and a restored pair."""
+import hashlib
+import os
+import re
+import stat
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ecosystem.cli import Parser, respond
+from ecosystem.core import Error, Registry, decode, digest, directory, encode, require
+
+STUDIO = "local-motion-comic"
+DRIVE = "android-pocket-nas"
+ASSEMBLY = "060a05a90265f9cd0deb8f0ecf0e2b0650c64042"
+VERIFY = "7b1ada069d4e4e50f0330de957f22634dc8b3cc4"
+FILES = ("episode.mp4", "episode.srt")
+EXPORT = "指定分镜中的声明参数和本地导出摘要。未验证渲染来源、画质或字幕内容。"
+COPY = "本地原件、指定回读报告和取回文件逐项对账。未认证设备、持久性或发布权。"
+
+
+def inspect(path, deadline, *, limit=None):
+    """Hash media as a stream. Only small, explicit metadata files are parsed."""
+    before = path.lstat()
+    require(stat.S_ISREG(before.st_mode) and (limit is None or 0 < before.st_size <= limit),
+            "expected a regular file within size limits", 4)
+    sha = hashlib.sha256()
+    raw = bytearray()
+    count = 0
+
+    def unchanged(info):
+        require(os.path.samestat(before, info) and info.st_size == before.st_size and
+                info.st_mtime_ns == before.st_mtime_ns and info.st_ctime_ns == before.st_ctime_ns,
+                "file changed while reading", 4)
+
+    with path.open("rb") as stream:
+        unchanged(os.fstat(stream.fileno()))
+        while True:
+            if time.monotonic() >= deadline:
+                raise Error("read budget expired", 5)
+            chunk = stream.read(1024 * 1024)
+            if not chunk:
+                break
+            count += len(chunk)
+            require(count <= before.st_size, "file grew during read", 4)
+            sha.update(chunk)
+            if limit is not None:
+                raw.extend(chunk)
+        unchanged(os.fstat(stream.fileno()))
+    unchanged(path.lstat())
+    require(count == before.st_size, "incomplete read", 4)
+    info = dict(name=path.name, size_bytes=count, sha256=sha.hexdigest())
+    return (info, decode(raw)) if limit is not None else info
+
+
+def declared(path, deadline):
+    meta, timeline = inspect(path, deadline, limit=2_000_000)
+    size, fps, shots = timeline["size"], timeline["fps"], timeline["shots"]
+    require(type(size) is list and len(size) == 2 and
+            all(type(n) is int and 1 <= n <= 16384 for n in size)
+            and type(fps) is int and 1 <= fps <= 240
+            and type(shots) is list and 1 <= len(shots) <= 4096, "unsupported timeline")
+    recipe = []
+    for shot in shots:
+        motion, frames = shot["motion"], shot["frames"]
+        require(motion in ("hold", "push", "pan", "h3", "draw") and
+                type(frames) is int and 0 < frames <= 10**7, "unsupported shot")
+        # Never resolve source, audio or prompt fields.
+        recipe.append(dict(motion=motion, frames=frames))
+    return dict(timeline_sha256=meta["sha256"], size=size, fps=fps, shots=recipe)
+
+
+def exported(folder, deadline):
+    require(folder.is_dir() and not folder.is_symlink(), "expected a local export directory", 4)
+    files = [inspect(folder / name, deadline) for name in FILES]
+    require(files[0]["size_bytes"] > 0, "empty media", 4)
+    return files
+
+
+def validate_reports(reports, files):
+    require(type(reports) is list and len(reports) == len(FILES), "incomplete report set", 4)
+    attempts = set()
+    for report, item in zip(reports, files, strict=True):
+        attempt = report["attempt"]
+        require(isinstance(attempt, str) and re.fullmatch("[0-9a-f]{32}", attempt) and
+                attempt not in attempts, "missing or repeated upload attempt", 4)
+        attempts.add(attempt)
+        require(encode(report) == encode(dict(**item, attempt=attempt, contents_verified=True)),
+                "readback report does not match file", 4)
+
+
+def register(reg, timeline, original, restored, reports, key, deadline):
+    for project, rev in ((STUDIO, ASSEMBLY), (DRIVE, VERIFY)):
+        require(reg.projects[project]["version"] == rev and
+                reg.projects[project]["level"] in ("L2", "L3"), "unexpected project revision", 4)
+    require(reports.is_dir() and not reports.is_symlink(), "expected local reports", 4)
+    plan = declared(timeline, deadline)
+    files = exported(original, deadline)
+    require(files == exported(restored, deadline) and
+            all(not (original / name).samefile(restored / name) for name in FILES),
+            "expected a distinct byte-identical restored pair", 4)
+    checks = [inspect(reports / (name + ".verify.json"), deadline, limit=8192)[1] for name in FILES]
+    validate_reports(checks, files)
+    media = dict(schema="pos.media-export/1", declared=plan, files=files)
+    proof = dict(schema="pos.media-readback/1", reports=checks)
+
+    def insert():
+        parent = reg._projection("media.export", STUDIO, "workflow", "分镜参数及成片和字幕摘要",
+                                 ASSEMBLY + ":assemble.py", EXPORT, [], media)
+        ref = reg._projection("media.readback", DRIVE, "evidence", "成片与字幕的取回核对",
+                              VERIFY + ":scripts/drive_verify.py", COPY, [parent], proof)
+        receipt = dict(schema="pos.receipt/1", id="media-" + digest(encode(key)),
+                       capability="media.readback", node="local", version=VERIFY, attempt=1,
+                       execution="completed", verification="pending", scope="sample",
+                       result="两项本地文件摘要、长度与给定回读报告一致", artifacts=[ref, parent],
+                       failure=None, unknowns=["报告来源与实际设备", "长期可用性", "创作及发布验收"])
+        return dict(asset=ref, export=parent, receipt=reg.receipt(receipt))
+
+    return reg.transaction(key, ["media.readback/1", ASSEMBLY, VERIFY, media, proof], insert)
+
+
+def review(reg, ref, restored, deadline):
+    def read(address, name, project, source, scope):
+        doc = reg.get("asset", address)
+        require(doc["id"] == name and doc["project"] == project and doc["source"] == source and
+                doc["conditions"] == scope and doc["verification"] == "candidate",
+                "wrong media reference", 4)
+        return reg.payload(address), doc["dependencies"]
+
+    proof, parents = read(ref, "media.readback", DRIVE, VERIFY + ":scripts/drive_verify.py", COPY)
+    require(len(parents) == 1 and proof["schema"] == "pos.media-readback/1", "missing export", 4)
+    media, inputs = read(parents[0], "media.export", STUDIO, ASSEMBLY + ":assemble.py", EXPORT)
+    files = exported(restored, deadline)
+    require(not inputs and media["schema"] == "pos.media-export/1" and
+            encode(files) == encode(media["files"]), "different export version", 4)
+    validate_reports(proof["reports"], files)
+    return dict(asset=ref, export=parents[0], files=files, declared=media["declared"],
+                bytes_match=True, device_verified=False, verification="candidate")
+
+
+def main():
+    parser = Parser(description=__doc__)
+    parser.add_argument("--timeout", type=int, default=60)
+    sub = parser.add_subparsers(dest="command", required=True)
+    save = sub.add_parser("register")
+    for name in ("timeline", "original", "restored", "reports"):
+        save.add_argument("--" + name, type=Path, required=True)
+    save.add_argument("--key", required=True)
+    read = sub.add_parser("review")
+    read.add_argument("ref")
+    read.add_argument("--restored", type=Path, required=True)
+    args = parser.parse_args()
+    require(1 <= args.timeout <= 300, "timeout must be 1..300")
+    deadline = time.monotonic() + args.timeout
+    readonly = args.command == "review"
+    reg = Registry(directory(readonly), timeout=args.timeout, readonly=readonly)
+    try:
+        if readonly:
+            return review(reg, args.ref, args.restored, deadline)
+        return register(reg, args.timeline, args.original, args.restored, args.reports,
+                        args.key, deadline)
+    finally:
+        reg.db.close()
+
+
+if __name__ == "__main__":
+    sys.exit(respond(main))

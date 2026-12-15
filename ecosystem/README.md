@@ -86,6 +86,8 @@ review 在本地复算新增轨迹，无需 OEAL 或网络。原索引保留完�
 
 ## 登记其他成果
 
+Local Motion Comic 与 Pocket NAS 按[成片归档核对](../docs/MEDIA_ARCHIVE.md)关联分镜参数、成片和字幕摘要、取回证据。查 `./pos --read-only assets --query media.readback` 后可用固定版本与已取回文件离线复核。不会自动传输或发布。
+
 QuantOs 的合成回放先查 `./pos --read-only assets --query quantos.costs`，再按[使用说明](../docs/QUANTOS.md)调用独立项目的 CLI 或复核旧回执。L2 只登记限定演示的候选摘要。
 
 `./pos register asset FILE --key KEY` 和 `./pos register receipt FILE --key KEY` 接收[契约](contracts/README.md)限定的单个 JSON 对象。外部资产只接受 candidate，外部回执不允许自称验收通过。不会读取 location 对应的文件或 URL。已有后续版本时增补依赖关系，不覆盖旧版。

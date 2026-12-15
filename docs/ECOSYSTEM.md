@@ -8,9 +8,10 @@
 | open-engineering-agent-lab | 以 0fa22bb 的 PMSM 模型和示例运行分段仿真，外部适配器核对固定输入及结果。41 个开放 PR 仅盘点标题和状态，研究分支不视为主线能力 |
 | embedded-project-pipeline | 原生 Python CLI 的示例评估与审核结果可登记。客户行动独立确认 |
 | QuantOs | [原生回放与 POS 对账](QUANTOS.md)达 L2，限公开合成日线。专业账本、事前预测、风险与市场验证归原项目。开放 #62 另验 |
-| android-pocket-nas、android-automation | 分别复用局部传输与执行回执。双手机、Redmi 和授权同步未验，不能推定为在线节点 |
+| android-pocket-nas | [成片回读](MEDIA_ARCHIVE.md)达限定 L2。用本地目录验证超时核对与取回。双手机、实际网络和授权同步待验 |
+| android-automation | 已登记。Redmi 和真机执行回执未验，不能推定为在线节点 |
 | March7thAssistant、PetitMeow、WeChat-AI-AutoReply、animeko | 应用或适配器 Fork。上游许可与本地变更分开核对。首项 #1 仍开放，不能推定移动端可用。无消息或设备权限 |
-| local-motion-comic | 本地分镜与渲染工作流。待授权素材、算力与产物验证 |
+| local-motion-comic | [分镜参数与成片摘要](MEDIA_ARCHIVE.md)达限定 L2。CPU 合成使用合成图形与声音。H3、创作效果与发布权另验 |
 | lse-blog、lse872317312010.github.io、lse872317312010 | 博客源、静态站及资料展示。博客有 11 个开放依赖 PR，发布不属于 POS |
 | TeachYourselfCS-CN、HowToCook、fanqiang、Waking-Up、Iridescent、bcst_csapp | 资料、工具或练习 Fork，保留上游引用。仅做目录级核对，无执行授权 |
 | github-slideshow、git_exersice、tauri-react-motor-ctr | 历史练习与空仓库，最后一项读取树返回 409。无稳定执行面 |
