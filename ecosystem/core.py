@@ -10,6 +10,9 @@ from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+# Canonical public manifests + their schemas. CI validates the exact set against
+# Draft 2020-12 before release. Only read-only discovery may use this result.
+PUBLIC_CATALOG_SHA256 = "2dbc2a8a226a4788eaf898e01189455246b96d237ff50e0d4ea28676b0ba0c60"
 
 
 class Error(Exception):
@@ -51,6 +54,10 @@ def decode(data):
     return json.loads(data, object_pairs_hook=pairs, parse_float=number, parse_constant=number)
 
 
+def _schema(kind):
+    return decode((ROOT / "contracts" / (kind + ".v1.json")).read_bytes())
+
+
 @lru_cache
 def validator(kind):
     # A read-only handoff from a clean checkout has no catalog or database.
@@ -59,7 +66,7 @@ def validator(kind):
         from jsonschema import Draft202012Validator
     except ModuleNotFoundError as exc:
         raise Error("install ecosystem/requirements.txt for registry commands", 5) from exc
-    schema = decode((ROOT / "contracts" / (kind + ".v1.json")).read_bytes())
+    schema = _schema(kind)
     Draft202012Validator.check_schema(schema)
     return Draft202012Validator(schema)
 
@@ -86,7 +93,11 @@ def directory(readonly=False, *, catalog_only=False):
     return path
 
 
-def catalog(path):
+def public_catalog_digest(projects, capabilities, intent):
+    return digest(encode([projects, capabilities, intent, _schema("project"), _schema("capability")]))
+
+
+def catalog(path, *, lookup_only=False):
     def load(name):
         return decode((ROOT / "catalog" / (name + ".json")).read_bytes())
 
@@ -94,27 +105,34 @@ def catalog(path):
         result = {}
         require(isinstance(records, list), "expected manifest list")
         for item in records:
-            validate(kind, item)
+            if not prechecked:
+                validate(kind, item)
             require(item["id"] not in result, "duplicate catalog id", 4)
             result[item["id"]] = item
         return result
 
-    projects = load("projects")
+    projects, caps, intent = load("projects"), load("capabilities"), load("intent")
+    prechecked = False
     overlay = path / "private.json"
-    if overlay.exists():
-        require(not overlay.is_symlink(), "unsafe project overlay", 4)
+    try:
+        mode = overlay.lstat().st_mode
+    except FileNotFoundError:
+        if lookup_only:
+            prechecked = public_catalog_digest(projects, caps, intent) == PUBLIC_CATALOG_SHA256
+    else:
+        require(stat.S_ISREG(mode), "unsafe project overlay", 4)
         records = decode(overlay.read_bytes())
         require(isinstance(records, list), "expected private project array")
         projects.extend(records)
     projects = index("project", projects)
-    caps = index("capability", load("capabilities"))
+    caps = index("capability", caps)
     require(all(c["project"] in projects for c in caps.values()), "unknown project")
-    return projects, caps, load("intent")
+    return projects, caps, intent
 
 
 class Catalog:
-    def __init__(self, home):
-        self.projects, self.caps, self.intent = catalog(home)
+    def __init__(self, home, *, lookup_only=False):
+        self.projects, self.caps, self.intent = catalog(home, lookup_only=lookup_only)
         self.home = home
 
 

@@ -41,7 +41,8 @@ python3 -B integrations/github/reuse.py --commit "$COMMIT" --ref "$REF" --receip
 
 要查一个项目做过什么，用 `./pos --read-only discover --project 回测`。按项目 ID、类别或职责匹配关键词，再按归属列出该组项目的全部能力和本机资产清单。也可试 `接单`、`OEAL`、`成片` 或 `微信`。该模式只做字面匹配，会保留多个合适的项目。查具体证据和跨项目引用仍用 `--query` 和 `trace`。例如查 `--project OEAL` 只会列出 OEAL 名下的结果，引用它们的其他项目另查。
 
-* 返回 pos.discovery/1。index 为 available 且 assets 为空数组，表示本页没有命中。index 为 missing 且 assets 为 null，表示没有本地索引可查，历史未知。索引损坏返回错误。目录和本地索引仍须安装契约校验依赖。
+* 返回 pos.discovery/1。index 为 available 且 assets 为空数组，表示本页没有命中。index 为 missing 且 assets 为 null，表示没有本地索引可查，历史未知。索引损坏返回错误。
+* 全新检出可直接用 `python3 -B pos --read-only discover --project 回测`，无需安装依赖或初始化索引。intent、projects、capabilities 也支持标准库查询。只读查询仅对随代码发布且通过验收的公共目录复用校验结果。私有目录、编辑后的清单或契约、需要查询本机历史的 discover 仍走完整校验。缺少依赖时停止，不忽略本机历史或私有项目。
 * `--limit` 和 `--offset` 同时应用于每类记录。more 列出仍有下一页的类别。使用相同查询和页长，offset 增加一个页长继续。若只关心单一类别，仍可使用原命令。每次查询读取当时状态，跨页不保证快照一致。
 
 在仓库根目录运行。CLI 使用 Python 3.10+、SQLite、Git 和 jsonschema。实际仿真还需要 OEAL 的 NumPy 依赖。可在虚拟环境内运行下列命令，Windows 可用 `python pos` 代替 `./pos`。

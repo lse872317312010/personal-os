@@ -14,6 +14,20 @@ from ecosystem.tests.test_handoff import git
 
 
 class PortableStudy(unittest.TestCase):
+    def test_lookup_in_a_clean_checkout_without_packages(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            empty = Path(scratch) / "no-index"
+            env = {**os.environ, "POS_HOME": str(empty), "PYTHONUTF8": "1"}
+            proc = subprocess.run([sys.executable, "-B", "-S", "pos", "--read-only",
+                                   "discover", "--project", "回测"], env=env, timeout=20,
+                                  check=True, capture_output=True)
+            result = json.loads(proc.stdout)["data"]
+            self.assertEqual([p["id"] for p in result["projects"]], ["QuantOs"])
+            self.assertTrue(result["capabilities"])
+            self.assertEqual(result["index"], "missing")
+            self.assertIsNone(result["assets"])
+            self.assertFalse(empty.exists())
+
     def test_recheck_1002_linux_samples_offline(self):
         # These are two synthetic step inputs. Reconstruct the test envelope locally
         # and compare the complete bytes with the digest measured on the producer.
