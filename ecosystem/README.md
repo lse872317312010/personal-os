@@ -269,6 +269,19 @@ setsid --fork ./pos worker --expect "$JOB" </dev/null >/dev/null 2>&1
 
 租约只限同一个本地数据库。领取时生成代次，提交步骤时刷新进度时间。连续 15 秒无新进度或超出尝试预算 5 秒时租约到期，以较早者为准。系统时钟回退至上次进度之前也按过期处理。旧代次或过期进程不能提交完成回执。seconds 是每次核验的时间预算，不支持强制终止任意进程。此能力没有跨机接替保证。
 
+### 单张工作单的控制回复丢失
+
+如果发出 `control pause` 后断线，另一人可能已恢复任务。先回到原 POS_HOME，用当时的完整工作单 ID 和**这次控制的键**查记录。只有提交键时，先用 [outcome](#命令断开后查询) 找回 ID。不要用重发判断控制有没有生效。
+
+```sh
+./pos --read-only task "$JOB" --control-key pause-001
+```
+
+* `recorded_control` 核对指定单的 pause、resume、cancel、retry、reconcile 或 recheck。action 是提交的操作。新记录把控制键、请求摘要和回复一起校验，key_bound 为 true。state 和 attempt 是提交当时的状态和尝试次数。pause_requested 和 cancel_requested 只表示请求已记下。
+* 顶层的 state、attempt、progress 和 lease 是同一读事务中的当前记录。过去的 paused 和现在的 queued 可以同时成立。再用 `node plan` 看此刻的准入与排序，用 `node status` 核对进程。记录不能证明实际退出或当前仍有运行许可。
+* 旧记录可按请求摘要核对动作和目标，无法排除同单同动作的回复互换。此时 key_bound 为 false，历史 state 和 attempt 留空。原记录不改写。联合摘要用于检查一致性，不认证操作人。旧程序重放新版控制时可能多看到 task_control_sha256 字段，请统一写入端的版本。
+* 返回 3 时检查工作目录、备份时间、单号和键。查不到记录不能证明其他副本未执行。键属于其他单、其他类型或回执冲突时返回 4，先核对原件。整台节点的控制另用 `node status --key` 查。
+
 ## 备份与恢复工作单
 
 `./pos snapshot save DIR` 在新目录保存本机完整索引和可选项目清单，单独保留返回的 sha256。按[同机恢复说明](../docs/LOCAL_RECOVERY.md)执行 snapshot check 与 snapshot restore，核对后才能显式接单。快照包括私有元数据和请求记录，未加密。不得放进实验副本库。恢复副本不能自动阻止原设备继续工作。

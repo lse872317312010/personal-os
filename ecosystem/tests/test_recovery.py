@@ -389,6 +389,8 @@ class Recovery(Local):
             with self.operator.db:
                 self.operator.db.executemany("INSERT OR REPLACE INTO records VALUES(?,?,?,?,?)", backup)
             jobs.control(self.reg, self.job, "retry", "repair-" + problem)
+            decision = jobs.control_status(self.reg, self.job, "repair-" + problem)
+            self.assertEqual(decision["recorded_control"]["action"], "retry")
         success = jobs.work(self.reg, expect=self.job)
         self.assertEqual(success["state"], "completed")
         self.assertEqual(success["progress"]["reused"], 0)
@@ -418,6 +420,48 @@ class Recovery(Local):
         self.cli("outcome", "--key", " ", code=2)
         self.assertEqual(index.read_bytes(), before)
 
+    def test_task_control_key_checks_job_and_never_replays_a_missing_request(self):
+        other = jobs.submit(self.reg, self.ref, "task-B", 7, 10)["id"]
+        jobs.control(self.reg, other, "pause", "unrelated")
+        jobs.control(self.reg, self.job, "pause", "stop")
+        jobs.control(self.reg, self.job, "resume", "go")
+        node.control(self.reg, "pause", "close")
+        index = self.home / "registry.db"
+        before = index.read_bytes()
+        read = self.cli("--read-only", "task", self.job, "--control-key", "go")
+        self.assertEqual(read.pop("recorded_control"),
+                         dict(action="resume", state="queued", attempt=0, key_bound=True))
+        self.assertEqual(read, jobs.get(self.reg, self.job))
+        self.assertEqual(read["state"], "node_held")
+        self.cli("task", self.job, "--control-key", "missing", code=3)
+        for key in ("unrelated", "task-A", "close", "model", " "):
+            with self.subTest(key=key), self.assertRaises(Error):
+                jobs.control_status(self.reg, self.job, key)
+        self.assertEqual(index.read_bytes(), before)
+        jobs.control(self.reg, self.job, "pause", "stop-again")
+        second = jobs.control(self.reg, self.job, "resume", "also-go")
+        self.assertEqual(second["state"], "node_held")
+        self.assertNotIn("task_control_sha256", second)
+        self.assertEqual(jobs.control(self.reg, self.job, "resume", "also-go"), second)
+        # Same task, action and epoch. A reply under the wrong key must not pass.
+        sql = "UPDATE requests SET response=? WHERE key='go'"
+        with self.reg.db:
+            self.reg.db.execute("UPDATE requests SET response=(SELECT response FROM requests "
+                                "WHERE key='also-go') WHERE key='go'")
+        with self.assertRaisesRegex(Error, "binding mismatch"):
+            jobs.control_status(self.reg, self.job, "go")
+        with self.assertRaisesRegex(Error, "binding mismatch"):
+            jobs.control(self.reg, self.job, "resume", "go")
+        with self.assertRaisesRegex(Error, "binding mismatch"):
+            snapshot.save(self.home, self.home / "bad", 10)
+        # An earlier version stored just the response. Do not guess which one.
+        with self.reg.db:
+            self.reg.db.execute(sql, (encode(second),))
+        old = jobs.control_status(self.reg, self.job, "go")
+        self.assertEqual(old["recorded_control"],
+                         dict(action="resume", state=None, attempt=None, key_bound=False))
+        self.assertEqual(old["state"], "node_held")
+
     def test_receipt_belongs_to_attempt_not_a_new_queue_or_cancellation(self):
         self.abandoned_claim()
         self.assertEqual(jobs.outcome(self.reg, "task-A")["task"]["state"], "running")
@@ -436,6 +480,11 @@ class Recovery(Local):
         self.assertEqual(stopped["task"]["state"], "cancelled")
         self.assertEqual(stopped["attempt"], partial["attempt"])
         self.assertIsNone(stopped["receipt"])
+        for key, action, state in (("lost", "reconcile", "unknown"), ("checked", "recheck", "queued")):
+            past = jobs.control_status(self.reg, self.job, key)
+            self.assertEqual(past["recorded_control"],
+                             dict(action=action, state=state, attempt=1, key_bound=True))
+            self.assertEqual((past["attempt"], past["state"]), (2, "cancelled"))
 
     def test_swapped_task_receipts_or_changed_journal_do_not_survive_audit(self):
         second = jobs.submit(self.reg, self.ref, "task-B", 7, 10)["id"]
@@ -586,6 +635,10 @@ class Recovery(Local):
         self.assertEqual(result["state"], "cancelled")
         self.assertIsNone(result["receipt"])
         self.assertEqual(jobs.work(self.reg)["state"], "idle")
+        for key, state in (("pause", "pause_requested"), ("stop", "cancel_requested")):
+            observed = jobs.control_status(self.reg, self.job, key)
+            self.assertEqual(observed["recorded_control"]["state"], state)
+            self.assertEqual(observed["state"], "cancelled")
 
     def test_expiry_does_not_blindly_requeue(self):
         claimed = self.abandoned_claim()

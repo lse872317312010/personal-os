@@ -101,6 +101,8 @@ def _audit(home, timeout, deadline):
                     re.fullmatch("[0-9a-f]{64}", fingerprint), "invalid stored request", 4)
             if isinstance(reply, dict) and "node_control_sha256" in reply:
                 node.check_control_reply(key, fingerprint, reply)
+            if isinstance(reply, dict) and "task_control_sha256" in reply:
+                jobs.check_control_reply(key, fingerprint, reply)
             if isinstance(reply, dict) and reply.get("persisted") is True and "input" in reply:
                 row = jobs.submission(reg, key, fingerprint, reply)
                 jobs.latest_outcome(reg, row)
