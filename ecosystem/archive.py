@@ -43,8 +43,16 @@ def extract(root, revision, sample, timeout):
         t = row["start_s"]
         require(type(t) is int and type(row["end_s"]) is int and 0 <= t == row["end_s"] and
                 row["status"] == "verified_local", "need verified point frames")
-        report = blob(root, revision, row["artifact"], timeout).decode()
-        media = digest(blob(root, revision, row["source"], timeout))
+        # Reuse only the previous row's validated paths under a full object ID.
+        # A 40-digit ID can be an abbreviation in a SHA-256 repository.
+        prev = frames[-1] if frames else None
+        reuse = (prev and prev["line"] == line - 1 and prev["ocr"] == row["artifact"] and
+                 prev["media"] == row.get("source") and isinstance(revision, str) and
+                 re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", revision) and
+                 git(root, timeout, "rev-parse", "--verify", revision).strip() == revision.encode())
+        if not reuse:
+            report = blob(root, revision, row["artifact"], timeout).decode()
+            media = digest(blob(root, revision, row["source"], timeout))
         require(f"{media}  {row['source']}" in report.splitlines(), "media hash mismatch", 4)
         match = re.findall(rf"^Video time {t}s,[^\n]*\nPWM duty cycle\s*\n"
                            r"HIGH\s*(\d+)ms / Period\s*(\d+)ms / Duty (\d+)%\s*$",
@@ -61,7 +69,8 @@ def extract(root, revision, sample, timeout):
                 "frame and OCR disagree", 4)
         frames.append(dict(id=row["id"], line=line, at_s=t, high_ms=high, period_ms=period,
                            duty_pct=duty, media=row["source"], media_sha256=media,
-                           ocr=row["artifact"], ocr_sha256=digest(report.encode())))
+                           ocr=row["artifact"],
+                           ocr_sha256=prev["ocr_sha256"] if reuse else digest(report.encode())))
     require(len(frames) == 2 and frames[0]["at_s"] != frames[1]["at_s"] and
             frames[0]["media_sha256"] == frames[1]["media_sha256"] and
             frames[0]["period_ms"] == frames[1]["period_ms"] and

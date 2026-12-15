@@ -45,7 +45,7 @@
     "environment": "Python 3.10+、NumPy、Git、OEAL",
     "permissions": "local-simulation, optional-explicit-owner-private-read",
     "resources": "不重做基线。两组定时、两种新输入、两个步长，最多 120008 点",
-    "acceptance": "解析核对与步长细化。保留无法区分或与预期不符的结果"
+    "acceptance": "解析核对与步长细化。保留无法区分或与预期不符的结果。改变初始转速时的 PWM 脉冲排序另见非零初速反例 docs/PWM_PERIODIC.md#已经转动时能否沿用零速波形"
   },
   {
     "schema": "pos.capability/1",
@@ -69,7 +69,7 @@
     "environment": "Git、Python 3.10+，只读核对无需安装模型和第三方包",
     "permissions": "local-read, optional-local-register",
     "resources": "本机固定 Git 对象，无网络、设备或模型调用",
-    "acceptance": "原始目标、实验、结果、验收与来源版本须一致。仅核对历史绑定，不重签验收或推断硬件行为"
+    "acceptance": "原始目标、实验、结果、验收与来源版本须一致。仅核对历史绑定，不重签验收或推断硬件行为。带宽、跟踪速率对照与 5 ms 调节时间反例见 docs/OEAL_B1.md#估算略超-5-ms-时能否淘汰候选"
   },
   {
     "schema": "pos.capability/1",
@@ -141,7 +141,7 @@
     "environment": "文件核对需 Python 3.10+ 标准库与 Git。登记另需 POS 依赖。原生回放需独立 Python 3.12 与 Backtrader 1.9.78.123",
     "permissions": "local-demo-only",
     "resources": "120 条合成日线，不接账户、行情或交易接口",
-    "acceptance": "核对信号、下次开盘、费用、现金、权益与回撤。留存部分失败和全部失败，禁止晋级"
+    "acceptance": "核对信号、下次开盘、费用、现金、权益与回撤。留存部分失败和全部失败，禁止晋级。合成回测的空仓区间（策略无持仓）、手续费和滑点拆分见 docs/QUANTOS.md#成本能解释全部差距吗"
   },
   {
     "schema": "pos.capability/1",

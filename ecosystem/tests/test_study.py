@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from ecosystem import archive, jobs, oeal
 from ecosystem.core import Error, Registry, digest, encode
@@ -47,6 +48,25 @@ class Study(Local):
         self.assertEqual([r["duty_pct"] for r in data["frames"]], [20, 40])
         with self.assertRaises(Error):
             archive.blob(self.path, self.rev, "../outside", 5)
+
+    def test_adjacent_reads_are_local_and_pinned(self):
+        index = "data/evidence.jsonl"
+        with patch.object(archive, "blob", wraps=archive.blob) as read:
+            first = archive.extract(self.path, self.rev, "test", 5)
+            self.assertEqual(archive.extract(self.path, self.rev, "test", 5), first)
+            self.assertEqual([c.args[2] for c in read.call_args_list], [index, "ocr", "clip"] * 2)
+            read.reset_mock()
+            archive.extract(self.path, "HEAD", "test", 5)
+            self.assertEqual([c.args[2] for c in read.call_args_list],
+                             [index, "ocr", "clip", "ocr", "clip"])
+
+    def test_reused_report_still_checks_second_claim(self):
+        path = self.path / "data/evidence.jsonl"
+        path.write_bytes(path.read_bytes().replace(b"40%", b"50%"))
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                        "commit", "-qam", "claim"], cwd=self.path, check=True)
+        with self.assertRaisesRegex(Error, "frame and OCR disagree"):
+            archive.extract(self.path, archive.head(self.path, 5), "test", 5)
 
     def test_invalid_ocr_fails(self):
         bad = self.home / "bad"

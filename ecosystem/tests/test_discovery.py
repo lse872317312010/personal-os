@@ -6,7 +6,7 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from ecosystem.cli import dispatch, parser
+from ecosystem.cli import discover, dispatch, parser
 from ecosystem.core import (PUBLIC_CATALOG_SHA256, ROOT, Catalog, Error, Registry,
                             decode, encode, public_catalog_digest, validate)
 from ecosystem.tests.test_registry import Local, candidate
@@ -68,6 +68,23 @@ class Discovery(Local):
         self.assertEqual(actual["index"], "available")
         self.assertEqual(actual["assets"], [])
         self.assertEqual(actual["projects"], report["projects"])
+
+    def test_public_study_references_are_findable_with_no_index(self):
+        catalog = Catalog(self.home / "missing", lookup_only=True)
+        for term, skill, path in (("调节时间", "oeal.b1", "docs/OEAL_B1.md"),
+                                  ("空仓", "quantos.costs", "docs/QUANTOS.md"),
+                                  ("初始转速", "oeal.placement", "docs/PWM_PERIODIC.md")):
+            with self.subTest(term=term):
+                result = discover(catalog, term, 20, 0)
+                self.assertEqual(result["index"], "missing")
+                self.assertIsNone(result["assets"])
+                notes = {row["id"]: row["acceptance"] for row in result["capabilities"]}
+                self.assertIn(path + "#", notes[skill])
+                anchor = notes[skill].split(path + "#", 1)[1]
+                lines = (ROOT.parent / path).read_text(encoding="utf-8").splitlines()
+                self.assertIn(anchor, {s.lstrip("# ").lower().replace(" ", "-")
+                                       for s in lines if s.startswith("##")})
+        self.assertFalse(catalog.home.exists())
 
     def test_separate_queries_are_equal_and_leave_snapshot_unchanged(self):
         with self.reg.db:
