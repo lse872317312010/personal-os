@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ecosystem.core import Error, Registry, decode, encode, validator
 from integrations.pipeline_demo import ORDER, register
@@ -38,9 +39,9 @@ sys.stdout.buffer.write(encode(jobs.claim(Registry(directory()))))
                               env={**os.environ, "POS_HOME": str(self.home)}, timeout=30, check=True)
         return decode(proc.stdout)
 
-    def cli(self, *args, code=0):
+    def cli(self, *args, code=0, home=None):
         result = subprocess.run([sys.executable, "pos", *args], capture_output=True,
-                                env={**os.environ, "POS_HOME": str(self.home)})
+                                env={**os.environ, "POS_HOME": str(home or self.home)})
         self.assertEqual(result.returncode, code, result)
         response = json.loads(result.stdout)
         self.assertEqual(response["schema"], "pos.cli/1")
@@ -49,6 +50,62 @@ sys.stdout.buffer.write(encode(jobs.claim(Registry(directory()))))
 
 
 class TestRegistry(Local):
+    def test_missing_targets_never_turn_unknown_history_into_an_empty_index(self):
+        fresh = self.home / "new"
+        ref = "pwm.pulse@" + "a" * 64
+        submit = ("submit", ref, "--receipt", "sim-" + "b" * 64, "--key", "check")
+        commands = [(cmd, ref) for cmd in ("show", "trace", "payload", "receipt", "verify",
+                                           "task", "attempts")]
+        for args in [*commands, submit, ("control", "pause", "job", "--key", "hold")]:
+            with self.subTest(command=args[0]):
+                self.cli(*args, home=fresh, code=3)
+                self.assertFalse(fresh.exists())
+        report = self.cli("discover", "--query", "PWM", home=fresh)
+        self.assertEqual((report["index"], report["assets"]), ("missing", None))
+
+    def test_missing_index_keeps_validation_and_list_initialization(self):
+        fresh = self.home / "new"
+        fresh.mkdir(mode=0o700)
+        for args in (("submit", "note@1", "--receipt", "bad", "--key", "x"),
+                     ("control", "pause", "job", "--key", " "),
+                     ("attempts", "job", "--limit", "0")):
+            self.cli(*args, home=fresh, code=2)
+        self.cli("--read-only", "assets", home=fresh, code=3)
+        self.assertEqual(list(fresh.iterdir()), [])
+        self.assertEqual(self.cli("assets", home=fresh), [])
+        self.assertEqual(self.cli("--read-only", "status", home=fresh)["records"], {})
+        self.cli("--read-only", "submit", "note@1", "--key", "x", home=fresh, code=4)
+
+    def test_existing_only_operations_do_not_repair_an_uninitialized_index(self):
+        fresh = self.home / "new"
+        fresh.mkdir(mode=0o700)
+        index = fresh / "registry.db"
+        for raw in (b"", b"not a database"):
+            index.write_bytes(raw)
+            for args in (("verify", "note@1"), ("submit", "note@1", "--key", "x")):
+                self.cli(*args, home=fresh, code=5)
+                self.assertEqual(index.read_bytes(), raw)
+
+    def test_existing_only_never_recreates_an_index_lost_before_sqlite_opens_it(self):
+        fresh = self.home / "测试 #1"
+        fresh.mkdir(mode=0o700)
+        index = fresh / "registry.db"
+        moved = fresh / "stopped"
+        Registry(fresh).db.close()
+        connect = sqlite3.connect
+
+        def after_move(*args, **kwargs):
+            index.rename(moved)
+            return connect(*args, **kwargs)
+
+        for readonly in (True, False):
+            with self.subTest(readonly=readonly):
+                Registry(fresh, readonly=readonly, existing_only=True).db.close()
+                with patch.object(sqlite3, "connect", after_move), self.assertRaises(sqlite3.OperationalError):
+                    Registry(fresh, readonly=readonly, existing_only=True)
+                self.assertFalse(index.exists())
+                moved.rename(index)
+
     def test_pure_measurement_releases_index_and_serializes_other_experiments(self):
         other = Registry(self.home, timeout=0)
         self.addCleanup(other.db.close)

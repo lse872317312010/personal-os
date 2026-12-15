@@ -3,7 +3,7 @@ import sqlite3
 import time
 
 from . import attempts, node, scheduling, verification
-from .core import Error, decode, digest, encode, require, validate
+from .core import Error, decode, digest, encode, require, validate, validate_key
 from .reuse import origin
 
 
@@ -11,7 +11,7 @@ def now_ms():
     return time.time_ns() // 1_000_000
 
 
-def submit(reg, ref, key, priority, seconds, *, receipt_id=None):
+def task_spec(ref, key, priority, seconds, *, receipt_id=None):
     spec = dict(schema="pos.task/1", id="job-" + digest(encode(key)), input=ref,
                 goal="复核已有仿真及来源", capability="pulse.verify",
                 acceptance="逐点解析校验及摘要一致", budget=dict(seconds=seconds, paid=0),
@@ -20,6 +20,11 @@ def submit(reg, ref, key, priority, seconds, *, receipt_id=None):
     if receipt_id is not None:
         spec["input_receipt"] = receipt_id
     validate("task", spec)
+    return spec
+
+
+def submit(reg, ref, key, priority, seconds, *, receipt_id=None):
+    spec = task_spec(ref, key, priority, seconds, receipt_id=receipt_id)
 
     def insert():
         asset = reg.get("asset", ref)
@@ -115,7 +120,7 @@ def latest_outcome(reg, row):
 
 def outcome(reg, key):
     """One read transaction. Never repeat a submission or grant a new lease."""
-    require(isinstance(key, str) and key.strip() and len(key) <= 128, "invalid key")
+    validate_key(key)
     with reg.db:
         reg.db.execute("BEGIN")
         entry = reg.db.execute("SELECT hash,response FROM requests WHERE key=?", (key,)).fetchone()

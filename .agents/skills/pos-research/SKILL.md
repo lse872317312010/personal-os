@@ -23,7 +23,7 @@ description: Discover project capabilities, check evidence before research, and 
 
 若运行期间也须在内存或磁盘低于预留、供电不满足条件时让出资源，在本次 worker 上加 `--pause-on-pressure`，沿用节点现有门槛。核对进程退出与尝试中的 pause_reasons。未获恢复指令时保留暂停。
 
-相同实验内容可有不同执行回执。需要匹配指定的历史运行时，按[复核手册](../../../ecosystem/README.md)用 `--ref REF --receipt RID` 同时核对。Git 副本另固定提交。排队用 `./pos submit REF --receipt RID --key KEY` 并核对 input_receipt。回执冲突时保留差异，不换用其他执行或重新仿真补发。
+相同实验内容可有不同执行回执。需要匹配指定的历史运行时，按[复核手册](../../../ecosystem/README.md)用 `--ref REF --receipt RID` 同时核对。只有获准的本地 Git 副本时，用 `python3 -B pos --read-only reuse --from-git DIR --commit SHA --ref REF --receipt RID` 前台复核。此操作不登记资产或回执。仅在明确要求排队且本机索引已有已验证波形、来源和原回执时，用 `./pos submit REF --receipt RID --key KEY` 并核对 input_receipt。回执缺失或冲突时说明缺口，不换用其他执行或重新仿真补发。
 
 用户要求收回本机资源时先用 `./pos node pause --key KEY`，再用 `./pos --read-only node status` 核实阻止领单、活动尝试及原进程是否退出。只覆盖当前索引的核验 worker。不能仅凭 paused 或进程号判断资源已经释放。只有在用户明确恢复时才重新允许领单，手动暂停的任务保持原状。
 

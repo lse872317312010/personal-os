@@ -30,6 +30,7 @@ python3 -B -S pos --read-only reuse --from-stdin "$SHA256" --ref "$REF" < "$FILE
 ```sh
 ./pos --read-only receipts --query "$REF"
 ./pos --read-only reuse --ref "$REF" --receipt "$RID"
+python3 -B pos --read-only reuse --from-git "$STORE" --commit "$COMMIT" --ref "$REF" --receipt "$RID"
 python3 -B integrations/github/reuse.py --commit "$COMMIT" --ref "$REF" --receipt "$RID"
 ```
 
@@ -59,6 +60,8 @@ python3 -m pip install -r ecosystem/requirements.txt 'numpy>=1.26,<3'
 ./pos assets --query PWM
 ./pos status
 ```
+
+上例的 assets、status 与 receipts、tasks 一样，未加 `--read-only` 时可初始化本机索引。只想知道是否已有历史时，先用 discover。按引用查询单条记录、查看 attempts、提交核验单或控制已有任务都不会创建索引。缺少索引时核实 POS_HOME 和备份，不能据此认定原任务未执行。
 
 默认索引在仓库根的 `.pos/`，已忽略。长期使用可在启动前将 POS_HOME 指向自己管理的本地专用目录。POSIX 要求所有者独占目录，Windows 需本地用户 ACL。单用户边界，不加密，不开放网络服务。不要存入凭据、私信、公司或客户数据，也不要把该目录同步到其他授权域。已有公开目录不依赖私有项目。
 
@@ -171,6 +174,8 @@ python3 -B -S integrations/pipeline_pulse.py --pipeline "$PIPELINE" \
 本机候选保留原引用与回执。Git 来源另记录提交和副本摘要，仅建立候选依赖。没有订单批准、外部报价、实际工时或交付事实。需要真实业务流程时回到独立项目，由负责人确认。
 
 ## 一次性核验工作单
+
+一般复核直接用[前台只读入口](#已有实验的只读复用)。只有明确要求持久交接，且当前索引已有核验所需的已验证波形、来源和仿真回执时才提交。Git 副本可按提交、引用和原回执复核，但不会登记这些本机记录，无法单独用于排队。不要补签原回执或重跑仿真来填补缺口。
 
 ```sh
 ./pos submit "$REF" --key handoff-001 --priority 2 --seconds 10

@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 # Canonical public manifests + their schemas. CI validates the exact set against
 # Draft 2020-12 before release. Only read-only discovery may use this result.
-PUBLIC_CATALOG_SHA256 = "760baac2beea91af85636637988ae1d4e1196907ee6cf300d63a37ac21293729"
+PUBLIC_CATALOG_SHA256 = "c41c8c5ba90fda043cb0c1a677ef8e121a3894f80fcb306ca9b17137f2bd5cd9"
 
 
 class Error(Exception):
@@ -77,6 +77,10 @@ def validate(kind, doc):
         raise Error(f"{kind}/1 contract violation at {error.json_path} ({error.validator})")
 
 
+def validate_key(key):
+    require(isinstance(key, str) and key.strip() and len(key) <= 128, "invalid key")
+
+
 def directory(readonly=False, *, catalog_only=False):
     path = Path(os.environ.get("POS_HOME", ROOT.parent / ".pos"))
     if readonly and not path.exists() and not path.is_symlink():
@@ -137,21 +141,34 @@ class Catalog:
 
 
 class Registry(Catalog):
-    def __init__(self, home, timeout=10, readonly=False):
+    def __init__(self, home, timeout=10, readonly=False, *, existing_only=False):
         super().__init__(home)
         self.timeout = timeout
         self.readonly = readonly
         path = home / "registry.db"
         require(not path.is_symlink(), "unsafe index", 4)
-        if readonly:
-            require(path.is_file(), "no index", 3)
-            self.db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout)
+        if readonly or existing_only:
+            if not path.is_file():
+                require(not existing_only or not path.exists(), "invalid index", 5)
+                raise Error("no index", 3)
+            # A writable command targeting an existing record must not recreate a lost DB.
+            mode = "ro" if readonly else "rw"
+            self.db = sqlite3.connect(path.resolve().as_uri() + "?mode=" + mode, uri=True, timeout=timeout)
         else:
             self.db = sqlite3.connect(path, timeout=timeout)
+        try:
+            self._prepare(existing_only)
+        except Exception:
+            self.db.close()
+            raise
+
+    def _prepare(self, existing_only):
         self.db.row_factory = sqlite3.Row
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         require(version in (0, 1), "incompatible index version", 4)
-        if not readonly:
+        if existing_only:
+            require(version == 1, "uninitialized index", 5)
+        elif not self.readonly:
             self.db.executescript("""
                 CREATE TABLE IF NOT EXISTS records(
                     kind TEXT, ref TEXT, body BLOB NOT NULL, digest TEXT NOT NULL,
@@ -169,7 +186,7 @@ class Registry(Catalog):
 
     @staticmethod
     def _fingerprint(key, request):
-        require(isinstance(key, str) and key.strip() and len(key) <= 128, "invalid key")
+        validate_key(key)
         return digest(encode(request))
 
     def _prior(self, key, fingerprint):
