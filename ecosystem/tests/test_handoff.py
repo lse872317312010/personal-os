@@ -16,7 +16,7 @@ from ecosystem.reuse import reuse
 from ecosystem.study import study
 from ecosystem.tests.test_registry import Local
 from ecosystem.tests.test_study import fixture
-from integrations.codex.answer import READER
+from integrations.codex.answer import READER, WEB_READER, reader
 from integrations.github.reuse import STORE, recover
 
 
@@ -249,12 +249,16 @@ class Handoff(Local):
         grade = [sys.executable, "-S", "-B", "integrations/codex/answer.py", "check",
                  "--from-git", str(store), "--commit", commit, "--ref", self.ref,
                  "--receipt", answer["receipt"]]
-        doc = {name: answer[name] for name in READER["required"] if name in answer}
+        doc = {name: answer[name] for name in WEB_READER["required"] if name in answer}
         doc.update(hardware_measured=False, interpretation="仅验证字段核对")
         graded = subprocess.run(grade, input=encode(doc), capture_output=True, check=True,
                                 env={**os.environ, "POS_HOME": str(missing)})
         summary = json.loads(graded.stdout)["data"]
+        self.assertEqual(summary["schema"], "pos.answer-check/2")
         self.assertTrue(summary["facts_match"])
+        self.assertIs(summary["copy_match"], True)
+        self.assertEqual((summary["commit"], summary["sha256"]), (commit, digest(self.blob)))
+        self.assertFalse(summary["origin_authenticated"])
         self.assertEqual(summary["model_rerun"], "not_checked")
         self.assertFalse(missing.exists())
         doc["cases"] = list(reversed(doc["cases"]))
@@ -275,6 +279,54 @@ class Handoff(Local):
         tree = git(store, "rev-parse", "HEAD^{tree}")
         self.cli("reuse", "--from-git", store, "--list", "--commit", tree, code=4)
         self.cli("reuse", "--list", code=2)
+
+    def test_web_answer_identifies_the_copy_even_when_numerical_facts_agree(self):
+        store, dest, first = self.committed_study()
+        missing = self.home / "absent"
+        env = {**os.environ, "POS_HOME": str(missing)}
+        tool = [sys.executable, "-S", "-B", "integrations/codex/answer.py"]
+
+        def invoke(*args, doc=None, code=0):
+            proc = subprocess.run([*tool, *args], env=env, timeout=20, capture_output=True,
+                                  input=encode(doc) if doc else b"")
+            self.assertEqual(proc.returncode, code, proc)
+            self.assertFalse(proc.stderr)
+            body = json.loads(proc.stdout)
+            if code:
+                self.assertNotIn("data", body)
+                self.assertNotIn(self.ref.encode(), proc.stdout)
+                return None
+            return body["data"]
+
+        def grade(doc, commit=first, *opts, code=0):
+            return invoke("check", "--from-git", store, "--commit", commit, "--ref", self.ref,
+                          "--receipt", self.run_info["receipt"], *opts, doc=doc, code=code)
+
+        self.assertEqual(invoke("schema"), WEB_READER)
+        self.assertEqual(invoke("schema", "--facts-only"), READER)
+        evidence = handoff.from_git(store, first, self.ref, None, 10)
+        old = {k: evidence[k] for k in READER["required"] if k in evidence}
+        old.update(hardware_measured=False, interpretation="两组仿真")
+        doc = dict(old, commit=first, sha256=digest(self.blob))
+        self.assertIs(grade(doc)["copy_match"], True)
+        grade(old, code=4)
+        legacy = grade(old, first, "--facts-only")
+        self.assertTrue(legacy["facts_match"])
+        self.assertEqual(legacy["copy_match"], "not_checked")
+        self.assertNotIn("commit", legacy)
+        self.assertNotIn("sha256", legacy)
+        grade(doc, first, "--facts-only", code=4)
+        changed = self.blob + b"\n"
+        grade(dict(doc, sha256=digest(changed)), code=4)
+        for raw in (changed, self.blob):
+            dest.write_bytes(raw)
+            git(store, "add", self.path)
+            git(store, "commit", "-qm", "next")
+            commit = git(store, "rev-parse", "HEAD")
+            grade(doc, commit, code=4)
+            updated = dict(doc, commit=commit, sha256=digest(raw))
+            self.assertIs(grade(updated, commit)["copy_match"], True)
+        self.assertFalse(missing.exists())
 
     def test_same_content_different_execution_and_exact_receipt_selection(self):
         first = self.run_info["receipt"]
@@ -356,6 +408,13 @@ class Handoff(Local):
 
         report = recover(self.ref, None, commit, get=get)
         self.assertEqual(report["asset"], self.ref)
+        web = {k: report[k] for k in WEB_READER["required"] if k in report}
+        web.update(hardware_measured=False, interpretation="两组仿真")
+        self.assertIs(reader(web, report)["copy_match"], True)
+        for bad in (dict(web, commit="b" * 40), dict(web, sha256="0" * 64),
+                    dict(web, commit=None), dict(web, sha256=None)):
+            with self.assertRaises(Error):
+                reader(bad, report)
         self.assertEqual(report, recover(self.ref, None, commit, get=get,
                                          receipt_id=self.run_info["receipt"]))
         with self.assertRaises(Error):

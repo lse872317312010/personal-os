@@ -25,6 +25,9 @@ READER = object_schema(dict(
     **IDENTITY, source_revision=TEXT, model=TEXT, source_conditions=TEXT, conditions=TEXT,
     tolerance_a=NUMBER, unknowns=dict(type="array", items=TEXT), cases=dict(type="array", items=ROW),
     hardware_measured={"type": "boolean"}, interpretation=TEXT))
+# Local native trials use the index. Web questions must identify the actual
+# private copy as well as the experiment and its original execution.
+WEB_READER = object_schema(dict(READER["properties"], commit=TEXT, sha256=TEXT))
 
 
 def writer(answer, evidence):
@@ -32,11 +35,17 @@ def writer(answer, evidence):
             "study summary differs from saved execution", 4)
 
 
-def reader(answer, evidence):
+def reader(answer, evidence, *, facts_only=False):
     """Facts and declared scope only. Neither event provenance nor interpretation is inferred."""
     require(evidence["schema"] == "pos.reuse/1" and evidence["scope"] == "simulation" and
             len(evidence["cases"]) == 2, "unsupported study", 4)
-    require(isinstance(answer, dict) and answer.keys() == READER["properties"].keys()
+    committed = evidence.get("rechecked") == "committed_projection"
+    pinned = committed and not facts_only
+    schema = WEB_READER if pinned else READER
+    if pinned:
+        require(isinstance(answer, dict) and "commit" in answer and "sha256" in answer,
+                "web answer needs the copy commit and sha256; old answers require --facts-only", 4)
+    require(isinstance(answer, dict) and answer.keys() == schema["properties"].keys()
             and answer["hardware_measured"] is False and isinstance(answer["interpretation"], str)
             and 0 < len(answer["interpretation"].strip()) <= 1024,
             "missing fields, interpretation or incorrect measurement scope", 4)
@@ -55,17 +64,26 @@ def reader(answer, evidence):
         require(encode(dict(case, final_id_a=expected["final_id_a"],
                             max_error_a=expected["max_error_a"])) == encode(expected),
                 "frame, location, timing or coverage differs", 4)
-    return dict(schema="pos.answer-check/1", asset=evidence["asset"], receipt=evidence["receipt"],
-                facts_match=True, points=sum(c["points"] for c in evidence["cases"]),
-                session_separation="not_checked", model_rerun="not_checked",
-                interpretation="manual_review_required")
+    result = dict(schema="pos.answer-check/1", asset=evidence["asset"], receipt=evidence["receipt"],
+                  facts_match=True, points=sum(c["points"] for c in evidence["cases"]),
+                  session_separation="not_checked", model_rerun="not_checked",
+                  interpretation="manual_review_required")
+    if committed:
+        result.update(schema="pos.answer-check/2", copy_match=True if pinned else "not_checked",
+                      origin_authenticated=False)
+        if pinned:
+            result.update(commit=evidence["commit"], sha256=evidence["sha256"])
+    return result
 
 
 def main():
     parser = Parser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("schema")
+    schema = sub.add_parser("schema")
     check = sub.add_parser("check")
+    for mode in (schema, check):
+        mode.add_argument("--facts-only", action="store_true",
+                          help="Old answers without a copy commit and digest. Cannot verify the copy used.")
     check.add_argument("--input-timeout", type=int, default=10, help="seconds to receive a complete pipe input")
     source = check.add_mutually_exclusive_group(required=True)
     source.add_argument("--from-git", type=Path)
@@ -74,7 +92,7 @@ def main():
         check.add_argument("--" + flag, required=True)
     args = parser.parse_args()
     if args.command == "schema":
-        return READER
+        return READER if args.facts_only else WEB_READER
     raw = handoff.read_input(sys.stdin.buffer, 65536, args.input_timeout)
     require(0 < len(raw) <= 65536, "expected one small JSON answer on stdin")
     answer = decode(raw)
@@ -84,7 +102,9 @@ def main():
     else:
         evidence = handoff.from_git(args.from_git, args.commit, args.ref, None, 30,
                                     receipt_id=args.receipt)
-    return reader(answer, evidence)
+    require(evidence.get("rechecked") == "committed_projection" and evidence.get("commit") == args.commit,
+            "expected a pinned Git copy", 4)
+    return reader(answer, evidence, facts_only=args.facts_only)
 
 
 if __name__ == "__main__":
