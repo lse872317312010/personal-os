@@ -148,8 +148,9 @@ class Handoff(Local):
                 "--ref", self.ref, "--receipt", self.run_info["receipt"]]
         external = [*args, "--from-git", str(store), "--commit", commit]
 
-        def read(*cmd, home=fresh, code=0):
+        def read(*cmd, home=fresh, code=0, data=None):
             proc = subprocess.run([sys.executable, "-B", *cmd], capture_output=True, timeout=25,
+                                  input=data,
                                   env={**os.environ, "POS_HOME": str(home), "OEAL_ROOT": ""})
             self.assertEqual(proc.returncode, code, proc)
             if not code:
@@ -167,6 +168,11 @@ class Handoff(Local):
         self.assertNotIn(b"final_id_a", encode(check))
         self.assertNotIn(b"evidence_id", encode(check))
         self.assertIsNone(direct["registration"])
+        supplied = ["-S", *args, "--from-stdin", digest(self.blob)]
+        self.assertEqual(read(*supplied, data=self.blob),
+                         dict(direct, rechecked="supplied_projection", comparison=dict(check, commit=None)))
+        read(*supplied, data=self.blob + b" ", code=4)
+        read(*supplied, "--key", "no-import", data=self.blob, code=2)
         read("-S", *args[:-1], "sim-" + "f" * 64, "--from-git", str(store), code=4)
         self.assertFalse(fresh.exists())
         saved = read(*external, "--key", "compare")
