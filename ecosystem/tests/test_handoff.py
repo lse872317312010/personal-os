@@ -1,0 +1,170 @@
+"""Exercise the actual model, an isolated reader process, and negative receipt checks."""
+import base64
+import copy
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from ecosystem import handoff
+from ecosystem.core import Error, Registry, digest, encode
+from ecosystem.reuse import reuse
+from ecosystem.study import study
+from ecosystem.tests.test_registry import Local
+from ecosystem.tests.test_study import fixture
+from integrations.github.reuse import STORE, recover
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", root, "-c", "user.name=Test", "-c",
+                                    "user.email=test@example.org", *args], text=True).strip()
+
+
+class CatalogTests(Local):
+    def test_discovery_before_setup_does_not_create_an_index(self):
+        empty = self.home / "missing"
+        for command in ("projects", "capabilities", "intent"):
+            proc = subprocess.run(
+                [sys.executable, "pos", "--read-only", command],
+                env={**os.environ, "POS_HOME": str(empty)}, capture_output=True, check=True)
+            self.assertTrue(json.loads(proc.stdout)["data"])
+        self.assertFalse(empty.exists())
+        self.cli("--read-only", "reuse", "--query", "PWM", code=3)
+        self.cli("handoff", "note@1", code=2)
+
+    def test_private_nonfork_owned_repo_required(self):
+        for change in ({"private": False}, {"visibility": "public"}, {"fork": True}, {"owner": 2}):
+            seen = []
+
+            def get(endpoint, _, change=change, seen=seen):
+                seen.append(endpoint)
+                if endpoint == "user":
+                    return {"login": "reader", "id": 1}
+                return {**dict(name=STORE, private=True, visibility="private",
+                               owner=1, fork=False, default_branch="main"), **change}
+
+            with self.assertRaises(Error):
+                recover(None, "pwm", None, get=get)
+            self.assertEqual(len(seen), 2)
+
+
+@unittest.skipUnless(os.getenv("OEAL_ROOT"), "requires the pinned OEAL model")
+class Handoff(Local):
+    def setUp(self):
+        super().setUp()
+        local = self.home / "fixture"
+        fixture(local)
+        subprocess.run([sys.executable, "integrations/local_catalog.py", "--archive", local],
+                       env={**os.environ, "POS_HOME": str(self.home)}, check=True, capture_output=True)
+        self.reg = Registry(self.home)
+        self.addCleanup(self.reg.db.close)
+        args = SimpleNamespace(project=local.name, source=local, sample="test", timeout=15,
+                               oeal=Path(os.environ["OEAL_ROOT"]), key="only-local-key")
+        self.run_info = study(self.reg, args)
+        self.ref = self.run_info["asset"]
+        self.path = f"{handoff.FOLDER}/{self.ref.split('@')[1]}.json"
+        self.record = handoff.prepare(self.reg, self.ref)
+        self.blob = encode(dict(schema="pos.cli/1", ok=True, data=self.record)) + b"\n"
+        self.assertNotIn(str(self.home).encode(), self.blob)
+        self.assertNotIn(b"only-local-key", self.blob)
+
+    def test_uncached_reader_without_site_packages(self):
+        store = self.home / "owner-store"
+        dest = store / self.path
+        dest.parent.mkdir(parents=True)
+        git(store, "init", "-q")
+        git(store, "config", "core.autocrlf", "false")
+        dest.write_bytes(self.blob)
+        git(store, "add", self.path)
+        git(store, "commit", "-qm", "test")
+        commit = git(store, "rev-parse", "HEAD")
+        dest.write_text("ignored local change")
+        missing = self.home / "fresh"
+        args = [sys.executable, "-S", "-B", "pos", "--read-only", "reuse",
+                "--from-git", str(store), "--commit", commit, "--query", "PWM"]
+        response = subprocess.run(args, capture_output=True, check=True,
+                                  env={**os.environ, "POS_HOME": str(missing)})
+        self.assertFalse(missing.exists())
+        answer = json.loads(response.stdout)["data"]
+        self.assertEqual(answer["commit"], commit)
+        self.assertEqual(answer["sha256"], digest(self.blob))
+        self.assertFalse(answer["origin_authenticated"])
+        expected = self.cli("--read-only", "reuse", "--query", "pwm")
+        for key in ("asset", "source", "receipt", "scope", "cases", "unknowns", "conditions"):
+            self.assertEqual(answer[key], expected[key])
+        index = self.cli("reuse", "--from-git", store, "--list")
+        self.assertEqual(index, dict(schema="pos.study-index/1", refs=[self.ref],
+                                     verified=False, commit=commit))
+        tree = git(store, "rev-parse", "HEAD^{tree}")
+        self.cli("reuse", "--from-git", store, "--list", "--commit", tree, code=4)
+        self.cli("reuse", "--list", code=2)
+
+    def test_refuse_ambiguous_or_retired_inputs(self):
+        self.assertEqual(reuse(self.reg, ref=self.ref)["receipt"], self.run_info["receipt"])
+        self.reg.projects["fixture"]["version"] = "a" * 40
+        with self.assertRaises(Error):
+            reuse(self.reg, query="pwm")
+        self.assertFalse(reuse(self.reg, ref=self.ref)["matches_catalog"])
+        self.reg.projects["fixture"]["level"] = "L1"
+        with self.assertRaises(Error):
+            handoff.prepare(self.reg, self.ref)
+        with self.assertRaises(Error):
+            handoff.locate([self.path, handoff.FOLDER + "/" + "b" * 64 + ".json"], None, "pwm")
+
+    def test_no_original_receipt_no_verified_reuse(self):
+        self.reg.db.execute("DELETE FROM records WHERE kind='receipt'")
+        with self.assertRaises(Error):
+            reuse(self.reg, ref=self.ref)
+
+    def test_reject_altered_identity_data_scope_and_payload_expansion(self):
+        for path, replacement in (
+            (("audience",), "public"), (("receipt", "scope"), "device"),
+            (("receipt", "artifacts", 0), self.ref), (("evidence", "frames", 0, "line"), 88),
+            (("evidence", "frames", 1, "ocr"), "../elsewhere"),
+            (("evidence", "frames", 0, "claim"), "extra text"),
+            (("traces", 1, 33, 1), 1.9), (("check", "scope"), "device"),
+            (("python",), "unrelated-data"), (("project",), "other"),
+            (("check", "cases", 0, "max_error_a"), 1.1e-8),
+        ):
+            with self.subTest(path=path), self.assertRaises(Error):
+                doc = copy.deepcopy(self.record)
+                target = doc
+                for key in path[:-1]:
+                    target = target[key]
+                target[path[-1]] = replacement
+                handoff.inspect_record(doc, self.ref)
+
+    def test_github_binds_to_pinned_commit_and_blob(self):
+        sha = hashlib.sha1(b"blob %d\0" % len(self.blob) + self.blob,
+                           usedforsecurity=False).hexdigest()
+        base = f"repos/reader/{STORE}"
+        commit = "a" * 40
+        metadata = dict(name=STORE, owner=1, private=True,
+                        visibility="private", fork=False)
+        entry = dict(type="file", path=self.path, sha=sha, size=len(self.blob))
+        replies = {"user": {"login": "reader", "id": 1}, base: metadata,
+                   f"{base}/git/commits/{commit}": {"sha": commit},
+                   f"{base}/contents/{handoff.FOLDER}?ref={commit}": [entry],
+                   f"{base}/git/blobs/{sha}": dict(encoding="base64",
+                                                  content=base64.b64encode(self.blob).decode())}
+
+        def get(url, _):
+            return replies[url]
+
+        report = recover(self.ref, None, commit, get=get)
+        self.assertEqual(report["asset"], self.ref)
+        metadata["default_branch"] = "main"
+        replies[f"{base}/branches/main"] = {"sha": commit}
+        self.assertEqual(report, recover(None, "pwm", None, get=get))
+        replies[f"{base}/git/blobs/{sha}"]["content"] = base64.b64encode(self.blob[:-1] + b" ").decode()
+        with self.assertRaises(Error):
+            recover(self.ref, None, commit, get=get)
+        del replies[f"{base}/git/blobs/{sha}"]
+        self.assertEqual(recover(None, None, commit, get=get, list_only=True)["refs"], [self.ref])
+        replies[f"{base}/git/commits/{commit}"] = {"sha": "b" * 40}
+        with self.assertRaises(Error):
+            recover(None, None, commit, get=get, list_only=True)

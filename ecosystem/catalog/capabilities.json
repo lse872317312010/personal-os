@@ -37,6 +37,30 @@
   },
   {
     "schema": "pos.capability/1",
+    "id": "pulse.reuse",
+    "project": "personal-os",
+    "invoke": "./pos --read-only reuse --query PWM",
+    "inputs": "固定版本或唯一检索命中。本地索引或获准的 Git 副本",
+    "outputs": "pos.reuse/1 固定引用、条件、原回执 ID、逐点核对摘要和未知项",
+    "environment": "Python 3.10+，本地索引需 jsonschema，Git 副本只需 Git",
+    "permissions": "local-read",
+    "resources": "CPU，不执行仿真",
+    "acceptance": "版本、回执、解析核验一致。只复核仿真，不认证原始来源"
+  },
+  {
+    "schema": "pos.capability/1",
+    "id": "pulse.reuse.github",
+    "project": "personal-os",
+    "invoke": "python3 -B integrations/github/reuse.py --query PWM",
+    "inputs": "明确授权的个人私有库、唯一检索命中或实验引用与提交",
+    "outputs": "pos.reuse/1 含私有库提交和内容摘要，只在原授权域展示",
+    "environment": "Python 3.10+、gh、github.com",
+    "permissions": "explicit-owner-private-read",
+    "resources": "限定目录和单个文件，不调用模型",
+    "acceptance": "同 pulse.reuse，另核对仓库归属、可见性、提交和文件摘要"
+  },
+  {
+    "schema": "pos.capability/1",
     "id": "pipeline.review",
     "project": "embedded-project-pipeline",
     "invoke": "python3 -m pipeline verify ORDER EVIDENCE --json",

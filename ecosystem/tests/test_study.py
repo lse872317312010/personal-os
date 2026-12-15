@@ -26,9 +26,10 @@ def fixture(path, duty_error=False):
         rows.append(encode(dict(id=f"t{t}", sample_id="test", kind="frame",
                                 status="verified_local", start_s=t, end_s=t, artifact="ocr",
                                 source="clip", claim=f"第 {t} 秒周期 10 ms、高电平 {high} ms、占空比 {duty}%")))
-    (path / "ocr").write_text(report)
+    (path / "ocr").write_bytes(report.encode())
     (path / "data/evidence.jsonl").write_bytes(b"\n".join(rows))
-    for args in (["init", "-q"], ["add", "."], ["-c", "user.name=Test", "-c",
+    for args in (["init", "-q"], ["config", "core.autocrlf", "false"],
+                 ["add", "."], ["-c", "user.name=Test", "-c",
                  "user.email=example@example.org", "commit", "-qm", "fixture"]):
         subprocess.run(["git", *args], cwd=path, check=True)
 
@@ -52,6 +53,14 @@ class Study(Local):
         fixture(bad, True)
         with self.assertRaises(Error):
             archive.extract(bad, archive.head(bad, 5), "test", 5)
+
+    def test_conflicting_claim_fails(self):
+        path = self.path / "data/evidence.jsonl"
+        path.write_bytes(path.read_bytes().replace(b"20%", "20%，占空比 70%".encode()))
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                        "commit", "-qam", "conflict"], cwd=self.path, check=True)
+        with self.assertRaises(Error):
+            archive.extract(self.path, archive.head(self.path, 5), "test", 5)
 
     def experiment(self):
         if not os.getenv("OEAL_ROOT"):

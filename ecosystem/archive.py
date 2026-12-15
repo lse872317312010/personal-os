@@ -41,7 +41,7 @@ def extract(root, revision, sample, timeout):
         if row.get("sample_id") != sample or row.get("kind") != "frame":
             continue
         t = row["start_s"]
-        require(type(t) is int and 0 <= t == row["end_s"] and
+        require(type(t) is int and type(row["end_s"]) is int and 0 <= t == row["end_s"] and
                 row["status"] == "verified_local", "need verified point frames")
         report = blob(root, revision, row["artifact"], timeout).decode()
         media = digest(blob(root, revision, row["source"], timeout))
@@ -53,8 +53,11 @@ def extract(root, revision, sample, timeout):
         high, period, duty = map(int, match[0])
         require(0 < high < period <= 100 and high * 100 == period * duty, "invalid timing")
         claim = row["claim"]
-        require(f"第 {t} 秒" in claim and f"周期 {period} ms" in claim and
-                f"高电平 {high} ms" in claim and f"占空比 {duty}%" in claim,
+        require(type(claim) is str and
+                re.findall(r"第\s*(\d+)\s*秒", claim) == [str(t)] and
+                re.findall(r"周期\s*(\d+)\s*ms", claim) == [str(period)] and
+                re.findall(r"高电平\s*(\d+)\s*ms", claim) == [str(high)] and
+                re.findall(r"占空比\s*(\d+)\s*%", claim) == [str(duty)],
                 "frame and OCR disagree", 4)
         frames.append(dict(id=row["id"], line=line, at_s=t, high_ms=high, period_ms=period,
                            duty_pct=duty, media=row["source"], media_sha256=media,

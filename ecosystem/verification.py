@@ -1,9 +1,12 @@
 """Independent closed-form acceptance for the reviewed zero-speed fixture."""
 import math
 
-from .core import require
+from .core import encode, require
+from .oeal import FILES, REV
 
 TOLERANCE_A = 1e-8
+FRAME_CONDITIONS = "仅核对归档记录与媒体摘要，未重做 OCR"
+PULSE_CONDITIONS = "全零初态，d 轴假设先 1 V 后 0 V，q 轴与负载为零。非硬件实测。"
 
 
 def verify(evidence, output):
@@ -13,8 +16,14 @@ def verify(evidence, output):
             q_inductance_h=inductance, flux_linkage_wb=0.03, pole_pairs=7, inertia_kg_m2=0.0002,
             viscous_friction_nms=1e-5) and output["step_s"] == dt, "wrong reference model")
     require(len(output["cases"]) == len(evidence["frames"]) == 2, "incomplete cases")
+    first, second = evidence["frames"]
+    require(first["at_s"] < second["at_s"] and first["id"] != second["id"] and
+            first["period_ms"] == second["period_ms"] and first["duty_pct"] != second["duty_pct"]
+            and first["media_sha256"] == second["media_sha256"], "unpaired pulse cases", 4)
     summaries = []
     for frame, case in zip(evidence["frames"], output["cases"], strict=True):
+        require(all(type(frame[k]) is int and frame[k] >= 0
+                    for k in ("at_s", "high_ms", "period_ms", "duty_pct")), "invalid timing")
         on = frame["high_ms"] / 1000
         period = frame["period_ms"] / 1000
         require(case["frame"] == frame["id"] and 0 < on < period <= 0.1 and
@@ -37,12 +46,43 @@ def verify(evidence, output):
     return dict(cases=summaries, tolerance_a=TOLERANCE_A, scope="simulation")
 
 
-def replay(registry, ref):
-    asset = registry.get("asset", ref)
-    require(asset["kind"] == "experiment" and asset["verification"] == "verified" and
-            len(asset["dependencies"]) == 1, "not a verified pulse study", 4)
-    evidence = registry.payload(asset["dependencies"][0])
-    result = registry.payload(ref)
+def check_result(evidence, result):
+    require(result["revision"] == REV and result["files"] == FILES, "model pin mismatch", 4)
     check = verify(evidence, result["output"])
-    require(check == result["check"], "verification report mismatch", 4)
+    # libm can round exp/expm1 differently. Both measurements must meet the
+    # original limit. Allow rounding only when comparing the two error reports.
+    saved = result["check"]
+    require(len(saved["cases"]) == 2, "incomplete verification", 4)
+    cases = []
+    for old, current in zip(saved["cases"], check["cases"], strict=True):
+        error = old["max_error_a"]
+        require(type(error) in (float, int) and 0 <= error <= TOLERANCE_A and
+                abs(error - current["max_error_a"]) <= 1e-14, "verification error mismatch", 4)
+        cases.append(dict(old, max_error_a=current["max_error_a"]))
+    require(encode(check) == encode(dict(saved, cases=cases)), "verification report mismatch", 4)
     return check
+
+
+def inspect_pulse(registry, ref):
+    """Recheck stored inputs and every sample without a checkout or model process."""
+    asset = registry.get("asset", ref)
+    require(asset["id"] == "pwm.pulse" and asset["kind"] == "experiment" and
+            asset["verification"] == "verified" and asset["project"] == "open-engineering-agent-lab"
+            and asset["conditions"] == PULSE_CONDITIONS and asset["source"] == REV + ":examples/pmsm_step.json" and
+            len(asset["dependencies"]) == 1, "not a verified pulse study", 4)
+    parent = asset["dependencies"][0]
+    source = registry.get("asset", parent)
+    require(source["id"] == "pwm.frames" and source["kind"] == "evidence" and
+            source["conditions"] == FRAME_CONDITIONS and
+            source["verification"] == "verified" and not source["dependencies"],
+            "invalid frame reference", 4)
+    evidence = registry.payload(parent)
+    require(evidence["index"] == "data/evidence.jsonl" and
+            source["source"] == evidence["revision"] + ":" + evidence["index"],
+            "frame source mismatch", 4)
+    result = registry.payload(ref)
+    return asset, source, evidence, check_result(evidence, result)
+
+
+def replay(registry, ref):
+    return inspect_pulse(registry, ref)[-1]
