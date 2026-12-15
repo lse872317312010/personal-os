@@ -188,6 +188,54 @@ def review(reg, ref, raw, report):
     return verified["check"]
 
 
+def explain(reg, ref, raw, report):
+    """Attribute the benchmark minus strategy gap on the reviewed demo's fixed fill paths."""
+    check = review(reg, ref, raw, report)
+    require(check["status"] == "complete", "explanation requires three complete scenarios", 4)
+    opens = [Decimal(row["open"]) for row in csv.DictReader(io.StringIO(raw.decode()))]
+
+    def slippage(book):
+        return sum((1 if order["side"] == "buy" else -1) * order["units"] *
+                   (amount(order["price"]) - opens[order["fill"]]) for order in book["orders"])
+
+    def gap(case):
+        return amount(case["benchmark"]["final_value"]) - amount(case["strategy"]["final_value"])
+
+    zero = gap(check["cases"][0])
+    # On this verified path the benchmark buys once and the SMA rule
+    # alternates buy/sell, finishing long. Compare open to open only
+    # while the benchmark alone holds the asset.
+    base = report["cases"][0]["report"]
+    orders = base["strategy"]["orders"]
+    starts = base["benchmark"]["orders"] + orders[1::2]
+    intervals = []
+    total = Decimal(0)
+    for start, end in zip(starts, orders[::2], strict=True):
+        left, right = start["fill"], end["fill"]
+        pnl = (opens[right] - opens[left]) * start["units"]
+        total += pnl
+        intervals.append(dict(start=base["timestamps"][left], end=base["timestamps"][right],
+                              gap=float(pnl)))
+    require(abs(total - zero) <= TOLERANCE, "unexplained zero-cost gap", 4)
+    cases = []
+    for case, native in zip(check["cases"], report["cases"], strict=True):
+        run = native["report"]
+        difference = gap(case)
+        fees = amount(case["strategy"]["fees"]) - amount(case["benchmark"]["fees"])
+        slip = slippage(run["strategy"]) - slippage(run["benchmark"])
+        require(abs(difference - zero - fees - slip) <= TOLERANCE, "unexplained cost gap", 4)
+        # Round native binary-price noise only after the accounting identity has passed.
+        slip = slip.quantize(TOLERANCE)
+        extra = fees + slip
+        cases.append(dict(id=case["id"], gap=float(difference), extra_fees=float(fees),
+                          extra_slippage=float(slip), extra_cost=float(extra),
+                          cost_share_pct=float(100 * extra / difference) if difference else None))
+    return dict(schema="pos.cost-explanation/1", scope=check["scope"], conditions=check["conditions"],
+                asset=ref, report_sha256=digest(encode(report)), gap_definition="benchmark_minus_strategy",
+                zero_cost_gap=float(zero), flat_intervals=intervals, cases=cases,
+                engine_authenticated=check["engine_authenticated"])
+
+
 def main():
     parser = Parser(description=__doc__)
     parser.add_argument("--quantos", type=Path, required=True)
@@ -195,17 +243,20 @@ def main():
     save = sub.add_parser("register")
     save.add_argument("report", type=Path)
     save.add_argument("--key", required=True)
-    read = sub.add_parser("review")
-    read.add_argument("ref")
-    read.add_argument("report", type=Path)
+    for name in ("review", "explain"):
+        read = sub.add_parser(name)
+        read.add_argument("ref")
+        read.add_argument("report", type=Path)
     args = parser.parse_args()
     raw = archive.blob(args.quantos, REV, CSV, 10)
     require(args.report.is_file() and args.report.stat().st_size <= 128_000,
             "expected single demo report")
     report = decode(args.report.read_bytes())
-    readonly = args.command == "review"
+    readonly = args.command != "register"
     reg = Registry(directory(readonly), readonly=readonly)
     try:
+        if args.command == "explain":
+            return explain(reg, args.ref, raw, report)
         if readonly:
             return review(reg, args.ref, raw, report)
         return register(reg, raw, report, args.key)
