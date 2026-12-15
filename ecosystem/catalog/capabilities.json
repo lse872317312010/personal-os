@@ -25,6 +25,18 @@
   },
   {
     "schema": "pos.capability/1",
+    "id": "oeal.placement",
+    "project": "open-engineering-agent-lab",
+    "invoke": "python3 integrations/oeal_compare.py run",
+    "inputs": "已复核的单周期结果引用、固定模型。可显式选择已授权且固定提交的 Git 副本",
+    "outputs": "仅本地的对照候选、数值核对、仿真回执",
+    "environment": "Python 3.10+、NumPy、Git、OEAL",
+    "permissions": "local-simulation, optional-explicit-owner-private-read",
+    "resources": "不重做基线。两组定时、两种新输入、两个步长，最多 120008 点",
+    "acceptance": "解析核对与步长细化。保留无法区分或与预期不符的结果"
+  },
+  {
+    "schema": "pos.capability/1",
     "id": "pulse.verify",
     "project": "personal-os",
     "invoke": "./pos verify REF",

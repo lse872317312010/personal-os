@@ -110,22 +110,26 @@ def dispatch(reg, a):
     raise Error("unsupported operation")
 
 
-def main():
+def execute():
+    a = parser().parse_args()
+    require(1 <= a.timeout <= 300, "timeout must be 1..300 seconds")
+    if a.cmd == "reuse" and a.from_git is not None:
+        return handoff.from_git(a.from_git, a.commit, a.ref, a.query, a.timeout, list_only=a.list)
+    if a.cmd in ("intent", "projects", "capabilities"):
+        return dispatch(Catalog(directory(True, catalog_only=True)), a)
+    readonly = a.read_only or a.cmd in ("reuse", "handoff")
+    reg = Registry(directory(readonly), a.timeout, readonly)
+    try:
+        return dispatch(reg, a)
+    finally:
+        reg.db.close()
+
+
+def respond(operation):
+    """Use the same envelope and exit codes in explicit local integrations."""
     os.umask(0o077)
     try:
-        a = parser().parse_args()
-        require(1 <= a.timeout <= 300, "timeout must be 1..300 seconds")
-        if a.cmd == "reuse" and a.from_git is not None:
-            result = handoff.from_git(a.from_git, a.commit, a.ref, a.query, a.timeout, list_only=a.list)
-        elif a.cmd in ("intent", "projects", "capabilities"):
-            result = dispatch(Catalog(directory(True, catalog_only=True)), a)
-        else:
-            readonly = a.read_only or a.cmd in ("reuse", "handoff")
-            reg = Registry(directory(readonly), a.timeout, readonly)
-            try:
-                result = dispatch(reg, a)
-            finally:
-                reg.db.close()
+        result = operation()
         sys.stdout.buffer.write(encode(dict(schema="pos.cli/1", ok=True, data=result)) + b"\n")
         return 0
     except Error as exc:
@@ -134,7 +138,11 @@ def main():
         code, message = 5, "tool timed out"
     except (subprocess.CalledProcessError, OSError, sqlite3.Error):
         code, message = 5, "local tool, file or database unavailable"
-    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+    except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
         code, message = 2, "invalid input data"
     sys.stdout.buffer.write(encode(dict(schema="pos.cli/1", ok=False, code=code, error=message)) + b"\n")
     return code
+
+
+def main():
+    return respond(execute)

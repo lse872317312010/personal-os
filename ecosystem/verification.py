@@ -9,12 +9,26 @@ FRAME_CONDITIONS = "仅核对归档记录与媒体摘要，未重做 OCR"
 PULSE_CONDITIONS = "全零初态，d 轴假设先 1 V 后 0 V，q 轴与负载为零。非硬件实测。"
 
 
-def verify(evidence, output):
+def check_motor(output):
     # Frozen reference independent of the simulator and its summary.
     r, inductance, dt = 0.3, 0.0008, 1e-5
     require(output["model"] == dict(stator_resistance_ohm=r, d_inductance_h=inductance,
             q_inductance_h=inductance, flux_linkage_wb=0.03, pole_pairs=7, inertia_kg_m2=0.0002,
             viscous_friction_nms=1e-5) and output["step_s"] == dt, "wrong reference model")
+    return r, inductance, dt
+
+
+def measured(row, time):
+    require(len(row) == 6 and all(type(x) in (int, float) and math.isfinite(x)
+                                  for x in row), "invalid trajectory")
+    t, current, *zero_axes = row
+    require(abs(t - time) <= 1e-12 and max(map(abs, zero_axes)) <= 1e-12,
+            "time, q-axis, speed, angle or torque mismatch")
+    return t, current
+
+
+def verify(evidence, output):
+    r, inductance, dt = check_motor(output)
     require(len(output["cases"]) == len(evidence["frames"]) == 2, "incomplete cases")
     first, second = evidence["frames"]
     require(first["at_s"] < second["at_s"] and first["id"] != second["id"] and
@@ -31,11 +45,7 @@ def verify(evidence, output):
                 len(case["trace"]) == round(period / dt) + 1, "invalid case coverage")
         worst = 0.0
         for n, row in enumerate(case["trace"]):
-            require(len(row) == 6 and all(type(x) in (int, float) and math.isfinite(x)
-                                          for x in row), "invalid trajectory")
-            t, current, *zero_axes = row
-            require(abs(t - n * dt) <= 1e-12 and max(map(abs, zero_axes)) <= 1e-12,
-                    "time, q-axis, speed, angle or torque mismatch")
+            t, current = measured(row, n * dt)
             expected = -math.expm1(-r * min(t, on) / inductance) / r
             expected *= math.exp(-r * max(0, t - on) / inductance)
             worst = max(worst, abs(current - expected))

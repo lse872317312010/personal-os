@@ -12,14 +12,15 @@ def pulse_receipt(identifier, source, ref):
                 failure=None, unknowns=["真机、实际开关及负载行为"])
 
 
-def publish(reg, name, project, kind, title, source, conditions, parents, data):
+def publish(reg, name, project, kind, title, source, conditions, parents, data, *,
+            verification="verified"):
     sha = digest(encode(data))
     version = content_version(project, source, conditions, parents, sha)
     ref = name + "@" + version
     doc = dict(schema="pos.asset/1", id=name, version=version, project=project, kind=kind,
                title=title, source=source, location="pos:" + ref, sha256=sha,
                conditions=conditions, dependencies=parents, sharing="local-only",
-               verification="verified")
+               verification=verification)
     return reg._asset(doc, payload=data)
 
 

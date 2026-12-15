@@ -14,3 +14,5 @@ description: Discover project capabilities, check evidence before research, and 
 5. 普通交互不提交后台工作。仅在明确需要持续交接且已有受支持工作类型时用 submit，检查 persisted 和任务 ID，再查询 task。提交、执行、专业验收和实际收益分别报告。未知结果先核对。任何恢复均受原授权和本地策略限制。
 
 仅共享获授权的最少内容。禁止将本地注册表、个人资料、客户数据或完整会话写入公开仓库。
+
+明确要求比较单周期脉冲位置或平均电压时，先确认零速、初态、负载、时间单位与已有模型一致。按[手册](../../../ecosystem/README.md)调用 oeal_compare，只计算差异。报告数值核验、假设是否获支持和结论的适用范围。一般复核不启动新仿真。
