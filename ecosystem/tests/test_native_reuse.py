@@ -39,8 +39,10 @@ class Audit(unittest.TestCase):
         self.rows = events(self.commands, self.output, {"ok": True})
 
     def test_sessions_commands_output_and_usage_are_separate_checks(self):
-        for schema in (answer.WRITER, answer.READER):
+        for schema in (answer.WRITER, answer.READER, answer.WEB_READER):
             Draft202012Validator.check_schema(schema)
+        self.assertEqual(set(answer.WEB_READER["required"]) - set(answer.READER["required"]),
+                         {"commit", "sha256"})
         record = trial.inspect(jsonl(self.rows), self.commands)
         trial.check_outputs(record, [{"index": "missing"}])
         self.assertEqual(record["metrics"]["usage"]["output_tokens"], 9)
@@ -127,7 +129,10 @@ class OfflineTrial(unittest.TestCase):
                 first, last = changed["cases"]
                 first["final_id_a"], last["final_id_a"] = last["final_id_a"], first["final_id_a"]
                 evidence = trial.response(outputs[-1])
-                self.assertEqual(answer.reader(reply, evidence)["session_separation"], "not_checked")
+                local = answer.reader(reply, evidence)
+                self.assertEqual(local["schema"], "pos.answer-check/1")
+                self.assertNotIn("copy_match", local)
+                self.assertEqual(local["session_separation"], "not_checked")
                 for bad in (changed, dict(reply, source="wrong"), dict(reply, hardware_measured=True),
                             dict(reply, unknowns=[]), dict(reply, conditions="simulated"),
                             dict(reply, cases=list(reversed(reply["cases"])))):
