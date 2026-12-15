@@ -9,7 +9,7 @@ from itertools import islice
 from pathlib import Path
 
 from . import handoff, jobs, node, scheduling
-from .core import Catalog, Error, Registry, decode, directory, encode, require
+from .core import Catalog, Error, Registry, decode, directory, encode, require, validate_key
 from .reuse import reuse
 from .study import study
 from .verification import replay
@@ -157,10 +157,14 @@ def discover(reg, query, limit, offset, *, by_project=False):
     return result
 
 
+def validate_page(a):
+    require(1 <= a.limit <= 100 and 0 <= a.offset <= 2147483647, "invalid page")
+
+
 def dispatch(reg, a):
     cmd = a.cmd
     if hasattr(a, "limit"):
-        require(1 <= a.limit <= 100 and 0 <= a.offset <= 2147483647, "invalid page")
+        validate_page(a)
         if cmd == "node" and a.action == "plan":
             return scheduling.plan(reg, a.limit, a.offset)
         if cmd == "attempts":
@@ -214,6 +218,31 @@ def dispatch(reg, a):
     raise Error("unsupported operation")
 
 
+def _open_registry(a):
+    if a.read_only or a.cmd in ("discover", "reuse", "handoff", "outcome") or (
+            a.cmd == "node" and a.action in ("status", "plan")):
+        return Registry(directory(True), a.timeout, readonly=True)
+
+    # Only commands targeting an existing record opt out of normal initialization.
+    lookup = a.cmd in ("show", "trace", "payload", "receipt", "verify", "task", "attempts")
+    if not lookup and a.cmd not in ("submit", "control"):
+        return Registry(directory(), a.timeout)
+    home = directory(True, catalog_only=True)
+    try:
+        return Registry(home, a.timeout, readonly=lookup, existing_only=True)
+    except Error as exc:
+        if exc.code != 3:
+            raise
+        # Preserve argument errors after catalog validation, before a missing target.
+        if a.cmd == "attempts":
+            validate_page(a)
+        if a.cmd == "submit":
+            jobs.task_spec(a.ref, a.key, a.priority, a.seconds, receipt_id=a.receipt)
+        if not lookup:
+            validate_key(a.key)
+        raise
+
+
 def execute(options=None):
     a = parser().parse_args(namespace=options)
     require(1 <= a.timeout <= 300, "timeout must be 1..300 seconds")
@@ -238,9 +267,7 @@ def execute(options=None):
             if a.cmd == "discover":
                 return dispatch(Catalog(home, lookup_only=True), a)
             return node.uninitialized(home)
-    readonly = a.read_only or a.cmd in ("discover", "reuse", "handoff", "outcome") or (
-        a.cmd == "node" and a.action in ("status", "plan"))
-    reg = Registry(directory(readonly), a.timeout, readonly)
+    reg = _open_registry(a)
     try:
         return dispatch(reg, a)
     finally:
