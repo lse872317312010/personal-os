@@ -113,6 +113,30 @@ class NodeWork(Local):
     def submit(self, key):
         return jobs.submit(self.reg, self.ref, key, 1, 60)["id"]
 
+    def test_preview_is_read_only_and_never_reserves_an_attempt(self):
+        chosen, later = self.submit("first"), self.submit("later")
+        db = self.home / "registry.db"
+        before = db.read_bytes()
+        page = self.cli("node", "plan", "--limit", "1", "--offset", "1")
+        self.assertEqual(page["selected"], chosen)
+        self.assertEqual(page["candidates"][0]["id"], later)
+        self.assertFalse(page["more"])
+        self.assertEqual(db.read_bytes(), before)
+        self.cli("node", "plan", "--limit", "0", code=2)
+        self.cli("worker", "--expect", later, code=4)
+        node.control(self.reg, "pause", "hold")
+        blocked = self.cli("--read-only", "node", "plan")
+        self.assertIsNone(blocked["selected"])
+        self.assertIn("owner_paused", blocked["blocked_by"])
+        self.assertEqual([item["reason"] for item in blocked["candidates"]], ["node_held"] * 2)
+        self.cli("worker", "--expect", chosen, code=4)
+        node.control(self.reg, "resume", "return")
+        jobs.control(self.reg, chosen, "pause", "individual")
+        self.cli("worker", "--expect", chosen, code=4)
+        self.assertEqual(jobs.get(self.reg, chosen)["attempt"], 0)
+        self.assertEqual(jobs.get(self.reg, later)["attempt"], 0)
+        self.assertEqual(self.cli("worker", "--expect", later)["id"], later)
+
     def test_admission_holds_all_paths_to_queue_without_auto_resume(self):
         waiting, manual = self.submit("a"), self.submit("b")
         jobs.control(self.reg, manual, "pause", "b-hold")

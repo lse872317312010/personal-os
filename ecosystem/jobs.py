@@ -2,7 +2,7 @@
 import sqlite3
 import time
 
-from . import attempts, node, verification
+from . import attempts, node, scheduling, verification
 from .core import Error, decode, digest, encode, require, validate
 from .reuse import origin
 
@@ -25,7 +25,7 @@ def submit(reg, ref, key, priority, seconds):
                 "ineligible input", 4)
         reg.db.execute("INSERT INTO jobs(id,spec,state,checkpoint) VALUES(?,?,?,?)",
                        (spec["id"], encode(spec), node.queued_state(reg), asset["sha256"]))
-        return {"persisted": True, "id": spec["id"], "input": ref}
+        return scheduling.submission_receipt(spec)
     return reg.transaction(key, spec, insert)
 
 
@@ -51,7 +51,7 @@ def submission(reg, key, fingerprint, reply):
     spec = row["spec"]
     validate("task", spec)
     require(spec["id"] == expected and fingerprint == digest(encode(spec)) and
-            encode(reply) == encode(dict(persisted=True, id=expected, input=spec["input"])),
+            encode(reply) == encode(scheduling.submission_receipt(spec)),
             "invalid work submission receipt", 4)
     return row
 
@@ -166,16 +166,14 @@ def recover(reg, key):
     return reg.transaction(key, ["recover/1"], expire)
 
 
-def claim(reg):
+def claim(reg, *, expect=None):
     with reg.db:
         reg.db.execute("BEGIN IMMEDIATE")
-        if not node.admitted(reg):
+        job = scheduling.next_job(reg) if node.admitted(reg) else None
+        if job is None or not node.admitted(reg):
+            require(expect is None, "expected work is not available on this node", 4)
             return None
-        row = reg.db.execute("""SELECT id FROM jobs WHERE state='queued'
-            ORDER BY json_extract(CAST(spec AS TEXT),'$.priority') DESC,rowid LIMIT 1""").fetchone()
-        if not row:
-            return None
-        job = row["id"]
+        require(expect is None or job == expect, "another job is next: preview again", 4)
         reg.db.execute("""UPDATE jobs SET state='running', attempt=attempt+1, receipt=NULL,
                         updated=CURRENT_TIMESTAMP WHERE id=?""", (job,))
         claimed = _row(reg, job)
@@ -262,9 +260,9 @@ def _save(reg, row, index, result, yield_after):
     return False
 
 
-def work(reg, max_steps=attempts.STEPS):
+def work(reg, max_steps=attempts.STEPS, *, expect=None):
     require(1 <= max_steps <= attempts.STEPS, "invalid step limit")
-    row = claim(reg)
+    row = claim(reg, expect=expect)
     if row is None:
         return {"state": "idle"}
     spec = row["spec"]
@@ -273,9 +271,7 @@ def work(reg, max_steps=attempts.STEPS):
     try:
         record = reg.get("work.start", attempts.key(row))
         require(record["checkpoint_valid"], "invalid recovery checkpoint", 4)
-        asset, source, evidence, result = verification.load_pulse(reg, spec["input"])
-        project = reg.projects.get(source["project"])
-        require(project and project["level"] in ("L2", "L3"), "source unavailable", 4)
+        asset, _, evidence, result = verification.load_pulse(reg, spec["input"])
         origin(reg, spec["input"], asset["dependencies"][0])
         require(asset["sha256"] == row["checkpoint"], "input changed", 4)
         output = result["output"]
@@ -297,7 +293,7 @@ def work(reg, max_steps=attempts.STEPS):
         state, reason = "completed", None
     except Error as exc:
         state, reason = "failed", str(exc)
-    except (ValueError, KeyError, TypeError, IndexError, OverflowError, sqlite3.Error):
+    except (ValueError, KeyError, TypeError, IndexError, OverflowError, OSError, sqlite3.Error):
         state, reason = "failed", "input, verification or time budget failed"
     with reg.db:
         reg.db.execute("BEGIN IMMEDIATE")

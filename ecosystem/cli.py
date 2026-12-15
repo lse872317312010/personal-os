@@ -7,7 +7,7 @@ import sys
 from itertools import islice
 from pathlib import Path
 
-from . import handoff, jobs, node
+from . import handoff, jobs, node, scheduling
 from .core import Catalog, Error, Registry, decode, directory, encode, require
 from .reuse import reuse
 from .study import study
@@ -29,6 +29,7 @@ def parser():
         sub.add_parser(name)
     run_worker = sub.add_parser("worker")
     run_worker.add_argument("--max-steps", type=int, choices=(1, 2), default=2)
+    run_worker.add_argument("--expect", help="claim only if this ID is still next on this node")
     recover = sub.add_parser("recover", help="Mark expired local attempts unknown without retrying")
     snapshots = sub.add_parser("snapshot", help="Owner-only local index backups and held restores")
     options = snapshots.add_subparsers(dest="action", required=True)
@@ -48,6 +49,9 @@ def parser():
     local = sub.add_parser("node", help="Manage workers sharing this local index")
     actions = local.add_subparsers(dest="action", required=True)
     actions.add_parser("status")
+    plan = actions.add_parser("plan", help="Preview eligible queued work without claiming it")
+    plan.add_argument("--limit", type=int, default=50)
+    plan.add_argument("--offset", type=int, default=0)
     for name in ("pause", "resume", "configure"):
         control = actions.add_parser(name)
         control.add_argument("--key", required=True)
@@ -131,6 +135,8 @@ def dispatch(reg, a):
     cmd = a.cmd
     if hasattr(a, "limit"):
         require(1 <= a.limit <= 100 and 0 <= a.offset <= 2147483647, "invalid page")
+        if cmd == "node" and a.action == "plan":
+            return scheduling.plan(reg, a.limit, a.offset)
         if cmd == "attempts":
             return jobs.history(reg, a.ref, a.limit, a.offset)
         if cmd == "discover":
@@ -173,7 +179,7 @@ def dispatch(reg, a):
     if cmd == "control":
         return jobs.control(reg, a.ref, a.action, a.key)
     if cmd == "worker":
-        return jobs.work(reg, a.max_steps)
+        return jobs.work(reg, a.max_steps, expect=a.expect)
     if cmd == "recover":
         return jobs.recover(reg, a.key)
     raise Error("unsupported operation")
@@ -200,7 +206,7 @@ def execute():
                 return dispatch(Catalog(home), a)
             return node.uninitialized(home)
     readonly = a.read_only or a.cmd in ("discover", "reuse", "handoff", "outcome") or (
-        a.cmd == "node" and a.action == "status")
+        a.cmd == "node" and a.action in ("status", "plan"))
     reg = Registry(directory(readonly), a.timeout, readonly)
     try:
         return dispatch(reg, a)

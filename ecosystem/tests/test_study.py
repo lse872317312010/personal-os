@@ -124,7 +124,19 @@ class Study(Local):
     def test_failed_job_and_retry(self):
         reg, ref = self.experiment()
         job = jobs.submit(reg, ref, "job", 1, 5)["id"]
+        checksum = jobs.get(reg, job)["checkpoint"]
         reg.db.execute("UPDATE jobs SET checkpoint='broken'")
         reg.db.commit()
+        self.assertEqual(jobs.work(reg)["state"], "idle")
+        self.assertEqual(self.cli("node", "plan")["candidates"][0]["reason"], "input_changed")
+        data = reg.payload(ref)
+        with reg.db:
+            reg.db.execute("UPDATE jobs SET checkpoint=?", (checksum,))
+            reg.db.execute("UPDATE records SET body=? WHERE kind='payload' AND ref=?", (b"{}", ref))
+        # A manifest-only preview cannot certify the contents. The worker still must check.
+        self.assertEqual(self.cli("node", "plan")["selected"], job)
         self.assertEqual(jobs.work(reg)["state"], "failed")
+        with reg.db:
+            reg.db.execute("UPDATE records SET body=? WHERE kind='payload' AND ref=?", (encode(data), ref))
         self.assertEqual(jobs.control(reg, job, "retry", "retry")["state"], "queued")
+        self.assertEqual(jobs.work(reg)["state"], "completed")

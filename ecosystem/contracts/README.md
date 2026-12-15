@@ -16,6 +16,8 @@ JSON Schema 2020-12，UTF-8。字段集合及枚举以本目录机器契约为�
 
 [pos.outcome/1](../jobs.py) 以原工作单提交键只读查询。单一数据库读事务关联 submission、task、attempt 和 receipt。提交凭证保留原 ID 与输入，不随状态变化。后两项允许 null。当前任务可能已重新排队或被取消，回执仍只描述对应尝试。旧版缺过程日志时不补造检查点。
 
+[pos.node-plan/1](../scheduling.py) 在本机索引上只读预览。blocked_by 为节点拒绝条件，candidates 分页列出等待中的工作单及每项的首个阻塞原因。selected 是整个队列在当次观测下的首个可领取 ID，也可为 null。范围为本机 Pinned 的 pulse.verify，未签发租约或执行授权。
+
 [pos.node-policy/1](../node.py) 只属于当前本地索引。generation 逐次增加，paused 控制准入，limits 记录并发上限（1–8）、内存和磁盘可用量下限（MiB）与接电要求，watched 保存暂停与结果待核对时仍需观测的尝试引用。pos.node/1 只读观测包含当前策略、活动任务、进程存活证据及资源读数。空值代表未知或不适用。策略和任务状态在同一数据库的写事务内更新。
 
 [pos.local-snapshot/1](../snapshot.py) 是所有者在本机保存的私有完整恢复点。manifest.json 固定索引版本、保存时间、统计和文件摘要。只含 index.sqlite3 及可选 catalog.json 的说明，清单本身的摘要由所有者另存。恢复时记录 snapshot.restore，与来源清单摘要关联，写入新目录并暂停。不用于跨设备交换或共享资产。
