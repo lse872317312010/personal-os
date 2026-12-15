@@ -59,6 +59,9 @@ class Recovery(Local):
         with self.assertRaisesRegex(Error, "no completed case journal"):
             jobs.outcome(copy, "part", recorded_cases=True)
         args = ("node", "resume-one", job, "--from-snapshot", pin, "--key", "once")
+        lookup = ("--read-only", "outcome", "--key", "part", "--admission-key", "once")
+        self.cli(*lookup, home=copy.home, code=3)
+        self.assertEqual(jobs.get(copy, job)["attempt"], 1)
         self.cli("--read-only", *args, home=copy.home, code=4)
         missing = self.home / "missing"
         self.cli(*args, home=missing, code=3)
@@ -76,10 +79,22 @@ class Recovery(Local):
             jobs.resume_one(copy, job, pin, "new")
         latest = jobs.outcome(copy, "part")
         self.assertNotIn("recorded", latest)
+        self.assertNotIn("admission", latest)
+        before = copy.db.execute("PRAGMA data_version").fetchone()[0]
+        self.assertEqual(self.cli(*lookup, home=copy.home),
+                         dict(latest, admission=result["admission"], admitted_attempt=latest["attempt"]))
+        self.assertEqual(before, copy.db.execute("PRAGMA data_version").fetchone()[0])
+        for submit, key, code in (("part", "absent", 3), ("task-A", "once", 4),
+                                  ("part", "part", 4), ("part", "  ", 2)):
+            with self.subTest(submit=submit, key=key), self.assertRaises(Error) as caught:
+                jobs.outcome(copy, submit, admission_key=key)
+            self.assertEqual(caught.exception.code, code)
         expected = self.reg.payload(self.ref)["check"]
         with patch.object(verification, "verify_case", side_effect=AssertionError), \
                 patch.object(copy, "payload", side_effect=AssertionError):
-            observed = jobs.outcome(copy, "part", recorded_cases=True)
+            observed = jobs.outcome(copy, "part", recorded_cases=True, admission_key="once")
+        self.assertEqual(observed.pop("admission"), result["admission"])
+        self.assertEqual(observed.pop("admitted_attempt"), latest["attempt"])
         saved = observed.pop("recorded")
         self.assertEqual(observed, latest)
         self.assertFalse(saved["recomputed"])
@@ -103,6 +118,8 @@ class Recovery(Local):
         with self.assertRaisesRegex(Error, "admission mismatch"):
             jobs.resume_one(copy, job, pin, "once")
         with self.assertRaisesRegex(Error, "admission mismatch"):
+            jobs.outcome(copy, "part", admission_key="once")
+        with self.assertRaisesRegex(Error, "admission mismatch"):
             snapshot.save(copy.home, self.home / "mismatch", 20)
         self.assertEqual(jobs.outcome(copy, "part"), latest)
         (copy.home / "private.json").rename(copy.home / "withdrawn")
@@ -116,6 +133,32 @@ class Recovery(Local):
             jobs.resume_one(copy, job, pin, "blocked")
         self.assertEqual(jobs.outcome(self.reg, "part"), jobs.outcome(copy, "part"))
         self.assertTrue(node.policy(copy)["paused"])
+
+    @unittest.skipIf(resources.psutil is None, "requires process observation")
+    def test_lost_admission_does_not_inherit_a_later_recheck(self):
+        copy, job, pin = self._paused_copy()
+        script = """import sys
+from ecosystem import jobs
+from ecosystem.core import Registry, directory
+jobs._run = lambda *args: sys.exit(17)
+jobs.resume_one(Registry(directory()), sys.argv[1], sys.argv[2], "once")
+"""
+        stopped = subprocess.run([sys.executable, "-c", script, job, pin], timeout=30,
+                                 env={**self.env, "POS_HOME": str(copy.home)}, capture_output=True)
+        self.assertEqual(stopped.returncode, 17, stopped)
+        jobs.control(copy, job, "reconcile", "verify-loss")
+        previous = jobs.outcome(copy, "part", admission_key="once")
+        self.assertEqual(previous["admitted_attempt"]["state"], "unknown")
+        node.control(copy, "resume", "return")
+        jobs.control(copy, job, "recheck", "again")
+        self.assertEqual(jobs.work(copy, expect=job)["state"], "completed")
+        current = jobs.outcome(copy, "part", admission_key="once")
+        self.assertEqual(current["admission"], previous["admission"])
+        self.assertEqual(current["admitted_attempt"], previous["attempt"])
+        self.assertEqual(current["admitted_attempt"]["receipt"], job + ".2")
+        self.assertEqual(current["receipt"]["id"], job + ".3")
+        self.assertEqual(current["attempt"]["reused"], 0)
+        self.assertEqual(jobs.get(copy, self.job)["attempt"], 0)
 
     def test_new_node_or_individual_pause_rejects_previous_hold(self):
         copy, job, pin = self._paused_copy()
@@ -187,6 +230,11 @@ class Recovery(Local):
             self.assertFalse(status["accepting"])
             self.assertEqual(status["active"], [job + ".2"])
             self.assertTrue(jobs.resume_one(operator, job, pin, "one")["replayed"])
+            running = jobs.outcome(operator, "part", admission_key="one")
+            self.assertEqual(running["admission"]["attempt"], 2)
+            self.assertEqual(running["admitted_attempt"]["state"], "running")
+            self.assertEqual(running["task"]["state"], "running")
+            self.assertIsNone(running["receipt"])
             jobs.submit(operator, self.ref, "later", 9, 2)
             self.assertEqual(jobs.work(operator), {"state": "idle"})
             self.assertEqual(jobs.outcome(operator, "later")["task"]["state"], "node_held")
@@ -199,6 +247,8 @@ class Recovery(Local):
         self.assertEqual(reply["task"]["state"], "paused")
         self.assertEqual(reply["task"]["progress"]["reused"], 1)
         self.assertIsNone(jobs.outcome(copy, "part")["receipt"])
+        self.assertEqual(jobs.outcome(copy, "part", admission_key="one")["admission"],
+                         reply["admission"])
 
     def test_pin_binds_submission_pause_and_verification_to_one_execution(self):
         self.model_args.key = "same-model-new-execution"

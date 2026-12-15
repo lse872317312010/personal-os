@@ -48,6 +48,7 @@ def parser():
     attempts.add_argument("ref")
     outcome = sub.add_parser("outcome", help="Look up current task and receipt by original submit key")
     outcome.add_argument("--key", required=True)
+    outcome.add_argument("--admission-key", help="also check a past resume-one grant without claiming")
     outcome.add_argument("--recorded-cases", action="store_true",
                          help="include the two saved case summaries of a completed verification")
     attempts.add_argument("--limit", type=int, default=50)
@@ -204,7 +205,7 @@ def dispatch(reg, a):
             return jobs.control_status(reg, a.ref, a.control_key)
         return jobs.get(reg, a.ref)
     if cmd == "outcome":
-        return jobs.outcome(reg, a.key, recorded_cases=a.recorded_cases)
+        return jobs.outcome(reg, a.key, recorded_cases=a.recorded_cases, admission_key=a.admission_key)
     if cmd == "node" and a.action == "status":
         return node.status(reg, key=a.key)
     require(not a.read_only, "read-only request", 4)

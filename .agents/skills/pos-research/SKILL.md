@@ -27,6 +27,8 @@ description: Discover project capabilities, check evidence before research, and 
 
 刚从快照恢复且只获准续办一张单时，不执行整队 `node resume`。按[单次续办条件](../../../docs/LOCAL_RECOVERY.md#仅续办一个断点)核对唯一目录、原提交键、回执、暂停来源和所有旧进程。前提都满足且所有者明确授权时，才可用 `node resume-one` 在前台续办指定断点。普通暂停、无断点或结果未知时保持现状。
 
+该次续办回复丢失时，用 `./pos --read-only outcome --key "$SUBMIT_KEY" --admission-key "$ONE_KEY"` 核对原许可的单号、快照摘要和 admitted_attempt。attempt 和 receipt 属于最近尝试。缺少匹配记录时单查工作单，保留许可未知，不重发续办。
+
 若运行期间也须在内存或磁盘低于预留、供电不满足条件时让出资源，在本次 worker 上加 `--pause-on-pressure`，沿用节点现有门槛。核对进程退出与尝试中的 pause_reasons。未获恢复指令时保留暂停。
 
 相同实验内容可有不同执行回执。需要匹配指定的历史运行时，按[复核手册](../../../ecosystem/README.md)用 `--ref REF --receipt RID` 同时核对。只有获准的本地 Git 副本时，用 `python3 -B pos --read-only reuse --from-git DIR --commit SHA --ref REF --receipt RID` 前台复核。此操作不登记资产或回执。仅在明确要求排队且本机索引已有已验证波形、来源和原回执时，用 `./pos submit REF --receipt RID --key KEY` 并核对 input_receipt。回执缺失或冲突时说明缺口，不换用其他执行或重新仿真补发。
