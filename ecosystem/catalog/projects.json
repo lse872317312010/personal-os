@@ -187,13 +187,13 @@
     "schema": "pos.project/1",
     "id": "QuantOs",
     "category": "自研研究",
-    "role": "金融证据与假设核验。L2 限合成成本报告，无交易授权",
+    "role": "金融证据与假设核验。L3 限本机合成回放及对账，无交易授权",
     "repository": "https://github.com/lse872317312010/QuantOs",
     "version": "09521714f704bf2ef53213666161b93814848081",
     "entry": "https://github.com/lse872317312010/QuantOs/blob/09521714f704bf2ef53213666161b93814848081/README.md",
     "authority": "https://github.com/lse872317312010/QuantOs/tree/main",
     "dependencies": [],
-    "level": "L2"
+    "level": "L3"
   },
   {
     "schema": "pos.project/1",

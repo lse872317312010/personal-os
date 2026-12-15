@@ -49,7 +49,11 @@ class Discovery(Local):
             return dispatch(self.reg, parser().parse_args(["discover", "--query", "QuantOs",
                                                            "--limit", "1", "--offset", str(offset)]))
         pages = [query(i) for i in range(3)]
-        self.assertEqual([p["more"] for p in pages], [["capabilities", "assets"], ["assets"], []])
+        available = self.cli("capabilities", "--query", "QuantOs")
+        for i, page in enumerate(pages):
+            self.assertEqual(page["capabilities"], available[i:i+1])
+            self.assertEqual("capabilities" in page["more"], i + 1 < len(available))
+            self.assertEqual("assets" in page["more"], i < 2)
         self.assertEqual(pages[1]["projects"], [])
         self.assertEqual([p["assets"][0]["id"] for p in pages], ["test-0", "test-1", "test-2"])
 

@@ -7,7 +7,7 @@
 | personal-os | 公共治理与索引。原策略应用保留本地业务、协议、导出与授权。初查 main 为 ee89d99，开放草稿 #106 等待 Redmi，未纳入 |
 | open-engineering-agent-lab | 以 0fa22bb 的 PMSM 模型和示例运行分段仿真，外部适配器核对固定输入及结果。41 个开放 PR 仅盘点标题和状态，研究分支不视为主线能力 |
 | embedded-project-pipeline | 原生 Python CLI 的示例评估与审核结果可登记。客户行动独立确认 |
-| QuantOs | [原生回放与 POS 对账](QUANTOS.md)达 L2，限公开合成日线。专业账本、事前预测、风险与市场验证归原项目。开放 #62 另验 |
+| QuantOs | [前台回放与回执](QUANTOS.md)达限定 L3，仅本机公开合成日线。专业账本、事前预测、风险与市场验证归原项目。开放 #62 另验 |
 | android-pocket-nas | [成片回读](MEDIA_ARCHIVE.md)达限定 L2。用本地目录验证超时核对与取回。双手机、实际网络和授权同步待验 |
 | android-automation | [预发布包和框架回执](ANDROID_FRAMEWORK.md)达限定 L2。Redmi 和真机执行回执未验，不能推定为在线节点 |
 | March7thAssistant、PetitMeow、WeChat-AI-AutoReply、animeko | 应用或适配器 Fork。上游许可与本地变更分开核对。首项 #1 仍开放，不能推定移动端可用。无消息或设备权限 |

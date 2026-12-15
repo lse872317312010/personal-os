@@ -141,8 +141,10 @@ class Registry(Catalog):
                     id TEXT PRIMARY KEY, spec BLOB NOT NULL, state TEXT NOT NULL,
                     attempt INTEGER DEFAULT 0, checkpoint TEXT, receipt TEXT,
                     updated TEXT DEFAULT CURRENT_TIMESTAMP);
-                PRAGMA user_version=1;
             """)
+            # Reassigning even the same value changes the file header on every replay.
+            if version == 0:
+                self.db.execute("PRAGMA user_version=1")
 
     def transaction(self, key, request, action):
         require(isinstance(key, str) and key.strip() and len(key) <= 128, "invalid key")

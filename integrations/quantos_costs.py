@@ -145,6 +145,12 @@ def projection(raw, report):
                 settings=report["settings"], metadata=META, check=reconcile(raw, report))
 
 
+def candidate(reg, data):
+    return reg._projection("quantos.costs", PROJECT, "experiment",
+                           "合成回放成本与逐笔对账 " + data["check"]["status"],
+                           REV + ":" + CSV, CONDITIONS, [], data)
+
+
 def register(reg, raw, report, key):
     require(reg.projects[PROJECT]["version"] == REV and reg.projects[PROJECT]["level"] in ("L2", "L3"),
             "unregistered QuantOs version", 4)
@@ -153,9 +159,7 @@ def register(reg, raw, report, key):
     status = check["status"]
 
     def insert():
-        ref = reg._projection("quantos.costs", PROJECT, "experiment",
-                              "合成回放成本与逐笔对账 " + status, REV + ":" + CSV,
-                              CONDITIONS, [], data)
+        ref = candidate(reg, data)
         ok = status == "complete"
         receipt = dict(schema="pos.receipt/1", id="costs-" + digest(encode(key)),
                        capability="quantos.costs", node="local", version=REV, attempt=1,

@@ -1,0 +1,158 @@
+"""One explicit submission to the reviewed local CLI. A replay must never run it again."""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from ecosystem import node
+from ecosystem.core import Error, Registry, decode, digest, encode
+from ecosystem.tests.test_registry import Local
+from integrations import quantos_call as calls
+from integrations.quantos_costs import review
+
+
+@unittest.skipUnless(os.getenv("QUANTOS_ROOT"), "requires reviewed QuantOs and Backtrader")
+class Call(Local):
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.out = self.folder / "costs.json"
+        self.root = Path(os.environ["QUANTOS_ROOT"])
+
+    def submit(self, key="test", profile="standard", out=None):
+        return calls.run(self.reg, key, self.root, profile, out or self.out)
+
+    def test_cli_replay_and_receipt_by_key_without_original_tree(self):
+        def cli(*args):
+            p = subprocess.run([sys.executable, "integrations/quantos_call.py", *args, "--key", "test"],
+                               env={**os.environ, "POS_HOME": str(self.home)}, capture_output=True,
+                               timeout=60, check=True)
+            return decode(p.stdout)["data"]
+
+        result = cli("run", "--quantos", self.root, "--profile", "standard", "--output", self.out)
+        self.assertEqual((result["execution"], result["native_exit"]), ("completed", 0))
+        receipt = self.reg.get("receipt", result["receipt"])
+        self.assertEqual(receipt["verification"], "pending")
+        self.assertEqual(receipt["artifacts"], [result["asset"]])
+        report = self.out.read_bytes()
+        self.assertEqual(result["report_sha256"], digest(encode(decode(report))))
+        self.assertEqual(result["verification"], "pending")
+        index = self.home / "registry.db"
+        before = index.read_bytes()
+        self.assertNotIn(b'"equity"', before)
+        self.assertNotIn(str(self.out).encode(), before)
+        self.assertEqual(result, cli("status"))
+        self.assertEqual(result, cli("run", "--quantos", self.folder / "absent", "--profile",
+                                     "standard", "--output", self.out))
+        self.assertEqual(self.out.read_bytes(), report)
+        self.assertEqual(index.read_bytes(), before)
+        with self.assertRaises(Error):
+            self.submit(profile="insufficient-cash")
+        with self.assertRaises(Error):
+            self.submit(out=self.folder / "other.json")
+        self.out.unlink()
+        with patch.object(calls, "launch", side_effect=AssertionError("replayed")):
+            self.assertEqual(self.submit(), result)
+        self.assertFalse(self.out.exists())
+        with self.reg.db:
+            self.reg.db.execute("UPDATE records SET digest='bad' WHERE kind='receipt'")
+        with self.assertRaises(Error):
+            calls.status(self.reg, "test")
+
+    def test_native_failure_scenarios_are_durable_candidates(self):
+        for profile, name in (("fee-limit", "partial"), ("insufficient-cash", "failed")):
+            out = self.folder / (name + ".json")
+            result = self.submit(profile, profile, out)
+            self.assertEqual((result["execution"], result["native_exit"]), ("failed", 1))
+            self.assertEqual(result["check"]["status"], name)
+            self.assertEqual(self.reg.get("asset", result["asset"])["verification"], "candidate")
+            raw = calls.archive.blob(self.root, calls.REV, calls.CSV, 10)
+            self.assertEqual(result["check"], review(self.reg, result["asset"], raw,
+                                                     decode(out.read_bytes())))
+            self.assertEqual(calls.status(self.reg, profile), result)
+
+    def test_no_dispatch_on_denial_or_unreviewed_input(self):
+        with patch.object(calls, "launch", side_effect=AssertionError("unexpected invocation")):
+            with self.assertRaises(Error):
+                self.submit(out=self.home / "output.json")
+            with patch.object(calls, "SOURCE", "0" * 64), self.assertRaisesRegex(Error, "source"):
+                self.submit()
+            node.control(self.reg, "pause", "hold")
+            with self.assertRaisesRegex(Error, "admission"):
+                self.submit()
+            node.control(self.reg, "resume", "release")
+            self.out.write_bytes(b"already there")
+            with self.assertRaisesRegex(Error, "exists"):
+                self.submit()
+            self.assertIsNone(calls.reserved(self.reg, "test"))
+            self.assertEqual(self.out.read_bytes(), b"already there")
+
+    def test_loss_before_receipt_never_reruns_or_adopts_the_existing_report(self):
+        def interrupt(reg, key, call, code, data, error):
+            self.assertEqual(code, 0)
+            self.assertIsNone(error)
+            raise InterruptedError()
+
+        with patch.object(calls, "finish", interrupt), self.assertRaises(InterruptedError):
+            self.submit()
+        self.assertTrue(self.out.is_file())
+        reopened = Registry(self.home, readonly=True)
+        try:
+            pending = calls.status(reopened, "test")
+        finally:
+            reopened.db.close()
+        self.assertEqual(pending["execution"], "unknown")
+        self.assertIsNone(pending["receipt"])
+        with patch.object(calls, "launch", side_effect=AssertionError("no retries")):
+            self.assertEqual(self.submit(), pending)
+        self.assertFalse(self.reg.status()["records"])
+
+    def test_publication_race_and_timeout_do_not_produce_a_candidate(self):
+        native = calls.launch
+
+        def race(stage, profile):
+            # A different writer can make progress while the external tool is running.
+            other = Registry(self.home, timeout=1)
+            try:
+                other.transaction("unrelated", [], lambda: True)
+                inflight = calls.status(other, "test")
+                self.assertEqual(inflight["execution"], "unknown")
+            finally:
+                other.db.close()
+            self.out.write_bytes(b"late file")
+            return native(stage, profile)
+
+        with patch.object(calls, "launch", race):
+            collision = self.submit()
+        self.assertEqual(self.out.read_bytes(), b"late file")
+        self.assertEqual(collision["native_exit"], 0)
+        with patch.object(calls, "launch", side_effect=subprocess.TimeoutExpired([], 35)):
+            timeout = self.submit("slow", out=self.folder / "slow.json")
+        self.assertIsNone(timeout["native_exit"])
+        for result in (collision, timeout):
+            self.assertIsNone(result["asset"])
+            self.assertEqual(result["execution"], "unknown")
+            self.assertTrue(self.reg.get("receipt", result["receipt"])["failure"])
+        self.assertFalse(self.reg.find("asset", "", 10, 0))
+
+    def test_wrong_exit_or_profile_is_not_a_success(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            raw = calls.prepare(self.root, stage)
+            self.assertEqual(calls.launch(stage, "standard"), 0)
+            for code, profile in ((1, "standard"), (2, "standard"), (0, "fee-limit")):
+                with patch.object(calls, "launch", return_value=code):
+                    actual, data, error = calls.execute(stage, raw, profile, self.out)
+                self.assertEqual(actual, code)
+                self.assertIsNone(data)
+                self.assertTrue(error)
+                self.assertFalse(self.out.exists())
+            (stage / "costs.json").write_bytes(encode({"status": "complete"}))
+            with patch.object(calls, "launch", return_value=0):
+                self.assertIsNone(calls.execute(stage, raw, "standard", self.out)[1])
+            self.assertFalse(self.out.exists())
