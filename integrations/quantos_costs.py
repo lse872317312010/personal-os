@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ecosystem import archive
 from ecosystem.cli import Parser, respond
-from ecosystem.core import Registry, decode, digest, directory, encode, require
+from ecosystem.core import Registry, content_version, decode, digest, directory, encode, require
 
 PROJECT = "QuantOs"
 NATIVE_SCHEMA = "quantos.costs.v1"
@@ -190,7 +190,10 @@ def review(reg, ref, raw, report):
 
 def explain(reg, ref, raw, report):
     """Attribute the benchmark minus strategy gap on the reviewed demo's fixed fill paths."""
-    check = review(reg, ref, raw, report)
+    return _explanation(ref, raw, report, review(reg, ref, raw, report))
+
+
+def _explanation(ref, raw, report, check):
     require(check["status"] == "complete", "explanation requires three complete scenarios", 4)
     opens = [Decimal(row["open"]) for row in csv.DictReader(io.StringIO(raw.decode()))]
 
@@ -236,6 +239,36 @@ def explain(reg, ref, raw, report):
                 engine_authenticated=check["engine_authenticated"])
 
 
+def report_bytes(path):
+    require(not path.is_symlink() and path.is_file(), "expected a regular demo report", 4)
+    with path.open("rb") as stream:
+        wire = stream.read(128_001)
+    require(0 < len(wire) <= 128_000, "invalid report size", 4)
+    return wire
+
+
+def recheck_file(ref, raw, report):
+    """Reconcile a supplied ledger against its full content reference without reading history."""
+    verified = projection(raw, report)
+    source = REV + ":" + CSV
+
+    def reference(sha):
+        return "quantos.costs@" + content_version(PROJECT, source, CONDITIONS, [], sha)
+
+    # Current references bind the projection. Early references bind the native report.
+    schemas = {reference(digest(encode(verified))): verified["schema"],
+               reference(verified["report_sha256"]): NATIVE_SCHEMA}
+    require(ref in schemas, "report version mismatch", 4)
+    check = verified["check"]
+    detail = _explanation(ref, raw, report, check) if check["status"] == "complete" else None
+    return dict(schema="pos.cost-recheck/1", scope=check["scope"], matched_ref=ref,
+                matched_schema=schemas[ref],
+                source=source, canonical_report_sha256=verified["report_sha256"], check=check,
+                explanation=detail, index_checked=False, submission_verified=False,
+                receipt_verified=False, original_bytes_verified=False, file_origin_authenticated=False,
+                engine_authenticated=check["engine_authenticated"])
+
+
 def main():
     parser = Parser(description=__doc__)
     parser.add_argument("--quantos", type=Path, required=True)
@@ -243,12 +276,14 @@ def main():
     save = sub.add_parser("register")
     save.add_argument("report", type=Path)
     save.add_argument("--key", required=True)
-    for name in ("review", "explain"):
+    for name in ("review", "explain", "recheck-file"):
         read = sub.add_parser(name)
         read.add_argument("ref")
         read.add_argument("report", type=Path)
     args = parser.parse_args()
     raw = archive.blob(args.quantos, REV, CSV, 10)
+    if args.command == "recheck-file":
+        return recheck_file(args.ref, raw, decode(report_bytes(args.report)))
     require(args.report.is_file() and args.report.stat().st_size <= 128_000,
             "expected single demo report")
     report = decode(args.report.read_bytes())

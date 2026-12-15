@@ -29,7 +29,7 @@
 ./pos --read-only payload "$REF"
 ```
 
-核对资产的 source、正文格式和参数。现行摘要 `pos.costs/1` 包含 settings、metadata、report_sha256 和 check。来源一致且仍有原报告时，优先执行下方的 review。只有摘要时明确说明无法复核逐笔账本。不要用其他报告替换旧引用。
+核对资产的 source、正文格式和参数。现行摘要 `pos.costs/1` 包含 settings、metadata、report_sha256 和 check。来源一致且仍有原报告时，优先执行下方的 review。缺原索引时可在具备材料的前提下[只核对报告与原引用](#只有报告和原引用)。只有摘要时明确说明无法复核逐笔账本。不要用其他报告替换旧引用。
 
 首次试验使用 QuantOs 的 09521714f704bf2ef53213666161b93814848081 和其原生[单标的回放说明](https://github.com/lse872317312010/QuantOs/blob/09521714f704bf2ef53213666161b93814848081/docs/research/013-backtrader.md)。只需所选项目，无需拉取全部仓库。QUANTOS 是该固定检出的路径，QPY 是独立 Python 3.12 解释器的绝对路径，安装 Backtrader 1.9.78.123（GPL-3.0-or-later）。OUT 指向已有、受限的本地试验目录，报告名每次换新。原始报告由专业项目的操作者管理。以下为 Bash 示例。
 
@@ -55,6 +55,20 @@ REF、RID 分别取自登记返回的 asset、receipt。登记成功表示保存
 review 从固定 Git 对象取合成 CSV，按另行提供的报告逐笔核对后对照已存版本，无需回测引擎。若本机早期开发索引中已有 `quantos.costs.v1` 原生演示报告，使用同一命令复核。此时比对两份报告的完整规范化内容。仅空白和键顺序有别时可通过，数字类型改变也会导致版本不符。复核只返回本次对账摘要，不改写旧记录、不补发回执，也不认证原执行来源。
 
 复核时保留首次生成的文件。以 0952171 的标准示例为例，省略资金参数时 cash 为整数 10000，显式写 `--cash 10000` 会产生浮点数 10000.0。两份报告的计算结果相等，[版本核对](ACCEPTANCE.md#独立运行-quantos-和公共核心)仍会区分它们。若需比较另一次实验，保留各自的原报告、键和引用。
+
+## 只有报告和原引用
+
+换到空的云工作区后，如果手头有获准读取的 QuantOs 原生合成报告 REPORT，以及单独保留的完整资产引用 REF（`quantos.costs@` 后跟 64 位版本），可以离线对账。QUANTOS 指向本地 Git 仓库，必须有上文固定提交中的合成 CSV 对象。命令只需 Git 和 Python 3.10+ 标准库。
+
+```sh
+python3 -B -S integrations/quantos_costs.py --quantos "$QUANTOS" recheck-file "$REF" "$REPORT"
+```
+
+只读命令核对信号、次日开盘成交、余额、权益、费用、回撤与失败原因，再把报告与完整引用对应。只接受不超过 128,000 字节的普通文件，不接受符号链接。缺少来源或引用不匹配时停止。不加载 POS 索引、原生回测代码或 Backtrader，也不补建历史。
+
+* 成功时查看 `pos.cost-recheck/1` 的 matched_ref、matched_schema、source 和 check。引用可对应现行摘要 `pos.costs/1` 或早期完整报告 `quantos.costs.v1`。canonical_report_sha256 是规范化 JSON 的摘要，重新排版可匹配，数值类型仍须一致。
+* 退出 0 表示文件核对成功。check.status 为 complete 时，explanation 给出下节的成本拆分。partial 和 failed 保留失败，explanation 为 null。
+* 索引、提交、回执、原始字节和引擎来源都未认证。不要从待验文件自行生成“原引用”。需要查执行状态时回到原索引，按[原键查询](#按键发起和找回一次回放)。此命令不会改变 unknown。
 
 ## 从已有报告解释期末差距
 

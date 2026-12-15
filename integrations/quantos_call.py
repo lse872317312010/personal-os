@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ecosystem import archive, node
 from ecosystem.cli import Parser, respond
 from ecosystem.core import Error, Registry, decode, digest, directory, encode, require
-from integrations.quantos_costs import CSV, INPUT, PROJECT, REV, candidate, projection
+from integrations.quantos_costs import CSV, INPUT, PROJECT, REV, candidate, projection, report_bytes
 
 PROFILES = {"standard": (5, 10000, "complete"), "fee-limit": (600, 10000, "partial"),
             "insufficient-cash": (5, 1, "failed")}
@@ -49,14 +49,6 @@ def launch(stage, profile):
                           stderr=subprocess.DEVNULL, timeout=35).returncode
 
 
-def _report_bytes(path):
-    require(not path.is_symlink() and path.is_file(), "expected a regular demo report", 4)
-    with path.open("rb") as stream:
-        wire = stream.read(128_001)
-    require(0 < len(wire) <= 128_000, "invalid report size", 4)
-    return wire
-
-
 def execute(stage, raw, profile, destination, *, before_publish):
     code = None
     try:
@@ -64,7 +56,7 @@ def execute(stage, raw, profile, destination, *, before_publish):
         if code not in (0, 1):
             return code, None, "native invocation failed"
         report = stage / "costs.json"
-        wire = _report_bytes(report)
+        wire = report_bytes(report)
         data = projection(raw, decode(wire))
         status = PROFILES[profile][2]
         require(data["check"]["status"] == status and code == int(status != "complete"),
@@ -166,7 +158,7 @@ def inspect_report(reg, key, root, output):
             if exc.code == 3:
                 raise Error("no pre-publication check for this call", 3) from exc
             raise
-    wire = _report_bytes(destination)
+    wire = report_bytes(destination)
     fingerprint = digest(wire)
     require(checked["file_sha256"] == fingerprint, "report bytes changed", 4)
     data = projection(archive.blob(root, REV, CSV, 10), decode(wire))
