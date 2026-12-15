@@ -30,6 +30,15 @@ def parser():
     run_worker = sub.add_parser("worker")
     run_worker.add_argument("--max-steps", type=int, choices=(1, 2), default=2)
     recover = sub.add_parser("recover", help="Mark expired local attempts unknown without retrying")
+    snapshots = sub.add_parser("snapshot", help="Owner-only local index backups and held restores")
+    options = snapshots.add_subparsers(dest="action", required=True)
+    for action in ("save", "check", "restore"):
+        operation = options.add_parser(action)
+        operation.add_argument("folder", type=Path)
+        if action != "save":
+            operation.add_argument("--sha256", required=True, help="Digest returned by snapshot save")
+        if action == "restore":
+            operation.add_argument("--to", required=True, type=Path, help="A new local POS_HOME")
     attempts = sub.add_parser("attempts")
     attempts.add_argument("ref")
     attempts.add_argument("--limit", type=int, default=50)
@@ -165,6 +174,9 @@ def dispatch(reg, a):
 def execute():
     a = parser().parse_args()
     require(1 <= a.timeout <= 300, "timeout must be 1..300 seconds")
+    if a.cmd == "snapshot":
+        from . import snapshot
+        return snapshot.execute(a)
     if a.cmd == "reuse" and a.from_git is not None:
         return handoff.from_git(a.from_git, a.commit, a.ref, a.query, a.timeout, list_only=a.list,
                                 receipt_id=a.receipt)
