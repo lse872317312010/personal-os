@@ -31,6 +31,8 @@ def parser():
     run_worker = sub.add_parser("worker")
     run_worker.add_argument("--max-steps", type=int, choices=(1, 2), default=2)
     run_worker.add_argument("--expect", help="claim only if this ID is still next on this node")
+    run_worker.add_argument("--pause-on-pressure", action="store_true",
+                            help="pause this attempt if configured resource reserves no longer hold")
     recover = sub.add_parser("recover", help="Mark expired local attempts unknown without retrying")
     snapshots = sub.add_parser("snapshot", help="Owner-only local index backups and held restores")
     options = snapshots.add_subparsers(dest="action", required=True)
@@ -181,7 +183,8 @@ def dispatch(reg, a):
     if cmd == "control":
         return jobs.control(reg, a.ref, a.action, a.key)
     if cmd == "worker":
-        return jobs.work(reg, a.max_steps, expect=a.expect, one_shot=True)
+        return jobs.work(reg, a.max_steps, expect=a.expect, one_shot=True,
+                         pause_on_pressure=a.pause_on_pressure)
     if cmd == "recover":
         return jobs.recover(reg, a.key)
     raise Error("unsupported operation")

@@ -53,6 +53,20 @@ def _limits(limits, sample):
     return blocked
 
 
+def resource_reasons(reg, limits=None, sample=None):
+    """Physical reserves only. A running worker must not count against itself."""
+    if limits is None:
+        limits = policy(reg)["limits"]
+    if limits["reserve_disk_mib"] or limits["reserve_memory_mib"] or limits["require_ac"]:
+        return _limits(limits, sample if sample is not None else resources.observe(reg.home))
+    return []
+
+
+def pressure_sample(reg):
+    """Confirm a low reading outside the write transaction, before checking current policy."""
+    return resources.observe(reg.home) if resource_reasons(reg) else None
+
+
 def blocked(reg, current, active, sample=None, workers=None):
     reasons = ["owner_paused"] if current["paused"] else []
     limits = current["limits"]
@@ -62,8 +76,7 @@ def blocked(reg, current, active, sample=None, workers=None):
     occupied = set(active) | {w["attempt"] for w in workers if w["present"] is not False}
     if len(occupied) >= limits["max_workers"]:
         reasons.append("worker_limit")
-    if limits["reserve_disk_mib"] or limits["reserve_memory_mib"] or limits["require_ac"]:
-        reasons.extend(_limits(limits, sample if sample is not None else resources.observe(reg.home)))
+    reasons.extend(resource_reasons(reg, limits, sample))
     return reasons
 
 

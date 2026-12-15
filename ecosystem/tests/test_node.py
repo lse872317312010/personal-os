@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ecosystem import jobs, node, resources, snapshot
+from ecosystem import jobs, node, resources, snapshot, verification
 from ecosystem.core import Error, Registry
 from ecosystem.study import study
 from ecosystem.tests.test_registry import Local
@@ -225,6 +225,84 @@ class NodeWork(Local):
         node.control(self.reg, "configure", "two", dict(max_workers=2))
         self.assertIsNotNone(jobs.claim(self.reg))
         self.assertIsNone(jobs.claim(self.reg))
+
+    def test_pressure_pauses_after_checkpoint_and_only_explicit_resume_continues(self):
+        job = self.submit("first")
+        verify = verification.verify_case
+
+        def lose_power(*args):
+            answer = verify(*args)
+            node.control(self.reg, "configure", "on-ac", {"require_ac": True})
+            return answer
+
+        with patch.object(resources, "observe", return_value={"ac_power": None}), \
+                patch.object(verification, "verify_case", side_effect=lose_power) as engine:
+            row = jobs.work(self.reg, expect=job, pause_on_pressure=True)
+            self.assertEqual(engine.call_count, 1)
+        self.assertEqual((row["state"], row["progress"]["completed"]), ("paused", 1))
+        first = jobs.outcome(self.reg, "first")
+        self.assertIsNone(first["receipt"])
+        self.assertEqual(first["attempt"]["pause_reasons"], ["power_unknown"])
+        node.control(self.reg, "configure", "release", {"require_ac": False})
+        self.assertEqual(jobs.work(self.reg)["state"], "idle")
+        jobs.control(self.reg, job, "resume", "again")
+        done = self.cli("worker", "--expect", job, "--pause-on-pressure")
+        self.assertEqual((done["state"], done["progress"]["reused"]), ("completed", 1))
+        history = self.cli("attempts", job)
+        self.assertEqual(history[0]["pause_reasons"], ["power_unknown"])
+        self.assertTrue(all(row["pause_on_pressure"] for row in history))
+        self.assertNotIn("pause_reasons", history[1])
+
+    def test_guard_rechecks_before_payload_and_respects_recovery(self):
+        job = self.submit("early")
+        node.control(self.reg, "configure", "reserve", {"reserve_memory_mib": 15})
+        enough, unknown = {"memory_available_bytes": 20 * resources.MIB}, {"memory_available_bytes": None}
+        with patch.object(resources, "observe", side_effect=[enough, enough, unknown, unknown]), \
+                patch.object(self.reg, "payload", side_effect=AssertionError("unexpected read")):
+            result = jobs.work(self.reg, pause_on_pressure=True)
+        self.assertEqual((result["state"], result["progress"]["completed"]), ("paused", 0))
+        self.assertEqual(jobs.history(self.reg, job, 1, 0)[0]["pause_reasons"], ["memory_unknown"])
+        jobs.control(self.reg, job, "resume", "continue")
+        # A transient low value not confirmed under the write lock need not pause.
+        with patch.object(resources, "observe", side_effect=[enough, enough, unknown, enough,
+                                                             enough, enough]):
+            self.assertEqual(jobs.work(self.reg, pause_on_pressure=True)["state"], "completed")
+
+    def test_cancel_during_pressure_observation_has_priority(self):
+        job = self.submit("cancel")
+        other = Registry(self.home, timeout=0)
+        self.addCleanup(other.db.close)
+        node.control(self.reg, "configure", "reserve", {"reserve_disk_mib": 1})
+        observed = 0
+
+        def observe(_):
+            nonlocal observed
+            if jobs.get(other, job)["state"] == "queued":
+                return {"disk_free_bytes": 2 * resources.MIB}
+            observed += 1
+            if observed == 2:
+                jobs.control(other, job, "cancel", "cancel-now")
+            return {"disk_free_bytes": 0}
+
+        with patch.object(resources, "observe", side_effect=observe):
+            self.assertEqual(jobs.work(self.reg, pause_on_pressure=True)["state"], "cancelled")
+        self.assertNotIn("pause_reasons", jobs.history(self.reg, job, 1, 0)[0])
+
+    def test_default_remains_admission_only_and_flag_is_per_attempt(self):
+        job = self.submit("first")
+        self.submit("next")
+        original = verification.verify_case
+
+        def changed(*args):
+            node.control(self.reg, "configure", "raise", {"reserve_memory_mib": 32})
+            return original(*args)
+
+        with patch.object(resources, "observe", return_value={"memory_available_bytes": 0}), \
+                patch.object(verification, "verify_case", side_effect=changed):
+            result = jobs.work(self.reg, expect=job)
+            self.assertEqual(result["state"], "completed")
+            self.assertNotIn("pause_on_pressure", jobs.history(self.reg, job, 1, 0)[0])
+            self.assertEqual(jobs.work(self.reg)["state"], "idle")
 
     @unittest.skipIf(resources.psutil is None, "psutil needed for process measurements")
     def test_lost_writer_keeps_its_slot_until_exit_even_after_reconcile_or_restore(self):

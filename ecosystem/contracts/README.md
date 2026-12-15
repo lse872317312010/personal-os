@@ -14,6 +14,8 @@ JSON Schema 2020-12，UTF-8。字段集合及枚举以本目录机器契约为�
 
 本机操作记录沿用既有 records 表。work.start 绑定任务代次、输入、预算、进程与验证器版本。work.step 保存完成一组的摘要和时间。work.end 记录尝试停止原因或结果引用，完成和失败回执与结束状态在同一事务写入。暂停和取消结束当前尝试，不颁发专业通过回执。旧记录没有过程数据时保留未知值。任何进程号只供诊断，不可用作远程控制授权。
 
+对启用[运行中资源复查](../README.md#领取后资源不足时暂停)的单次尝试，work.start 增记 pause_on_pressure 为 true。因资源不足暂停时 work.end 另记 pause_reasons 列表，沿用节点的内存、磁盘或供电原因码。attempts 和 outcome 中对应的尝试可查这两个可选字段。状态、请求键与检查点格式不变。恢复是否再次启用取决于新尝试。
+
 [pos.outcome/1](../jobs.py) 以原工作单提交键只读查询。单一数据库读事务关联 submission、task、attempt 和 receipt。提交凭证保留原 ID 与输入，不随状态变化。工作单可选的 input_receipt 指明原始仿真执行，同时进入提交凭证、请求指纹和检查点。省略时保留原格式和按内容核验的语义。attempt 和 receipt 允许 null。当前任务可能已重新排队或被取消，回执仍只描述对应尝试。旧版缺过程日志时不补造检查点。
 
 [pos.node-plan/1](../scheduling.py) 在本机索引上只读预览。blocked_by 为节点拒绝条件，candidates 分页列出等待中的工作单及每项的首个阻塞原因。selected 是整个队列在当次观测下的首个可领取 ID，也可为 null。范围为本机 Pinned 的 pulse.verify，未签发租约或执行授权。
