@@ -34,9 +34,9 @@ class Archive(Local):
         self.report = self.reports / "episode.srt.verify.json"
         self.deadline = time.monotonic() + 30
 
-    def save(self, key="copy1"):
+    def save(self, key="copy1", *, reported_names=False):
         return media.register(self.reg, self.timeline, self.render, self.restore, self.reports,
-                              key, self.deadline)
+                              key, self.deadline, reported_names=reported_names)
 
     def status(self, key, *, home=None, code=0):
         command = [sys.executable, "integrations/media_archive.py", "status", "--key", key]
@@ -147,6 +147,54 @@ class Archive(Local):
         self.assertNotEqual(original["asset"], updated["asset"])
         self.assertEqual(original["export"], updated["export"])
         self.assertEqual(len(self.reg.find("asset", "", 10, 0)), 3)
+
+    def test_each_numbered_copy_uses_its_own_report_and_no_fallback(self):
+        original = self.save()
+        names = ["episode (2).mp4", "episode (13).srt"]
+        for index, (name, dest) in enumerate(zip(media.FILES, names, strict=True)):
+            (self.restore / dest).write_bytes((self.restore / name).read_bytes())
+            path = self.reports / (name + ".verify.json")
+            path.write_bytes(encode(dict(decode(path.read_bytes()), name=dest,
+                                         attempt=str(index + 2) * 32)))
+        with self.assertRaisesRegex(Error, "--reported-names"):
+            self.save("revision")
+        with self.assertRaises(Error):
+            self.save(reported_names=True)
+        revised = self.save("revision", reported_names=True)
+        self.assertEqual(revised, self.save("revision", reported_names=True))
+        self.assertEqual(revised["export"], original["export"])
+        self.assertNotEqual(revised["asset"], original["asset"])
+        self.assertEqual([r["name"] for r in media.status(self.reg, "revision")["reports"]], names)
+        with self.assertRaisesRegex(Error, "--reported-names"):
+            media.review(self.reg, revised["asset"], self.restore, self.deadline)
+        checked = media.review(self.reg, revised["asset"], self.restore, self.deadline,
+                               reported_names=True)
+        self.assertEqual([f["name"] for f in checked["files"]], names)
+        subtitle = self.restore / names[1]
+        subtitle.write_bytes(subtitle.read_bytes()[:-1] + b"!")
+        with self.assertRaisesRegex(Error, "different export"):
+            media.review(self.reg, revised["asset"], self.restore, self.deadline, reported_names=True)
+        subtitle.rename(self.restore / "episode (14).srt")
+        with self.assertRaises(FileNotFoundError):
+            self.save("missing", reported_names=True)
+        self.assertTrue(media.review(self.reg, original["asset"], self.restore,
+                                     self.deadline)["bytes_match"])
+
+    def test_reject_unrelated_or_aliased_copy_before_registration(self):
+        doc = decode(self.report.read_bytes())
+        for name in ("episode (0).srt", "episode (02).srt", "episode (２).srt",
+                     "episode (2).mp4", "episode.srt (2)", "episode (2) (3).srt",
+                     "../episode (2).srt", "edition/episode (2).srt",
+                     "episode (" + "9" * 255 + ").srt", "episode (2).srt" + "\n", 2):
+            self.report.write_bytes(encode(dict(doc, name=name)))
+            with self.subTest(name=name), self.assertRaisesRegex(Error, "filename"):
+                self.save(reported_names=True)
+        name = "episode (2).srt"
+        self.report.write_bytes(encode(dict(doc, name=name)))
+        os.link(self.render / "episode.srt", self.restore / name)
+        with self.assertRaisesRegex(Error, "distinct"):
+            self.save(reported_names=True)
+        self.assertFalse(self.reg.status()["records"])
 
     def test_reject_alias_bytes_mismatch_and_bad_timeline(self):
         with self.assertRaises(Error):

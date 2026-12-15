@@ -189,7 +189,7 @@
     "environment": "Python 3.10+ 与本地索引，传输和回读由独立项目负责",
     "permissions": "explicit-owner-local-files",
     "resources": "顺序读取指定文件，不读媒体源路径，不接设备或网络",
-    "acceptance": "核对文件名、字节数、完整摘要和不同尝试编号。不认证设备、素材许可或制作质量"
+    "acceptance": "核对文件名、字节数、完整摘要和不同尝试编号。同名修订版的成片和字幕按各自报告核对，见 docs/MEDIA_ARCHIVE.md#同名修订版。不认证设备、素材许可或制作质量"
   },
   {
     "schema": "pos.capability/1",
