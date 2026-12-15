@@ -191,11 +191,14 @@ class Registry(Catalog):
             # A different command may have committed the same key during measurement.
             return self.transaction(key, request, lambda: publish(result))
 
-    def get(self, kind, ref):
-        row = self.db.execute("SELECT * FROM records WHERE kind=? AND ref=?", (kind, ref)).fetchone()
+    def _checked_record(self, kind, ref):
+        row = self.db.execute("SELECT body,digest FROM records WHERE kind=? AND ref=?", (kind, ref)).fetchone()
         require(row is not None, "unknown reference", 3)
         require(digest(row["body"]) == row["digest"], "record digest mismatch", 4)
-        doc = decode(row["body"])
+        return row
+
+    def get(self, kind, ref):
+        doc = decode(self._checked_record(kind, ref)["body"])
         if kind in ("asset", "receipt"):
             validate(kind, doc)
             identity = doc["id"] + ("@" + doc["version"] if kind == "asset" else "")
@@ -274,15 +277,20 @@ class Registry(Catalog):
                    verification=verification)
         return self._asset(doc, payload=data)
 
-    def payload(self, ref):
+    def payload(self, ref, *, recheck=False):
+        """Recheck a previously decoded version without parsing a large trajectory twice."""
         doc = self.get("asset", ref)
         require(doc["location"] == "pos:" + ref, "no local payload", 3)
         expected = content_version(doc["project"], doc["source"], doc["conditions"],
                                    doc["dependencies"], doc["sha256"])
         require(doc["version"] == expected, "content version mismatch", 4)
-        payload = self.get("payload", ref)
+        record = self._checked_record("payload", ref)
+        if recheck and record["digest"] == doc["sha256"]:
+            return None
+        # Retain the original content check even for differently formatted JSON.
+        payload = decode(record["body"])
         require(digest(encode(payload)) == doc["sha256"], "content hash mismatch", 4)
-        return payload
+        return None if recheck else payload
 
     def receipt(self, doc):
         return self._receipt(doc, internal=False)

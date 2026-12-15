@@ -116,6 +116,121 @@ class Recovery(Local):
         self.assertEqual(end["attempt"]["completed"], 2)
         self.assertIn("receipt", end["receipt"]["failure"])
 
+    def test_missing_last_receipt_rejects_a_content_only_pass(self):
+        original = verification.match_report
+
+        def lose_all(*args):
+            result = original(*args)
+            with self.operator.db:
+                self.operator.db.execute("DELETE FROM records WHERE kind='receipt' AND ref=?", (self.original,))
+            return result
+
+        with patch.object(verification, "match_report", lose_all):
+            jobs.work(self.reg, expect=self.job)
+        result = jobs.outcome(self.reg, "task-A")
+        self.assertEqual(result["receipt"]["verification"], "failed")
+        self.assertIn("receipt", result["receipt"]["failure"])
+        self.assertEqual(result["receipt"]["artifacts"], [])
+
+    def test_source_removed_between_steps_stops_before_second_case(self):
+        save = jobs._save
+
+        def withdraw(*args):
+            result = save(*args)
+            (self.home / "private.json").rename(self.home / "retired")
+            return result
+
+        with patch.object(jobs, "_save", withdraw), patch.object(
+                verification, "verify_case", wraps=verification.verify_case) as verify:
+            result = jobs.work(self.reg, expect=self.job)
+        self.assertEqual(verify.call_count, 1)
+        self.assertEqual(result["state"], "failed")
+        self.assertEqual(result["progress"]["completed"], 1)
+        self.assertIn("source", self.reg.get("receipt", result["receipt"])["failure"])
+
+    def test_final_check_preserves_content_semantics_and_counts_against_budget(self):
+        payload = self.reg.payload(self.ref)
+        other = json.dumps(payload, indent=1).encode()
+        with self.operator.db:
+            self.operator.db.execute("UPDATE records SET body=?,digest=? WHERE kind='payload' AND ref=?",
+                                     (other, digest(other), self.ref))
+        self.assertEqual(self.reg.payload(self.ref), payload)
+        self.assertIsNone(self.reg.payload(self.ref, recheck=True))
+
+        clock = jobs.now_ms
+        check = jobs._completion_error
+        later = None
+
+        def slow(reg, row, seen):
+            nonlocal later
+            self.assertTrue(reg.db.in_transaction)
+            self.assertEqual(seen, self.original)
+            with patch.object(reg, "records", side_effect=AssertionError("repeated history scan")):
+                self.assertIsNone(check(reg, row, seen))
+            later = row["lease"]["started_ms"] + 10001  # 10 s budget plus 1 ms, still leased
+
+        with patch.object(jobs, "_completion_error", slow), patch.object(
+                jobs, "now_ms", side_effect=lambda: later or clock()):
+            row = jobs.work(self.reg, expect=self.job)
+        self.assertEqual(self.reg.get("receipt", row["receipt"])["failure"], "verification over budget")
+
+    def test_content_only_task_can_still_use_another_receipt_for_identical_inputs(self):
+        self.model_args.key = "second-execution"
+        again = study(self.reg, self.model_args)
+        self.assertEqual(again["asset"], self.ref)
+        self.assertNotEqual(again["receipt"], self.original)
+        original = verification.match_report
+
+        def withdraw(*args):
+            with self.operator.db:
+                self.operator.db.execute("DELETE FROM records WHERE kind='receipt' AND ref=?", (self.original,))
+            return original(*args)
+
+        with patch.object(verification, "match_report", withdraw):
+            result = jobs.work(self.reg, expect=self.job)
+        self.assertEqual(result["state"], "completed")
+        self.assertNotIn(again["receipt"], self.reg.get("receipt", result["receipt"])["result"])
+
+    def test_last_moment_input_change_blocks_pass_but_preserves_progress(self):
+        check = verification.match_report
+        parent = self.reg.get("asset", self.ref)["dependencies"][0]
+        overlay = self.home / "private.json"
+        saved = overlay.read_bytes()
+        backup = self.reg.db.execute("SELECT * FROM records WHERE kind='payload'").fetchall()
+        for problem in ("source", "damaged frame", "damaged simulation", "missing simulation", "catalog"):
+            def withdraw(*args, problem=problem):
+                result = check(*args)
+                if problem == "source":
+                    overlay.write_bytes(b"[]")
+                elif problem == "catalog":
+                    overlay.write_bytes(b"[")
+                elif problem == "missing simulation":
+                    with self.operator.db:
+                        self.operator.db.execute("DELETE FROM records WHERE kind='payload' AND ref=?", (self.ref,))
+                else:
+                    target = parent if problem == "damaged frame" else self.ref
+                    with self.operator.db:
+                        self.operator.db.execute("UPDATE records SET body=?,digest=? WHERE kind='payload' AND ref=?",
+                                                 (b"{}", digest(b"{}"), target))
+                return result
+
+            with self.subTest(problem=problem):
+                with patch.object(verification, "match_report", withdraw):
+                    job = jobs.work(self.reg, expect=self.job)
+                self.assertEqual(job["state"], "failed")
+                self.assertEqual(job["progress"]["completed"], 2)
+                failure = self.reg.get("receipt", job["receipt"])
+                self.assertEqual(failure["verification"], "failed")
+                self.assertEqual(failure["artifacts"], [])
+            overlay.write_bytes(saved)
+            with self.operator.db:
+                self.operator.db.executemany("INSERT OR REPLACE INTO records VALUES(?,?,?,?,?)", backup)
+            jobs.control(self.reg, self.job, "retry", "repair-" + problem)
+        success = jobs.work(self.reg, expect=self.job)
+        self.assertEqual(success["state"], "completed")
+        self.assertEqual(success["progress"]["reused"], 0)
+        self.assertEqual(len(jobs.history(self.reg, self.job, 20, 0)), 6)
+
     def test_retrieve_by_key_after_both_client_replies_are_lost(self):
         # Discard both stdout streams. A second request has the same work spec.
         for args in (("submit", self.ref, "--priority", "7", "--key", "task-B"), ("worker",)):
