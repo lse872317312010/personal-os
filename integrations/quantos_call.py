@@ -1,4 +1,4 @@
-"""Submit one fixed, local QuantOs demonstration or look up its receipt without running it."""
+"""Submit a fixed local QuantOs demo or inspect its evidence without running it again."""
 import os
 import subprocess
 import sys
@@ -19,6 +19,7 @@ MODULES = ("__init__", "contracts", "interfaces", "time", "decision/__init__", "
            "backtest/cli")
 SOURCE = "19114656e9a287fb82d8a9f82a41216ebad33b1d23ef5ee0344dddc391f5b89f"
 CAP = "quantos.call"
+CHECKED = "quantos.checked"
 
 
 def prepare(root, stage):
@@ -48,30 +49,43 @@ def launch(stage, profile):
                           stderr=subprocess.DEVNULL, timeout=35).returncode
 
 
-def execute(stage, raw, profile, destination):
+def _report_bytes(path):
+    require(not path.is_symlink() and path.is_file(), "expected a regular demo report", 4)
+    with path.open("rb") as stream:
+        wire = stream.read(128_001)
+    require(0 < len(wire) <= 128_000, "invalid report size", 4)
+    return wire
+
+
+def execute(stage, raw, profile, destination, *, before_publish):
     code = None
     try:
         code = launch(stage, profile)
         if code not in (0, 1):
             return code, None, "native invocation failed"
         report = stage / "costs.json"
-        require(not report.is_symlink() and report.is_file() and report.stat().st_size <= 128_000,
-                "expected a new demo report")
-        data = projection(raw, decode(report.read_bytes()))
+        wire = _report_bytes(report)
+        data = projection(raw, decode(wire))
         status = PROFILES[profile][2]
         require(data["check"]["status"] == status and code == int(status != "complete"),
                 "unexpected native outcome")
         # Exclusive publication on the same filesystem. No old output is ever used as evidence.
         with report.open("rb+") as handle:
             os.fsync(handle.fileno())
-        os.link(report, destination)
-        return code, data, None
     except subprocess.TimeoutExpired:
         return None, None, "native timeout"
     except OSError:
         return code, None, "execution or report publication unavailable"
     except (Error, ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
         return code, None, "native report rejected"
+    # A checked file may never reach its destination. Keep this separate from
+    # the final receipt and do not hold a database lock while publishing.
+    before_publish(code, data, digest(wire))
+    try:
+        os.link(report, destination)
+    except OSError:
+        return code, None, "execution or report publication unavailable"
+    return code, data, None
 
 
 def request(key, profile, target):
@@ -127,6 +141,49 @@ def status(reg, key):
                 failure=receipt["failure"])
 
 
+def _evidence(call, code, data, file_sha256):
+    return dict(schema="pos.quantos-checked/1", call_sha256=digest(encode(call)),
+                native_exit=code, file_sha256=file_sha256, projection_sha256=digest(encode(data)))
+
+
+def _destination(output):
+    path = output.parent.resolve() / output.name
+    return path, digest(encode(os.path.normcase(str(path))))
+
+
+def inspect_report(reg, key, root, output):
+    """Recheck bytes and arithmetic. Never infer publication, adopt a file or repair a receipt."""
+    destination, target = _destination(output)
+    with reg.db:
+        reg.db.execute("BEGIN")
+        previous = status(reg, key)
+        call = previous["call"]
+        require(call["target_sha256"] == target, "not the reserved destination", 4)
+        require(not previous["receipt"] or previous["asset"], "publication was not confirmed", 4)
+        try:
+            checked = reg.get(CHECKED, call["id"])
+        except Error as exc:
+            if exc.code == 3:
+                raise Error("no pre-publication check for this call", 3) from exc
+            raise
+    wire = _report_bytes(destination)
+    fingerprint = digest(wire)
+    require(checked["file_sha256"] == fingerprint, "report bytes changed", 4)
+    data = projection(archive.blob(root, REV, CSV, 10), decode(wire))
+    expected = PROFILES[call["profile"]][2]
+    code = int(expected != "complete")
+    require(data["check"]["status"] == expected and
+            encode(checked) == encode(_evidence(call, code, data, fingerprint)),
+            "report does not match the original check", 4)
+    if previous["receipt"]:
+        require(previous["native_exit"] == code and previous["report_sha256"] == data["report_sha256"] and
+                encode(previous["check"]) == encode(data["check"]), "receipt and report disagree", 4)
+    return dict(schema="pos.quantos-inspection/1", call=call, execution=previous["execution"],
+                verification=previous["verification"], receipt=previous["receipt"], asset=previous["asset"],
+                checked_native_exit=code, bytes_match=True, file_origin_authenticated=False,
+                file_sha256=fingerprint, report_sha256=data["report_sha256"], check=data["check"])
+
+
 def finish(reg, key, call, code, data, error):
     result = data["check"]["status"] if data else None
     ok = result == "complete"
@@ -147,8 +204,8 @@ def finish(reg, key, call, code, data, error):
 
 
 def run(reg, key, root, profile, output):
-    destination = output.parent.resolve() / output.name
-    call = request(key, profile, digest(encode(os.path.normcase(str(destination)))))
+    destination, target = _destination(output)
+    call = request(key, profile, target)
     prior = reserved(reg, key)
     if prior:
         require(prior == call, "idempotency key conflict", 4)
@@ -167,10 +224,16 @@ def run(reg, key, root, profile, output):
         require(node.admitted(reg), "local admission refused", 4)
         require(not destination.exists() and not destination.is_symlink(), "output already exists", 4)
         require(not target_reserved(reg, call), "output reserved by another call", 4)
-        require(not reg.db.execute("SELECT 1 FROM records WHERE kind IN (?,?) AND ref=?",
-                                   (CAP, "receipt", call["id"])).fetchone(), "call id in use", 4)
+        require(not reg.db.execute("SELECT 1 FROM records WHERE kind IN (?,?,?) AND ref=?",
+                                   (CAP, CHECKED, "receipt", call["id"])).fetchone(), "call id in use", 4)
         fresh = True
         return call
+
+    def remember(code, data, file_sha256):
+        with reg.db:
+            reg.db.execute("BEGIN IMMEDIATE")
+            require(reserved(reg, key) == call, "call reservation changed", 4)
+            reg._store(CHECKED, call["id"], _evidence(call, code, data, file_sha256))
 
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         stage = Path(tmp)
@@ -178,7 +241,7 @@ def run(reg, key, root, profile, output):
         # Commit before launch. Never hold a DB lock across the native process.
         reg.transaction(key, call, reserve)
         if fresh:
-            finish(reg, key, call, *execute(stage, raw, profile, destination))
+            finish(reg, key, call, *execute(stage, raw, profile, destination, before_publish=remember))
     return status(reg, key)
 
 
@@ -186,17 +249,21 @@ def main():
     parser = Parser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     submit = sub.add_parser("run")
-    submit.add_argument("--quantos", required=True, type=Path)
     submit.add_argument("--profile", choices=PROFILES, required=True)
-    submit.add_argument("--output", type=Path, required=True)
-    for action in (submit, sub.add_parser("status")):
+    inspect = sub.add_parser("inspect", help="Recheck an existing report against pre-publication evidence")
+    for action in (submit, inspect):
+        action.add_argument("--quantos", required=True, type=Path)
+        action.add_argument("--output", type=Path, required=True)
+    for action in (submit, inspect, sub.add_parser("status")):
         action.add_argument("--key", required=True)
     args = parser.parse_args()
-    read = args.command == "status"
+    read = args.command != "run"
     reg = Registry(directory(read), readonly=read)
     with closing(reg.db):
-        if read:
+        if args.command == "status":
             return status(reg, args.key)
+        if args.command == "inspect":
+            return inspect_report(reg, args.key, args.quantos, args.output)
         return run(reg, args.key, args.quantos, args.profile, args.output)
 
 
