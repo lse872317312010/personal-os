@@ -8,11 +8,12 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from ecosystem import archive
 from ecosystem.core import Error, decode, encode
 from ecosystem.tests.test_registry import Local
-from integrations.quantos_costs import CONDITIONS, CSV, PROJECT, REV, reconcile, register, review
+from integrations.quantos_costs import CONDITIONS, CSV, PROJECT, REV, explain, reconcile, register, review
 
 
 @unittest.skipUnless(os.getenv("QUANTOS_ROOT"), "requires reviewed QuantOs and Backtrader")
@@ -22,7 +23,6 @@ class Costs(Local):
         root = Path(os.environ["QUANTOS_ROOT"]).resolve()
         cls.raw = archive.blob(root, REV, CSV, 10)
         env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ}
-        cls.results = {}
         with tempfile.TemporaryDirectory() as tmp:
             # Ignore dirty and untracked files in a developer's working tree.
             # A pathspec on a commit can make Git prefetch even unrelated blobs.
@@ -36,17 +36,47 @@ class Costs(Local):
             env.update(PYTHONPATH=str(Path(tmp) / "src"), PYTHONUTF8="1")
             source = Path(tmp) / "demo.csv"
             source.write_bytes(cls.raw)
-            for name, flag, value, code in (("complete", "--fee-bps", "5", 0),
-                                            ("partial", "--fee-bps", "600", 1),
-                                            ("failed", "--cash", "1", 1)):
+
+            def native(name, code, *options):
                 dest = Path(tmp) / (name + ".json")
                 proc = subprocess.run(
                     [sys.executable, "-B", "-m", "quantos.backtest.cli", "--input", source,
-                     "--output", dest, "--compare-costs", flag, value],
+                     "--output", dest, "--compare-costs", *options],
                     cwd=tmp, env=env, capture_output=True, timeout=35)
                 if proc.returncode != code or not dest.is_file():
                     raise RuntimeError(f"unexpected QuantOs result {name} {proc.returncode} {proc.stderr[:500]}")
-                cls.results[name] = decode(dest.read_bytes())
+                return decode(dest.read_bytes())
+
+            cls.results = {
+                "complete": native("complete", 0, "--fee-bps", "5"),
+                "partial": native("partial", 1, "--fee-bps", "600"),
+                "failed": native("failed", 1, "--cash", "1"),
+            }
+            cls.explicit_cash = native("explicit", 0, "--fee-bps", "5", "--cash", "10000")
+
+    def test_equal_amounts_do_not_identify_the_same_native_report(self):
+        # The pinned CLI retains the integer default but parses supplied cash as a float.
+        default = self.results["complete"]
+        explicit = self.explicit_cash
+        self.assertEqual(default, explicit)
+        self.assertIs(type(default["settings"]["cash"]), int)
+        self.assertIs(type(explicit["settings"]["cash"]), float)
+        first = register(self.reg, self.raw, default, "original")
+        before = self.reg.db.total_changes
+        with self.assertRaisesRegex(Error, "version mismatch"):
+            review(self.reg, first["asset"], self.raw, explicit)
+        with self.assertRaisesRegex(Error, "key conflict"):
+            register(self.reg, self.raw, explicit, "original")
+        self.assertEqual(self.reg.db.total_changes, before)
+
+        second = register(self.reg, self.raw, explicit, "separate")
+        self.assertNotEqual(first["asset"], second["asset"])
+        self.assertEqual(first["check"], second["check"])
+        for result, report in ((first, default), (second, explicit)):
+            self.assertEqual(review(self.reg, result["asset"], self.raw, report), result["check"])
+            receipt = self.reg.get("receipt", result["receipt"])
+            self.assertEqual(receipt["artifacts"], [result["asset"]])
+            self.assertEqual(receipt["verification"], "pending")
 
     def test_all_outcomes_are_preserved(self):
         for name, doc in self.results.items():
@@ -68,9 +98,44 @@ class Costs(Local):
                     self.assertEqual(config["benchmark"]["fills"], 1)
                 else:
                     self.assertEqual((rec["execution"], rec["verification"]), ("failed", "unknown"))
+                    with self.assertRaisesRegex(Error, "requires three complete scenarios"):
+                        explain(self.reg, info["asset"], self.raw, doc)
                     failures = [c for c in check["cases"] if c["status"] == "failed"]
                     self.assertEqual(len(failures), 1 if name == "partial" else 3)
                     self.assertTrue(all(c["failure"] and "strategy" not in c for c in failures))
+
+    def test_explain_checked_gap_without_replay_or_writes(self):
+        doc = self.results["complete"]
+        ref = register(self.reg, self.raw, doc, "explain")["asset"]
+        before = self.reg.db.total_changes
+        with patch("subprocess.Popen", side_effect=AssertionError("unexpected subprocess")):
+            result = explain(self.reg, ref, self.raw, doc)
+        self.assertEqual(self.reg.db.total_changes, before)
+        self.assertEqual((result["scope"], result["asset"], result["gap_definition"]),
+                         ("demo", ref, "benchmark_minus_strategy"))
+        self.assertEqual(result["zero_cost_gap"], 156)
+        self.assertFalse(result["engine_authenticated"])
+        self.assertEqual(result["report_sha256"], self.reg.payload(ref)["report_sha256"])
+        intervals = result["flat_intervals"]
+        self.assertEqual([i["gap"] for i in intervals], [107, -149, -47, 18.5, 116.5, 110])
+        self.assertEqual(sum(i["gap"] for i in intervals), result["zero_cost_gap"])
+        self.assertEqual((intervals[0]["start"][:10], intervals[0]["end"][:10]),
+                         ("2025-04-02", "2025-04-16"))
+        zero, configured, double = result["cases"]
+        self.assertEqual([c["gap"] for c in result["cases"]], [156, 192.3741156, 228.7482624])
+        self.assertEqual([c["extra_cost"] for c in result["cases"]], [0, 36.3741156, 72.7482624])
+        self.assertEqual((configured["extra_fees"], configured["extra_slippage"]),
+                         (25.9815156, 10.3926))
+        self.assertEqual(zero["cost_share_pct"], 0)
+        self.assertAlmostEqual(configured["cost_share_pct"], 18.9080092644)
+        self.assertAlmostEqual(double["cost_share_pct"], 31.8027606578)
+        altered = copy.deepcopy(doc)
+        altered["settings"]["fee_bps"] = int(altered["settings"]["fee_bps"])
+        with self.assertRaisesRegex(Error, "version mismatch"):
+            explain(self.reg, ref, self.raw, altered)
+        altered["cases"][1]["report"]["strategy"]["orders"][0]["fee"] += 0.01
+        with self.assertRaisesRegex(Error, "inconsistent accounting"):
+            explain(self.reg, ref, self.raw, altered)
 
     def test_read_only_review_of_early_native_reports(self):
         def early(key, report):
@@ -85,6 +150,11 @@ class Costs(Local):
                 self.assertEqual(check, reconcile(self.raw, report))
                 self.assertEqual(check["status"], status)
                 self.assertNotIn(b'"equity"', encode(check))
+                if status == "complete":
+                    self.assertEqual(explain(self.reg, ref, self.raw, report)["zero_cost_gap"], 156)
+                else:
+                    with self.assertRaisesRegex(Error, "requires three complete scenarios"):
+                        explain(self.reg, ref, self.raw, report)
                 for other, alt in self.results.items():
                     if other != status:
                         with self.assertRaisesRegex(Error, "version mismatch"):

@@ -33,7 +33,7 @@ description: Discover project capabilities, check evidence before research, and 
 
 查 OEAL 已有 5 A 电流环结果时，按[归档核对](../../../docs/OEAL_B1.md)分别报告未通过与通过的配置，区分归档提交、执行提交和本次本地核对。新提案和新版本另用原项目 current-loop-design 验证。不能用开环 PWM 结果替代闭环验收。
 
-QuantOs 研究按[控制与复核规则](../../../docs/QUANTOS.md)先查历史资产，再按需调用原生 CLI。限定 L3 只支持明确发起的本机公开合成回放。使用 quantos_call.py 后回复丢失，先在原索引用同一工具的 `status --key 原提交键`。原文件仍在时可用 inspect 只读对账。报告一致不证明写入者身份，不能据此补发回执、重跑或改判未知状态。保留失败场景。不得由登记成功推断投资有效性、后台授权或账户权限。
+QuantOs 研究按[控制与复核规则](../../../docs/QUANTOS.md)先查历史资产，再按需调用原生 CLI。限定 L3 只支持明确发起的本机公开合成回放。使用 quantos_call.py 后回复丢失，先在原索引用同一工具的 `status --key 原提交键`。原文件仍在时可用 inspect 只读对账。若要解释演示中策略与基准的差距，用原报告和资产引用运行 quantos_costs.py 的 explain，区分空仓期间的价格变化、手续费与滑点。报告一致不证明写入者身份，不能据此补发回执、重跑或改判未知状态。保留失败场景。不得由登记成功推断投资有效性、后台授权或账户权限。
 
 成片取回先查 media.readback。登记回复丢失时，用 `python3 integrations/media_archive.py status --key KEY` 在原索引核对两个上传编号。按[归档核对](../../../docs/MEDIA_ARCHIVE.md)用已有引用与本地副本复核。未确认时不重复上传。历史报告、当前文件一致性、可播放、设备在线和允许发布分别判断。
 
