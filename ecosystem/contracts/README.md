@@ -12,6 +12,8 @@ JSON Schema 2020-12，UTF-8。字段集合及枚举以本目录机器契约为�
 | [Task](task.v1.json) | 输入锁定资产版本。当前只支持本机固定、零付费、按尝试间隔抢占的解析核验。提交回执携带任务 ID |
 | [Receipt](receipt.v1.json) | id 固定，附节点、工具版本、尝试、执行、验收、覆盖、产物及未知项。外部报告只能 pending 或 unknown |
 
+[pos.discovery/1](../cli.py) 默认对每类记录分别做字面检索。使用 `--project` 时额外返回 `match=project`，query 保留原输入，先在项目 id、category、role 中按忽略大小写的子串查找，再按完整项目集合精确匹配各清单的 project。三类各自分页，保留原顺序。索引缺失时 assets 为 null。两种模式都不加载资产正文，结果没有授权效力。
+
 本机操作记录沿用既有 records 表。work.start 绑定任务代次、输入、预算、进程与验证器版本。work.step 保存完成一组的摘要和时间。work.end 记录尝试停止原因或结果引用，完成和失败回执与结束状态在同一事务写入。暂停和取消结束当前尝试，不颁发专业通过回执。旧记录没有过程数据时保留未知值。任何进程号只供诊断，不可用作远程控制授权。
 
 对启用[运行中资源复查](../README.md#领取后资源不足时暂停)的单次尝试，work.start 增记 pause_on_pressure 为 true。因资源不足暂停时 work.end 另记 pause_reasons 列表，沿用节点的内存、磁盘或供电原因码。attempts 和 outcome 中对应的尝试可查这两个可选字段。状态、请求键与检查点格式不变。恢复是否再次启用取决于新尝试。

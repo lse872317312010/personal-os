@@ -1,4 +1,4 @@
-"""Grouped local discovery uses exactly the same lookup as each original command."""
+"""Discovery by literal text or by membership in the matching projects."""
 import json
 import os
 import subprocess
@@ -90,3 +90,63 @@ class Discovery(Local):
                               capture_output=True, timeout=20)
         self.assertEqual(proc.returncode, 5)
         self.assertFalse(json.loads(proc.stdout)["ok"])
+
+    def test_project_role_finds_only_owned_assets_and_capabilities(self):
+        with self.reg.db:
+            self.reg.asset(candidate("opaque", project="QuantOs"))
+            self.reg.asset(candidate("red-herring", title="量化 QuantOs"))
+        before = (self.home / "registry.db").read_bytes()
+        result = self.cli("--read-only", "discover", "--project", "回测")
+        self.assertEqual(result["match"], "project")
+        self.assertEqual(result["query"], "回测")
+        self.assertEqual([p["id"] for p in result["projects"]], ["QuantOs"])
+        self.assertEqual([c["id"] for c in result["capabilities"]],
+                         [c["id"] for c in self.reg.caps.values() if c["project"] == "QuantOs"])
+        self.assertEqual([a["id"] for a in result["assets"]], ["opaque"])
+        self.assertEqual(self.cli("discover", "--query", "量化")["assets"][0]["id"], "red-herring")
+        self.assertEqual((self.home / "registry.db").read_bytes(), before)
+
+    def test_project_links_are_resolved_before_pagination(self):
+        with self.reg.db:
+            self.reg.asset(candidate("first", project="local-motion-comic"))
+            self.reg.asset(candidate("second", project="android-pocket-nas"))
+            self.reg.asset(candidate("third", project="android-pocket-nas"))
+        def page(offset):
+            return dispatch(self.reg, parser().parse_args(["discover", "--project", "成片", "--limit",
+                                                           "1", "--offset", str(offset)]))
+        with patch.object(self.reg, "payload", side_effect=AssertionError("unexpected payload")), \
+                patch.object(subprocess, "run", side_effect=AssertionError("unexpected tool call")):
+            pages = [page(i) for i in range(3)]
+        self.assertEqual([p["assets"][0]["id"] for p in pages], ["first", "second", "third"])
+        self.assertEqual([p["more"] for p in pages],
+                         [["projects", "capabilities", "assets"], ["assets"], []])
+        self.assertEqual(pages[-1]["projects"], [])
+        self.assertEqual(pages[-1]["capabilities"], [])
+
+    def test_project_terms_exclude_protocol_urls_and_undeclared_actions(self):
+        for term, ids in (("pos", {"personal-os"}), ("oEaL", {"open-engineering-agent-lab"}),
+                          ("github.com", set()), ("[%_]", set()),
+                          ("微信", {"wechat-ext", "WeChat-AI-AutoReply"})):
+            result = dispatch(self.reg, parser().parse_args(["discover", "--project", term]))
+            self.assertEqual({p["id"] for p in result["projects"]}, ids)
+            if term == "微信" or not ids:
+                self.assertEqual(result["capabilities"], [])
+        for flags in (["--project", " "], ["--project", "x" * 257],
+                      ["--project", "POS", "--query", "QuantOs"]):
+            with self.assertRaises(Error):
+                dispatch(self.reg, parser().parse_args(["discover", *flags]))
+
+    def test_project_filter_never_claims_missing_or_corrupt_history_is_empty(self):
+        empty = self.home / "missing"
+        proc = subprocess.run([sys.executable, "pos", "discover", "--project", "接单"],
+                              env={**os.environ, "POS_HOME": str(empty)},
+                              check=True, capture_output=True, timeout=20)
+        report = json.loads(proc.stdout)["data"]
+        self.assertEqual(report["projects"][0]["id"], "embedded-project-pipeline")
+        self.assertIsNone(report["assets"])
+        self.assertEqual(report["index"], "missing")
+        self.assertFalse(empty.exists())
+        with self.reg.db:
+            self.reg.asset(candidate("broken", project="QuantOs"))
+            self.reg.db.execute("UPDATE records SET digest='broken' WHERE kind='asset'")
+        self.cli("discover", "--project", "量化", code=4)

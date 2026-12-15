@@ -68,7 +68,12 @@ def parser():
             control.add_argument("--require-ac", action=argparse.BooleanOptionalAction)
     for name in ("discover", "projects", "capabilities", "assets", "receipts", "tasks"):
         q = sub.add_parser(name)
-        q.add_argument("--query", required=name == "discover", default="")
+        if name == "discover":
+            term = q.add_mutually_exclusive_group(required=True)
+            term.add_argument("--query", help="literal text in each manifest")
+            term.add_argument("--project", help="match project id, category or role and follow its links")
+        else:
+            q.add_argument("--query", default="")
         q.add_argument("--limit", type=int, default=50)
         q.add_argument("--offset", type=int, default=0)
     for name in ("show", "trace", "payload", "receipt", "verify", "task"):
@@ -119,16 +124,30 @@ def page(reg, kind, query, limit, offset):
     return list(islice(hits, offset, offset + limit))
 
 
-def discover(reg, query, limit, offset):
+def discover(reg, query, limit, offset, *, by_project=False):
     """One topic, one catalog load. A missing local index is not a negative search."""
     require(query.strip() and len(query) <= 256, "expected a nonempty topic up to 256 characters")
     installed = isinstance(reg, Registry)
     result = dict(schema="pos.discovery/1", intent=reg.intent, query=query, offset=offset,
                   limit=limit, index="available" if installed else "missing", assets=None, more=[])
+    if by_project:
+        term = query.strip().casefold()
+        # Resolve every match first. A link may belong to a project on a different page.
+        matched = {name: row for name, row in reg.projects.items()
+                   if any(term in row[k].casefold() for k in ("id", "role", "category"))}
+        result["match"] = "project"
     for kind in ("projects", "capabilities", "assets"):
         if kind == "assets" and not installed:
             continue
-        rows = page(reg, kind, query, limit + 1, offset)
+        if not by_project:
+            rows = page(reg, kind, query, limit + 1, offset)
+        elif kind == "projects":
+            rows = list(matched.values())[offset:offset + limit + 1]
+        elif kind == "capabilities":
+            linked = (c for c in reg.caps.values() if c["project"] in matched)
+            rows = list(islice(linked, offset, offset + limit + 1))
+        else:
+            rows = reg.find("asset", "", limit + 1, offset, projects=matched)
         result[kind] = rows[:limit]
         if len(rows) > limit:
             result["more"].append(kind)
@@ -144,6 +163,8 @@ def dispatch(reg, a):
         if cmd == "attempts":
             return jobs.history(reg, a.ref, a.limit, a.offset)
         if cmd == "discover":
+            if a.project is not None:
+                return discover(reg, a.project, a.limit, a.offset, by_project=True)
             return discover(reg, a.query, a.limit, a.offset)
         return page(reg, cmd, a.query, a.limit, a.offset)
     if cmd == "intent":
