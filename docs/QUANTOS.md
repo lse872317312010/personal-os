@@ -20,7 +20,7 @@
 
 ## 在空工作区或已有索引中操作
 
-先在 POS 目录查询。公共目录需要 [Python 依赖](../ecosystem/requirements.txt)。首次进入时 assets 返回 no index 表示这台节点还没有本地索引，不能据此断言其他节点没有资料。
+先在 POS 目录运行 `python3 -B pos --read-only discover --project 回测`。全新检出的公共目录仅需 Python 3.10+ 标准库。读取私有目录或已有本地索引时需要 [Python 依赖](../ecosystem/requirements.txt)。首次进入时 discover 返回 index 为 missing 或单查 assets 返回 no index，表示这台节点还没有本地索引，不能据此断言其他节点没有资料。
 
 ```sh
 ./pos --read-only projects --query QuantOs

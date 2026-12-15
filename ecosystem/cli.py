@@ -226,7 +226,7 @@ def execute(options=None):
         return handoff.from_git(a.from_git, a.commit, a.ref, a.query, a.timeout, list_only=a.list,
                                 receipt_id=a.receipt)
     if a.cmd in ("intent", "projects", "capabilities"):
-        return dispatch(Catalog(directory(True, catalog_only=True)), a)
+        return dispatch(Catalog(directory(True, catalog_only=True), lookup_only=True), a)
     if a.cmd == "discover" or (a.cmd == "node" and a.action == "status"):
         home = directory(True, catalog_only=True)
         index = home / "registry.db"
@@ -234,7 +234,7 @@ def execute(options=None):
             index.lstat()
         except FileNotFoundError:
             if a.cmd == "discover":
-                return dispatch(Catalog(home), a)
+                return dispatch(Catalog(home, lookup_only=True), a)
             return node.uninitialized(home)
     readonly = a.read_only or a.cmd in ("discover", "reuse", "handoff", "outcome") or (
         a.cmd == "node" and a.action in ("status", "plan"))

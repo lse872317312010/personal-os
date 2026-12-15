@@ -14,6 +14,8 @@ JSON Schema 2020-12，UTF-8。字段集合及枚举以本目录机器契约为�
 
 [pos.discovery/1](../cli.py) 默认对每类记录分别做字面检索。使用 `--project` 时额外返回 `match=project`，query 保留原输入，先在项目 id、category、role 中按忽略大小写的子串查找，再按完整项目集合精确匹配各清单的 project。三类各自分页，保留原顺序。索引缺失时 assets 为 null。两种模式都不加载资产正文，结果没有授权效力。
 
+公共目录随代码发布。只读查询可复用已完整校验的固定集合。摘要按顺序覆盖项目数组、能力数组、意图、项目契约与能力契约的规范化 JSON。更新这五项时，先运行 `python -m unittest ecosystem.tests.test_discovery.Discovery.test_public_catalog_pin_matches_fully_validated_manifests`。确认契约验证完成、逐项审阅差异后，将所得摘要更新到 core.py 的 PUBLIC_CATALOG_SHA256，再跑完整测试。它不提供签名或执行授权，不适用于私有清单、索引或节点准入。
+
 本机操作记录沿用既有 records 表。work.start 绑定任务代次、输入、预算、进程与验证器版本。work.step 保存完成一组的摘要和时间。work.end 记录尝试停止原因或结果引用，完成和失败回执与结束状态在同一事务写入。暂停和取消结束当前尝试，不颁发专业通过回执。旧记录没有过程数据时保留未知值。任何进程号只供诊断，不可用作远程控制授权。
 
 对启用[运行中资源复查](../README.md#领取后资源不足时暂停)的单次尝试，work.start 增记 pause_on_pressure 为 true。因资源不足暂停时 work.end 另记 pause_reasons 列表，沿用节点的内存、磁盘或供电原因码。attempts 和 outcome 中对应的尝试可查这两个可选字段。状态、请求键与检查点格式不变。恢复是否再次启用取决于新尝试。

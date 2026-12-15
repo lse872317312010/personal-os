@@ -1,16 +1,56 @@
 """Discovery by literal text or by membership in the matching projects."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 from unittest.mock import patch
 
 from ecosystem.cli import dispatch, parser
-from ecosystem.core import Catalog, Error, encode
+from ecosystem.core import (PUBLIC_CATALOG_SHA256, ROOT, Catalog, Error, Registry,
+                            decode, encode, public_catalog_digest, validate)
 from ecosystem.tests.test_registry import Local, candidate
 
 
 class Discovery(Local):
+    def test_public_catalog_pin_matches_fully_validated_manifests(self):
+        # Local constructs a regular Registry without a private overlay. Validate
+        # every item even if the CLI would recognize this exact distribution.
+        with patch("ecosystem.core.validate", wraps=validate) as validate_item:
+            checked = Catalog(self.home)
+        projects, caps = list(checked.projects.values()), list(checked.caps.values())
+        self.assertEqual(validate_item.call_count, len(projects) + len(caps))
+        self.assertTrue(projects and caps)
+        self.assertEqual(public_catalog_digest(projects, caps, checked.intent), PUBLIC_CATALOG_SHA256)
+
+    def test_only_unchanged_public_lookup_can_reuse_validation(self):
+        root = self.home / "copy"
+        for name in ("contracts", "catalog"):
+            shutil.copytree(ROOT / name, root / name)
+        with patch("ecosystem.core.ROOT", root), \
+                patch("ecosystem.core.validate", side_effect=Error("validation required")):
+            def needs_validator():
+                with self.assertRaisesRegex(Error, "validation required"):
+                    Catalog(self.home, lookup_only=True)
+
+            self.assertEqual(Catalog(self.home, lookup_only=True).projects, self.reg.projects)
+            with self.assertRaisesRegex(Error, "validation required"):
+                Registry(self.home, readonly=True)
+            for filename in ("catalog/projects", "catalog/capabilities", "catalog/intent",
+                             "contracts/project.v1", "contracts/capability.v1"):
+                path = root / (filename + ".json")
+                original = path.read_bytes()
+                doc = decode(original)
+                if isinstance(doc, list):
+                    doc.reverse()
+                else:
+                    doc["title"] = "changed"
+                path.write_bytes(encode(doc))
+                needs_validator()
+                path.write_bytes(original)
+            (self.home / "private.json").write_bytes(b"[]")
+            needs_validator()
+
     def test_no_local_index_is_not_no_results(self):
         empty = self.home / "not-created"
         proc = subprocess.run([sys.executable, "pos", "discover", "--query", "QuantOs"],
