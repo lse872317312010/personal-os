@@ -7,8 +7,45 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ecosystem.core import Error, decode, digest, encode
+from ecosystem.tests import b1_margins
 from ecosystem.tests.test_registry import Local
 from integrations import oeal_b1 as b1
+
+
+class Deadline(unittest.TestCase):
+    def test_read_summary_without_native_project_or_packages(self):
+        run = [sys.executable, "-B", "-S", "ecosystem/tests/b1_rates.py"]
+        result = subprocess.run([*run, "review"], capture_output=True, check=True, timeout=15)
+        data = decode(result.stdout)["data"]
+        self.assertEqual(data["origin"], "published_summary")
+        for field in ("simulation_rerun", "raw_samples_checked", "session_reauthenticated"):
+            self.assertFalse(data[field])
+        cases = {row["bandwidth_per_s"]: row for row in data["cases"]}
+        self.assertEqual(len(cases), 25)
+        self.assertEqual(sum(row["passed"] for row in cases.values()), 15)
+        self.assertEqual(cases[779]["disagreements"], ["sampled"])
+        self.assertEqual(cases[780]["disagreements"], ["continuous"])
+        self.assertEqual(cases[779.81]["disagreements"], ["continuous", "emf"])
+        self.assertEqual([b for b, r in cases.items() if "projected" in r["disagreements"]],
+                         [779.8075])
+        final = cases[779.8075]
+        self.assertEqual(final["batch"], "targeted")
+        self.assertTrue(final["passed"])
+        self.assertAlmostEqual(final["margin_ua"], .23416849, places=5)
+        self.assertAlmostEqual(final["estimated_margin_ua"]["projected"], -.12532363, places=5)
+        self.assertEqual(round(final["iq_at_6ms_a"], 6), 4.9)
+
+    def test_modified_summary_or_different_goal_does_not_supply_a_result(self):
+        original = decode(b1_margins.SUMMARY.read_bytes())
+        goal, source = original["goal_sha256"], original["source_commit"]
+        for g, s in ((goal, "0" * 40), ("0" * 64, source)):
+            with self.assertRaises(Error):
+                b1_margins.review(g, s)
+        original["targeted"][0][1] = 4.9
+        with patch.object(b1_margins, "SUMMARY") as summary:
+            summary.read_bytes.return_value = encode(original)
+            with self.assertRaises(Error):
+                b1_margins.review(goal, source)
 
 
 @unittest.skipUnless(os.getenv("OEAL_ROOT"), "requires OEAL and its pinned public B1 evidence")
