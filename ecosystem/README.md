@@ -255,6 +255,8 @@ setsid --fork ./pos worker --expect "$JOB" </dev/null >/dev/null 2>&1
 | attempt | 最近一次尝试。尚未领取时为 null。旧版缺日志时检查 legacy |
 | receipt | 最近尝试的回执。未写入、暂停结束或取消结束时可为 null |
 
+点名续办时丢失回复，用 `./pos --read-only outcome --key "$SUBMIT_KEY" --admission-key "$ONE_KEY"` 查询。另看 admission 是否对应原工作单和快照，admitted_attempt 是否与最近一次尝试相同。不要用后一次成功填补前一次未知。见[点名续办的核对步骤](../docs/LOCAL_RECOVERY.md#点名续办没有收到回复)。
+
 需要汇报已完成核验的分组结果时，在同一命令上加 `--recorded-cases`。来源仍获准且有完整尝试日志时，recorded.cases 给出两组时序、点数、末值与最大误差。recomputed 为 false。此查询核对历史步骤和结束记录，不重新加载原始轨迹。需要重新逐点复核时按[已有实验的只读复用](#已有实验的只读复用)办理。
 
 例如重新排队后，task.state 可以为 queued，而最近的 attempt.state 和 receipt.execution 仍是 unknown。先看这三项分别描述哪次工作。已完成时核对任务 ID、回执和输入版本。此查询只核对已存记录，没有重跑数值验证。查不到时先核实索引、备份时间和提交键。副本缺少记录无法证明原目录没有执行。检测到记录冲突时保留原件再核对。
@@ -324,7 +326,7 @@ setsid --fork ./pos worker --expect "$JOB" </dev/null >/dev/null 2>&1
 * 顶层 policy、tasks 和 active 取自同一次只读事务。看当前能否接单要查顶层 accepting 和 blocked_by。判断资源是否收回还要看 workers 和 watched_processes_exited。进程和资源是本机瞬时观测。
 * same_generation 表示记录和当前策略的代次是否相同。settings_match 对暂停或恢复只比较 paused，对配置只比较当时指定的几项。改动后再改回也会匹配。恢复设置匹配时仍可能因资源不足或供电未知而无法接单。恢复快照本身也会暂停接单。
 * key_bound 为 true 时核对了控制键、请求摘要和原回复的联合摘要。新版在原事务内保存该摘要，不另存键或改写历史。旧记录为 false，仍核对请求摘要和原策略，但无法排除同一命令的两张有效旧回执被对调。摘要检查不能认证操作者或签发者。
-* 未找到索引或键时返回 3，另类请求键或核对冲突返回 4。先核实目录、键和快照时间。单独查当前状态可去掉 `--key`。不要尝试猜键来执行控制。工作单用 `outcome --key` 查原提交键，单次续办也用原工作单的提交键。
+* 未找到索引或键时返回 3，其他请求键或核对冲突返回 4。先核实目录、键和快照时间。单独查当前状态可去掉 `--key`。不要尝试猜键来执行控制。工作单用 `outcome --key` 查原提交键，点名续办另加 `--admission-key` 查续办键。
 
 详见[丢失控制回复后的实测](../docs/ACCEPTANCE.md#节点控制回复丢失)。
 

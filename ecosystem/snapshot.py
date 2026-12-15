@@ -108,10 +108,7 @@ def _audit(home, timeout, deadline):
                 jobs.latest_outcome(reg, row)
                 submissions.add(row["id"])
             if isinstance(reply, dict) and reply.get("schema") == "pos.resume-admission/1":
-                pin = reply["snapshot"]
-                require(admissions.pop(pin, None) == digest(encode([key, reply])) and
-                        fingerprint == digest(encode(["resume-one/1", reply["job"], pin])),
-                        "resume admission mismatch", 4)
+                jobs.check_admission(key, fingerprint, reply, admissions.pop(reply["snapshot"], None))
         require(not admissions, "missing resume admission", 4)
         for job, in db.execute("SELECT id FROM jobs"):
             _tick(deadline)

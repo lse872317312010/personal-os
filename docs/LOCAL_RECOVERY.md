@@ -64,11 +64,24 @@ POS_HOME="$FRESH" ./pos --read-only outcome --key "$SUBMIT_KEY"
 POS_HOME="$FRESH" ./pos --read-only node status
 ```
 
-admission 记录本次获准的尝试，task 为查询到的当前状态。重复同一请求只返回原许可和当前状态，replayed 为 true。回复丢失先按 SUBMIT_KEY 查 outcome，核对尝试编号、回执与 progress.reused。命令成功不保证核验通过。前台执行期间 policy.paused 仍为 true，active 可有一项。用新键发出 `node pause` 仍会请求它停止。资源降到预留以下时按[运行中复查规则](../ecosystem/README.md#领取后资源不足时暂停)暂停。
+admission 记录本次获准的尝试，task 为查询到的当前状态。已提交的请求重放时只返回原许可和当前状态，replayed 为 true。命令成功不保证核验通过。前台执行期间 policy.paused 仍为 true，active 可有一项。用新键发出 `node pause` 仍会请求它停止。资源降到预留以下时按[运行中复查规则](../ecosystem/README.md#领取后资源不足时暂停)暂停。
 
 若结果为 completed，且需要汇报已记录的两组数值，用 `POS_HOME="$FRESH" ./pos --read-only outcome --key "$SUBMIT_KEY" --recorded-cases`。查看 recorded.cases 与 attempt.reused。顺序从第一组开始，前 reused 组来自断点，其余由这次尝试核验。只读历史摘要，不加载轨迹或重算。
 
 一次恢复只允许这样领取一次。即使中途中止，也不能从同一保护暂停继续领取其他单。快照和原目录之间没有共享锁，绝不能另起恢复副本绕过这个限制。
+
+### 点名续办没有收到回复
+
+在同一恢复目录用原提交键查工作单，用原续办键核对那一次许可。不要重发 `node resume-one` 来查询。若上次请求未提交，重发可能第一次开始执行。
+
+```sh
+POS_HOME="$FRESH" ./pos --read-only outcome --key "$SUBMIT_KEY" --admission-key "$ONE_KEY"
+```
+
+* 核对 admission.job、admission.snapshot 与此前留存的完整单号和 PIN。generation 是当时的保护暂停代次。摘要校验只证明本机记录间的绑定，不能认证操作者。
+* admission.attempt 是这次获准的编号。admitted_attempt 给出该次尝试的状态、复用步数及回执引用。若有回执，可在同一目录用 `./pos --read-only receipt "$RID"` 查看。
+* task、attempt、receipt 仍描述当前工作单和最近一次尝试。后来重查成功时，以前结果未知的尝试仍为 unknown。可选的 --recorded-cases 只返回最近一次已完成核验的分组结果，须核对编号。
+* 返回 3 表示本副本未找到索引或所查记录。返回 4 表示类型、单号或证据不符等冲突。去掉 --admission-key 可以单查工作单。不能凭任务已完成认定某个键已生效，也不能凭查不到就补发。
 
 ### 恢复整个节点接单
 

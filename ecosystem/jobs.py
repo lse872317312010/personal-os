@@ -120,7 +120,48 @@ def latest_outcome(reg, row):
     return latest, receipt
 
 
-def outcome(reg, key, *, recorded_cases=False):
+def check_admission(key, fingerprint, reply, proof):
+    """Match the saved resume-one request, its response and the journal binding."""
+    require(isinstance(reply, dict) and reply.get("schema") == "pos.resume-admission/1" and
+            reply.get("persisted") is True and proof == digest(encode([key, reply])) and
+            fingerprint == digest(encode(["resume-one/1", reply["job"], reply["snapshot"]])),
+            "resume admission mismatch", 4)
+
+
+def _recorded_admission(reg, task, latest, key):
+    validate_key(key)
+    entry = reg.db.execute("SELECT hash,response FROM requests WHERE key=?", (key,)).fetchone()
+    require(entry, "unknown resume admission", 3)
+    reply = decode(entry["response"])
+    require(isinstance(reply, dict) and reply.get("job") == task["id"] and
+            isinstance(reply.get("snapshot"), str), "resume admission mismatch", 4)
+    pin = reply["snapshot"]
+    original = attempts.optional(reg, "work.resume", pin)
+    check_admission(key, entry["hash"], reply, original and original["sha256"])
+    # The grant may have outlived the original node hold and attempt.
+    restored = attempts.optional(reg, "snapshot.restore", pin)
+    number = reply["attempt"]
+    require(restored and restored["sha256"] == pin and restored["source_paused"] is False and
+            restored["held_generation"] == reply["generation"] and
+            task["id"] in restored["paused_versions"] and
+            type(number) is int and 1 < number <= task["attempt"],
+            "resume admission mismatch", 4)
+    rid = f"{task['id']}.{number}"
+    start = attempts.optional(reg, "work.start", rid)
+    require(start and start["id"] == rid and start["snapshot"] == attempts.snapshot(task)
+            and start["checkpoint_valid"] is True and 0 < len(start["restored"]) < attempts.STEPS,
+            "resume attempt mismatch", 4)
+    if number == task["attempt"]:
+        return reply, latest
+    # A later retry or resume cannot supply the outcome of this grant.
+    end = attempts.optional(reg, "work.end", rid)
+    require(end and end["state"] in ("paused", "unknown", "failed"), "resume attempt mismatch", 4)
+    earlier = dict(task, attempt=number, state=end["state"], receipt=end["receipt"])
+    admitted, _ = latest_outcome(reg, earlier)
+    return reply, admitted
+
+
+def outcome(reg, key, *, recorded_cases=False, admission_key=None):
     """One read transaction. Never repeat a submission or grant a new lease."""
     validate_key(key)
     with reg.db:
@@ -132,6 +173,9 @@ def outcome(reg, key, *, recorded_cases=False):
         latest, receipt = latest_outcome(reg, task)
         answer = dict(schema="pos.outcome/1", submission=saved, task=task, attempt=latest,
                       receipt=receipt)
+        if admission_key is not None:
+            answer["admission"], answer["admitted_attempt"] = _recorded_admission(
+                reg, task, latest, admission_key)
         if recorded_cases:
             require(task["state"] == "completed" and latest and not latest["legacy"],
                     "no completed case journal: use outcome without --recorded-cases", 4)
@@ -330,14 +374,13 @@ def resume_one(reg, job, pin, key):
         reg._store("work.resume", pin, dict(sha256=digest(encode([key, admission]))))
         return admission
 
-    admission = reg.transaction(key, ["resume-one/1", job, pin], admit)
+    request = ["resume-one/1", job, pin]
+    admission = reg.transaction(key, request, admit)
     if claimed is not None:
         _run(reg, claimed, attempts.STEPS, True)
     else:
         original = attempts.optional(reg, "work.resume", pin)
-        require(original and original["sha256"] == digest(encode([key, admission])) and
-                admission["job"] == job and admission["snapshot"] == pin,
-                "resume admission mismatch: check the original outcome", 4)
+        check_admission(key, digest(encode(request)), admission, original and original["sha256"])
     return dict(admission=admission, replayed=claimed is None, task=get(reg, job))
 
 
