@@ -1,5 +1,26 @@
 # 在总控工作区复用研究
 
+## 已有实验的只读复用
+
+按当前授权选择一个来源，命令之间没有自动回退。网页工作区优先看[宿主指引](../integrations/codex/README.md)。只复核已有投影时无需安装 NumPy 或检出专业项目。
+
+```sh
+# 当前账号已授权的私有 GitHub 副本，需 gh
+python3 -B integrations/github/reuse.py --query PWM
+# 已授权的本地 Git 副本，只读提交，不读工作树或网络
+python3 -B pos --read-only reuse --from-git "$STORE" --query PWM
+# 原始本地 POS 索引，需 jsonschema
+./pos --read-only reuse --query PWM
+```
+
+查询仅匹配 pwm.pulse 的完整引用或其子串。多个命中时拒绝猜测。Git 入口可用 `--list` 代替查询，取出 commit 和 refs，再用 `--commit SHA --ref REF` 固定版本。本地索引用 assets 查询后改用 `--ref REF`。当前目录版本已变化时仅允许按固定引用查看历史，检查 matches_catalog。Git 入口无本地目录对照，该字段为 null。
+
+读取会重建两个内容版本、校验原始回执的字段与关联、检查仿真假设并逐点复核数值。远程或本地 Git 投影均不写入索引，不执行材料内容。摘要能发现内容损坏，没有签名时不能证明原始采集、执行者或签发者身份。保留已知正确的引用和提交以便对照。
+
+只有另行获准整理这一个实验供所有者私下复用时，才可运行 `./pos --read-only handoff "$REF" --owner-private`。它向标准输出写一份 [限定格式](contracts/README.md) 的 JSON，不写外部存储。仅在私有环境审阅。版本文件相对路径为 `experiments/pwm.pulse/<64位版本>.json`。单次许可不会授权其他结果、公开发布或自动同步。不要传输整个注册表。
+
+## 本地目录与依赖
+
 在仓库根目录运行。CLI 使用 Python 3.10+、SQLite、Git 和 jsonschema。实际仿真还需要 OEAL 的 NumPy 依赖。可在虚拟环境内运行下列命令，Windows 可用 `python pos` 代替 `./pos`。
 
 ```sh
@@ -71,7 +92,7 @@ JOB 取自 persisted=true 的 id。重复提交返回原提交凭证，当前状
 
 ## 稳定接口与测试
 
-命令返回 pos.cli/1 单个 JSON 对象。成功取 data；错误检查 code 和 error。0 成功，2 参数或契约错误，3 引用不存在，4 冲突、权限或完整性拒绝，5 文件、数据库、工具或超时失败。列表支持 query、limit（1–100）与 offset。全局 --timeout 单位为秒，作用于每次工具和数据库锁等待。--read-only 要求已有索引。写入使用全局幂等键，相同请求返回原结果，不同请求冲突。键不能包含机密。SQLite 在提交成功后才回传结果。
+命令返回 pos.cli/1 单个 JSON 对象。成功取 data，错误检查 code 和 error。0 成功，2 参数或契约错误，3 引用不存在，4 冲突、权限或完整性拒绝，5 文件、数据库、工具或超时失败。目录和索引列表支持 query、limit（1–100）与 offset。全局 --timeout 单位为秒，作用于每次本地工具和数据库锁等待。--read-only 不创建索引。intent、projects 与 capabilities 可在无索引时查询。写入使用全局幂等键，相同请求返回原结果，不同请求冲突。键不能包含机密。SQLite 在提交成功后才回传结果。
 
 ```sh
 OEAL_ROOT="$OEAL" python3 -m unittest discover -s ecosystem/tests -v

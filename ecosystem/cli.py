@@ -3,10 +3,12 @@ import argparse
 import os
 import sqlite3
 import subprocess
+import sys
 from pathlib import Path
 
-from . import jobs
-from .core import Error, Registry, decode, directory, encode, require
+from . import handoff, jobs
+from .core import Catalog, Error, Registry, decode, directory, encode, require
+from .reuse import reuse
 from .study import study
 from .verification import replay
 
@@ -31,6 +33,17 @@ def parser():
         q.add_argument("--offset", type=int, default=0)
     for name in ("show", "trace", "payload", "receipt", "verify", "task"):
         sub.add_parser(name).add_argument("ref")
+    pick = sub.add_parser("reuse", help="Recheck a stored pulse experiment and return its sources")
+    select = pick.add_mutually_exclusive_group(required=True)
+    select.add_argument("--ref")
+    select.add_argument("--query")
+    select.add_argument("--list", action="store_true", help="List references in --from-git")
+    pick.add_argument("--from-git", type=Path, help="Read a local private checkout, not the registry")
+    pick.add_argument("--commit", help="Full private store commit, defaults to local HEAD")
+    pack = sub.add_parser("handoff", help="Print one approved experiment for private owner review")
+    pack.add_argument("ref")
+    pack.add_argument("--owner-private", required=True, action="store_true",
+                      help="Only for a separately authorized private destination")
     reg = sub.add_parser("register")
     reg.add_argument("kind", choices=("asset", "receipt"))
     reg.add_argument("file", type=Path)
@@ -74,6 +87,11 @@ def dispatch(reg, a):
         return getattr(reg, cmd)(a.ref)
     if cmd == "verify":
         return replay(reg, a.ref)
+    if cmd == "reuse":
+        require(a.commit is None and not a.list, "--commit and --list require --from-git")
+        return reuse(reg, ref=a.ref, query=a.query)
+    if cmd == "handoff":
+        return handoff.prepare(reg, a.ref)
     if cmd == "task":
         return jobs.get(reg, a.ref)
     require(not a.read_only, "read-only request", 4)
@@ -97,12 +115,18 @@ def main():
     try:
         a = parser().parse_args()
         require(1 <= a.timeout <= 300, "timeout must be 1..300 seconds")
-        reg = Registry(directory(a.read_only), a.timeout, a.read_only)
-        try:
-            result = dispatch(reg, a)
-        finally:
-            reg.db.close()
-        print(encode(dict(schema="pos.cli/1", ok=True, data=result)).decode())
+        if a.cmd == "reuse" and a.from_git is not None:
+            result = handoff.from_git(a.from_git, a.commit, a.ref, a.query, a.timeout, list_only=a.list)
+        elif a.cmd in ("intent", "projects", "capabilities"):
+            result = dispatch(Catalog(directory(True, catalog_only=True)), a)
+        else:
+            readonly = a.read_only or a.cmd in ("reuse", "handoff")
+            reg = Registry(directory(readonly), a.timeout, readonly)
+            try:
+                result = dispatch(reg, a)
+            finally:
+                reg.db.close()
+        sys.stdout.buffer.write(encode(dict(schema="pos.cli/1", ok=True, data=result)) + b"\n")
         return 0
     except Error as exc:
         code, message = exc.code, str(exc)
@@ -112,5 +136,5 @@ def main():
         code, message = 5, "local tool, file or database unavailable"
     except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
         code, message = 2, "invalid input data"
-    print(encode(dict(schema="pos.cli/1", ok=False, code=code, error=message)).decode())
+    sys.stdout.buffer.write(encode(dict(schema="pos.cli/1", ok=False, code=code, error=message)) + b"\n")
     return code

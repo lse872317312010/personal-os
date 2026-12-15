@@ -8,8 +8,6 @@ import stat
 from functools import lru_cache
 from pathlib import Path
 
-from jsonschema import Draft202012Validator
-
 ROOT = Path(__file__).resolve().parent
 
 
@@ -33,6 +31,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def content_version(project, source, conditions, dependencies, sha256):
+    """Identity of a POS-owned projection. Caller-supplied versions are separate."""
+    return digest(encode([project, source, conditions, dependencies, sha256]))
+
+
 def decode(data):
     def pairs(items):
         result = dict(items)
@@ -49,6 +52,12 @@ def decode(data):
 
 @lru_cache
 def validator(kind):
+    # A read-only handoff from a clean checkout has no catalog or database.
+    # Keep that path usable with a stock interpreter. Never skip schema checks.
+    try:
+        from jsonschema import Draft202012Validator
+    except ModuleNotFoundError as exc:
+        raise Error("install ecosystem/requirements.txt for registry commands", 5) from exc
     schema = decode((ROOT / "contracts" / (kind + ".v1.json")).read_bytes())
     Draft202012Validator.check_schema(schema)
     return Draft202012Validator(schema)
@@ -60,8 +69,12 @@ def validate(kind, doc):
         raise Error(f"{kind}/1 contract violation at {error.json_path} ({error.validator})")
 
 
-def directory(readonly=False):
+def directory(readonly=False, *, catalog_only=False):
     path = Path(os.environ.get("POS_HOME", ROOT.parent / ".pos"))
+    if readonly and not path.exists() and not path.is_symlink():
+        if catalog_only:
+            return path
+        raise Error("no index", 3)
     if not readonly:
         path.mkdir(exist_ok=True, mode=0o700, parents=True)
     require(not path.is_symlink() and path.is_dir(), "invalid local directory", 4)
@@ -98,10 +111,15 @@ def catalog(path):
     return projects, caps, load("intent")
 
 
-class Registry:
-    def __init__(self, home, timeout=10, readonly=False):
+class Catalog:
+    def __init__(self, home):
         self.projects, self.caps, self.intent = catalog(home)
         self.home = home
+
+
+class Registry(Catalog):
+    def __init__(self, home, timeout=10, readonly=False):
+        super().__init__(home)
         path = home / "registry.db"
         require(not path.is_symlink(), "unsafe index", 4)
         if readonly:
@@ -143,7 +161,20 @@ class Registry:
         row = self.db.execute("SELECT * FROM records WHERE kind=? AND ref=?", (kind, ref)).fetchone()
         require(row is not None, "unknown reference", 3)
         require(digest(row["body"]) == row["digest"], "record digest mismatch", 4)
-        return decode(row["body"])
+        doc = decode(row["body"])
+        if kind in ("asset", "receipt"):
+            validate(kind, doc)
+            identity = doc["id"] + ("@" + doc["version"] if kind == "asset" else "")
+            require(identity == ref, "record identity mismatch", 4)
+        return doc
+
+    def records(self, kind, prefix):
+        """Read checked records in one namespace. Prefix is literal, never a pattern."""
+        for row in self.db.execute(
+            "SELECT ref FROM records WHERE kind=? AND instr(ref,?)=1 ORDER BY ref",
+            (kind, prefix),
+        ):
+            yield row["ref"], self.get(kind, row["ref"])
 
     def find(self, kind, query, limit, offset):
         # Search literal text only. Reading a URI or running a manifest is never implicit.
@@ -193,6 +224,9 @@ class Registry:
     def payload(self, ref):
         doc = self.get("asset", ref)
         require(doc["location"] == "pos:" + ref, "no local payload", 3)
+        expected = content_version(doc["project"], doc["source"], doc["conditions"],
+                                   doc["dependencies"], doc["sha256"])
+        require(doc["version"] == expected, "content version mismatch", 4)
         payload = self.get("payload", ref)
         require(digest(encode(payload)) == doc["sha256"], "content hash mismatch", 4)
         return payload

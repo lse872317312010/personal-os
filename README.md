@@ -6,6 +6,10 @@
 
 在本仓库根目录使用原生 Codex 或直接调用 CLI。Python 3.10+，依赖见 [操作手册](ecosystem/README.md)。
 
+**换到新的 Codex 网页工作区**时，若账号已有授权的私有研究副本，可直接说“从我的私有资产库复核上次的 PWM 实验，说明证据、假设和未知项，不重跑仿真。” [只读入口](integrations/codex/README.md)使用 GitHub 访问权限和 Python 标准库，不依赖上一次会话的磁盘。
+
+使用本地索引时运行以下命令。
+
 ```sh
 python3 -m pip install -r ecosystem/requirements.txt
 ./pos projects
