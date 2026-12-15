@@ -1,5 +1,7 @@
 """One approved pulse projection. No upload, shell execution, or local trust import."""
+import os
 import re
+import stat
 from pathlib import PurePosixPath
 
 from . import archive, oeal
@@ -132,14 +134,50 @@ def read_record(raw, revision, ref, path, *, receipt_id=None):
                 commit=revision, file=path)
 
 
-def from_stream(stream, ref, pin, *, receipt_id=None):
+def read_input(stream, limit, timeout):
+    """Read one binary input. A pipe needs EOF even after syntactically complete JSON."""
+    if timeout is None:
+        return stream.read(limit + 1)
+    require(1 <= timeout <= 300, "input timeout must be 1..300 seconds")
+    fd = stream.fileno()
+    mode = os.fstat(fd).st_mode
+    if not (stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)):
+        return stream.read(limit + 1)
+    import threading
+
+    data = bytearray()
+    finished = False
+
+    def read_pipe():
+        nonlocal finished
+        # These one-shot CLIs have not buffered any stdin. A blocked buffered
+        # reader can deadlock interpreter shutdown after a timeout.
+        try:
+            while len(data) <= limit:
+                chunk = os.read(fd, min(65536, limit + 1 - len(data)))
+                if not chunk:
+                    break
+                data.extend(chunk)
+        except OSError:
+            return
+        finished = True
+
+    reader = threading.Thread(target=read_pipe, daemon=True)
+    reader.start()
+    reader.join(timeout)
+    require(not reader.is_alive(), "input pipe timed out", 5)
+    require(finished, "input pipe unavailable", 5)
+    return bytes(data)
+
+
+def from_stream(stream, ref, pin, *, receipt_id=None, timeout=None):
     """Check one owner-supplied file against independent pins, with no Git claims."""
     _text(r"pwm\.pulse@" + HEX, ref)
     _text(HEX, pin)
     if receipt_id is not None:
         _text("sim-" + HEX, receipt_id)
     require(not stream.isatty(), "provide a file or a closed-ended pipe")
-    raw = stream.read(MAX_HANDOFF_BYTES + 1)
+    raw = read_input(stream, MAX_HANDOFF_BYTES, timeout)
     require(0 < len(raw) <= MAX_HANDOFF_BYTES and digest(raw) == pin,
             "invalid handoff length or digest", 4)
     return dict(_projection(raw, ref, receipt_id), rechecked="supplied_projection",

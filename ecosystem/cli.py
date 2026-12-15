@@ -22,7 +22,8 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     p = Parser(prog="pos")
-    p.add_argument("--timeout", type=int, default=10, help="seconds per DB lock, subprocess or worker pipe reply")
+    p.add_argument("--timeout", type=int, default=10,
+                   help="seconds per DB lock, subprocess, input pipe or worker pipe reply")
     p.add_argument("--read-only", action="store_true")
     p.add_argument("--version", action="version", version="pos/1")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -221,7 +222,8 @@ def execute(options=None):
         return snapshot.execute(a)
     if a.cmd == "reuse" and a.from_stdin is not None:
         require(a.ref is not None and a.commit is None, "--from-stdin needs --ref and excludes --commit")
-        return handoff.from_stream(sys.stdin.buffer, a.ref, a.from_stdin, receipt_id=a.receipt)
+        return handoff.from_stream(sys.stdin.buffer, a.ref, a.from_stdin,
+                                   receipt_id=a.receipt, timeout=a.timeout)
     if a.cmd == "reuse" and a.from_git is not None:
         return handoff.from_git(a.from_git, a.commit, a.ref, a.query, a.timeout, list_only=a.list,
                                 receipt_id=a.receipt)
