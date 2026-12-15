@@ -246,6 +246,8 @@ setsid --fork ./pos worker --expect "$JOB" </dev/null >/dev/null 2>&1
 | attempt | 最近一次尝试。尚未领取时为 null。旧版缺日志时检查 legacy |
 | receipt | 最近尝试的回执。未写入、暂停结束或取消结束时可为 null |
 
+需要汇报已完成核验的分组结果时，在同一命令上加 `--recorded-cases`。来源仍获准且有完整尝试日志时，recorded.cases 给出两组时序、点数、末值与最大误差。recomputed 为 false。此查询核对历史步骤和结束记录，不重新加载原始轨迹。需要重新逐点复核时按[已有实验的只读复用](#已有实验的只读复用)办理。
+
 例如重新排队后，task.state 可以为 queued，而最近的 attempt.state 和 receipt.execution 仍是 unknown。先看这三项分别描述哪次工作。已完成时核对任务 ID、回执和输入版本。此查询只核对已存记录，没有重跑数值验证。查不到时先核实索引、备份时间和提交键。副本缺少记录无法证明原目录没有执行。检测到记录冲突时保留原件再核对。
 
 当前只支持本机已验证波形的纯读取核验。每组是一个步骤，单次尝试默认处理两组。`--max-steps 1` 表示最多新增一组，未完成时提交检查点，结束本次尝试并暂停。再次 resume 后启动另一个 worker。检查点与任务、输入摘要、验证器版本绑定，恢复时需要当前来源仍可用。检查 progress.reused 可知本次跳过的组数。工作单保存在本节点的 POS_HOME。保留该目录及环境才能在日后继续。私有实验副本不含工作单。
@@ -264,9 +266,11 @@ setsid --fork ./pos worker --expect "$JOB" </dev/null >/dev/null 2>&1
 
 `./pos snapshot save DIR` 在新目录保存本机完整索引和可选项目清单，单独保留返回的 sha256。按[同机恢复说明](../docs/LOCAL_RECOVERY.md)执行 snapshot check 与 snapshot restore，核对后才能显式接单。快照包括私有元数据和请求记录，未加密。不得放进实验副本库。恢复副本不能自动阻止原设备继续工作。
 
+若只获准[续办一个断点](../docs/LOCAL_RECOVERY.md#仅续办一个断点)，先核实新恢复目录、原提交键和执行回执。仅在本版恢复产生的初始保护暂停下，所有者才可点名一次 `node resume-one`。不执行整队 `node resume`。普通 `worker --expect` 不能解除暂停。
+
 ## 优先把本机留给用户
 
-一个节点在这里指同一台机器上使用同一 POS_HOME 的 POS 核验进程。该入口只约束 `pos worker`，不接管独立运行的专业程序、其他索引或其他设备。所有工作进程都需使用本版代码。不要让不同机器共享 SQLite 文件。
+一个节点在这里指同一台机器上使用同一 POS_HOME 的 POS 核验进程。这里的暂停控制 `pos worker` 和点名恢复的尝试，不接管独立运行的专业程序、其他索引或其他设备。所有工作进程都需使用本版代码。不要让不同机器共享 SQLite 文件。
 
 ```sh
 ./pos --read-only node status

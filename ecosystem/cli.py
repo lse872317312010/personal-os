@@ -48,11 +48,17 @@ def parser():
     attempts.add_argument("ref")
     outcome = sub.add_parser("outcome", help="Look up current task and receipt by original submit key")
     outcome.add_argument("--key", required=True)
+    outcome.add_argument("--recorded-cases", action="store_true",
+                         help="include the two saved case summaries of a completed verification")
     attempts.add_argument("--limit", type=int, default=50)
     attempts.add_argument("--offset", type=int, default=0)
     local = sub.add_parser("node", help="Manage workers sharing this local index")
     actions = local.add_subparsers(dest="action", required=True)
     actions.add_parser("status")
+    once = actions.add_parser("resume-one", help="Owner: continue one pinned checkpoint from a fresh restore")
+    once.add_argument("ref", metavar="JOB")
+    once.add_argument("--from-snapshot", required=True, metavar="SHA256")
+    once.add_argument("--key", required=True)
     plan = actions.add_parser("plan", help="Preview eligible queued work without claiming it")
     plan.add_argument("--limit", type=int, default=50)
     plan.add_argument("--offset", type=int, default=0)
@@ -192,10 +198,12 @@ def dispatch(reg, a):
     if cmd == "task":
         return jobs.get(reg, a.ref)
     if cmd == "outcome":
-        return jobs.outcome(reg, a.key)
+        return jobs.outcome(reg, a.key, recorded_cases=a.recorded_cases)
     if cmd == "node" and a.action == "status":
         return node.status(reg)
     require(not a.read_only, "read-only request", 4)
+    if cmd == "node" and a.action == "resume-one":
+        return jobs.resume_one(reg, a.ref, a.from_snapshot, a.key)
     if cmd == "node":
         changes = {k: v for k, v in vars(a).items() if k in node.DEFAULTS and v is not None}
         return node.control(reg, a.action, a.key, changes,
@@ -225,7 +233,8 @@ def _open_registry(a):
 
     # Only commands targeting an existing record opt out of normal initialization.
     lookup = a.cmd in ("show", "trace", "payload", "receipt", "verify", "task", "attempts")
-    if not lookup and a.cmd not in ("submit", "control"):
+    once = a.cmd == "node" and a.action == "resume-one"
+    if not lookup and a.cmd not in ("submit", "control") and not once:
         return Registry(directory(), a.timeout)
     home = directory(True, catalog_only=True)
     try:
@@ -293,7 +302,9 @@ def respond(operation, *, options=None):
         raw = encode(dict(schema="pos.cli/1", ok=False, code=code, error=message))
     raw += b"\n"
     try:
-        if getattr(options, "cmd", None) == "worker" and stat.S_ISFIFO(os.fstat(1).st_mode):
+        single = (getattr(options, "cmd", None) == "worker" or
+                  getattr(options, "action", None) == "resume-one")
+        if single and stat.S_ISFIFO(os.fstat(1).st_mode):
             if not _worker_reply(raw, max(1, min(options.timeout, 300))):
                 return 5
         else:

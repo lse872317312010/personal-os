@@ -1,6 +1,8 @@
 """Local single-purpose workers. Never infer completion or automatically retry."""
 import sqlite3
 import time
+from collections import Counter
+from re import fullmatch
 
 from . import attempts, node, scheduling, verification
 from .core import Error, decode, digest, encode, require, validate, validate_key
@@ -118,7 +120,7 @@ def latest_outcome(reg, row):
     return latest, receipt
 
 
-def outcome(reg, key):
+def outcome(reg, key, *, recorded_cases=False):
     """One read transaction. Never repeat a submission or grant a new lease."""
     validate_key(key)
     with reg.db:
@@ -128,8 +130,21 @@ def outcome(reg, key):
         saved = decode(entry["response"])
         task = submission(reg, key, entry["hash"], saved)
         latest, receipt = latest_outcome(reg, task)
-        return dict(schema="pos.outcome/1", submission=saved, task=task, attempt=latest,
-                    receipt=receipt)
+        answer = dict(schema="pos.outcome/1", submission=saved, task=task, attempt=latest,
+                      receipt=receipt)
+        if recorded_cases:
+            require(task["state"] == "completed" and latest and not latest["legacy"],
+                    "no completed case journal: use outcome without --recorded-cases", 4)
+            asset, source = verification.manifests(reg, task["spec"]["input"])
+            verification.require_source(reg, source)
+            # latest_outcome already matched the two steps to the end digest
+            # and receipt in this read transaction. Never run the solver here.
+            start = reg.get("work.start", latest["id"])
+            cases, _ = attempts.steps(reg, start)
+            answer["recorded"] = dict(scope="simulation", conditions=asset["conditions"],
+                                      tolerance_a=verification.TOLERANCE_A,
+                                      cases=cases, recomputed=False)
+        return answer
 
 
 TRANSITIONS = {
@@ -183,16 +198,96 @@ def claim(reg, *, expect=None, one_shot=False, pause_on_pressure=False):
             require(expect is None, "expected work is not available on this node", 4)
             return None
         require(expect is None or job == expect, "another job is next: preview again", 4)
-        reg.db.execute("""UPDATE jobs SET state='running', attempt=attempt+1, receipt=NULL,
-                        updated=CURRENT_TIMESTAMP WHERE id=?""", (job,))
-        claimed = _row(reg, job)
-        validate("task", claimed["spec"])
-        require(claimed["spec"]["id"] == job, "task identity mismatch", 4)
-        attempts.start_attempt(reg, claimed, now_ms(), pause_on_pressure=pause_on_pressure)
-        if one_shot:
-            # A dedicated worker can still hold memory while delivering a committed reply.
-            node.watch_exit(reg, attempts.key(claimed))
-        return get(reg, job)
+        return _start(reg, job, one_shot, pause_on_pressure)
+
+
+def _start(reg, job, one_shot, pause_on_pressure):
+    """The caller checked this job and admission in the same write transaction."""
+    reg.db.execute("""UPDATE jobs SET state='running', attempt=attempt+1, receipt=NULL,
+                    updated=CURRENT_TIMESTAMP WHERE id=?""", (job,))
+    claimed = _row(reg, job)
+    validate("task", claimed["spec"])
+    require(claimed["spec"]["id"] == job, "task identity mismatch", 4)
+    attempts.start_attempt(reg, claimed, now_ms(), pause_on_pressure=pause_on_pressure)
+    if one_shot:
+        # A dedicated worker can still hold memory while delivering a committed reply.
+        node.watch_exit(reg, attempts.key(claimed))
+    return get(reg, job)
+
+
+def _paused_version(reg, row, pauses):
+    # A later resume -> pause can keep both the attempt and node generation.
+    # Include the count of committed manual pauses, not a wall clock timestamp.
+    end = attempts.optional(reg, "work.end", attempts.key(row))
+    return digest(encode([attempts.key(row), attempts.snapshot(row), end, pauses]))
+
+
+def paused_versions(reg):
+    """Capture pinned, paused work before installing a fresh snapshot hold."""
+    if node.policy(reg)["paused"]:
+        return {}
+    rows = reg.db.execute("SELECT id FROM jobs WHERE state='paused' AND attempt>0")
+    versions = {}
+    counts = None
+    for job, in rows:
+        row = _row(reg, job)
+        if "input_receipt" not in row["spec"]:
+            continue
+        if counts is None:
+            counts = Counter(h for h, in reg.db.execute("SELECT hash FROM requests"))
+        versions[job] = _paused_version(reg, row, counts[digest(encode(["pause", job]))])
+    return versions
+
+
+def resume_one(reg, job, pin, key):
+    """Owner grants a single foreground attempt, never general admission."""
+    require(fullmatch("[0-9a-f]{64}", pin), "expected the snapshot manifest SHA-256")
+    claimed = None
+
+    def admit():
+        nonlocal claimed
+        restored = attempts.optional(reg, "snapshot.restore", pin)
+        current = node.policy(reg)
+        require(restored and restored["sha256"] == pin and
+                restored.get("held_generation") == current["generation"],
+                "need the unchanged hold of this restored snapshot", 4)
+        node.require_resume(reg, current, additional=restored["unconfirmed"])
+        row = get(reg, job)
+        pauses, = reg.db.execute("SELECT count(*) FROM requests WHERE hash=?",
+                                 (digest(encode(["pause", job])),)).fetchone()
+        require(row["state"] == "paused" and "input_receipt" in row["spec"] and
+                restored["paused_versions"].get(job) == _paused_version(reg, row, pauses),
+                "expected an unchanged pinned pause from this snapshot", 4)
+        last, _ = latest_outcome(reg, row)
+        require(last and not last["legacy"] and last["state"] == "paused" and
+                0 < last["completed"] < attempts.STEPS, "need a partial checkpoint", 4)
+        # Only this row becomes eligible, inside the transaction. Other
+        # processes see the hold before and after, including during execution.
+        require(not reg.db.execute("SELECT 1 FROM jobs WHERE state='queued'").fetchone(),
+                "unexpected open queue", 4)
+        reg.db.execute("UPDATE jobs SET state='queued' WHERE id=?", (job,))
+        require(scheduling.next_job(reg) == job and not node.resource_reasons(reg),
+                "cannot run this checkpoint here", 4)
+        claimed = _start(reg, job, one_shot=True, pause_on_pressure=True)
+        start = reg.get("work.start", attempts.key(claimed))
+        require(start["checkpoint_valid"] and len(start["restored"]) == last["completed"],
+                "cannot reuse this checkpoint", 4)
+        admission = dict(schema="pos.resume-admission/1", persisted=True, job=job, snapshot=pin,
+                         attempt=claimed["attempt"], generation=current["generation"])
+        # Exactly one use of this restore hold. The request table only hashes
+        # inputs, so bind its reply to the key in the immutable journal too.
+        reg._store("work.resume", pin, dict(sha256=digest(encode([key, admission]))))
+        return admission
+
+    admission = reg.transaction(key, ["resume-one/1", job, pin], admit)
+    if claimed is not None:
+        _run(reg, claimed, attempts.STEPS, True)
+    else:
+        original = attempts.optional(reg, "work.resume", pin)
+        require(original and original["sha256"] == digest(encode([key, admission])) and
+                admission["job"] == job and admission["snapshot"] == pin,
+                "resume admission mismatch: check the original outcome", 4)
+    return dict(admission=admission, replayed=claimed is None, task=get(reg, job))
 
 
 def _live(reg, claimed, *, reconcile=False):
@@ -320,6 +415,10 @@ def work(reg, max_steps=attempts.STEPS, *, expect=None, one_shot=False, pause_on
     row = claim(reg, expect=expect, one_shot=one_shot, pause_on_pressure=pause_on_pressure)
     if row is None:
         return {"state": "idle"}
+    return _run(reg, row, max_steps, pause_on_pressure)
+
+
+def _run(reg, row, max_steps, pause_on_pressure):
     spec = row["spec"]
     start = time.monotonic()
     expected = None

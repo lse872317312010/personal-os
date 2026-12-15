@@ -9,7 +9,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from . import attempts, jobs, node, scheduling
+from . import attempts, jobs, node, resources, scheduling
 from .core import Error, Registry, decode, digest, directory, encode, require, validate
 
 SCHEMA = "pos.local-snapshot/1"
@@ -79,6 +79,7 @@ def _audit(home, timeout, deadline):
         require(db.execute("PRAGMA user_version").fetchone()[0] == 1 and
                 [r[0] for r in db.execute("PRAGMA integrity_check")] == ["ok"],
                 "index integrity check failed", 4)
+        admissions = {}
         for kind, ref in db.execute("SELECT kind,ref FROM records"):
             _tick(deadline)
             doc = reg.get(kind, ref)
@@ -90,6 +91,8 @@ def _audit(home, timeout, deadline):
             elif kind == "receipt":
                 for asset in doc["artifacts"]:
                     reg.get("asset", asset)
+            elif kind == "work.resume":
+                admissions[ref] = doc["sha256"]
         submissions = set()
         for key, fingerprint, raw in db.execute("SELECT key,hash,response FROM requests"):
             _tick(deadline)
@@ -100,6 +103,12 @@ def _audit(home, timeout, deadline):
                 row = jobs.submission(reg, key, fingerprint, reply)
                 jobs.latest_outcome(reg, row)
                 submissions.add(row["id"])
+            if isinstance(reply, dict) and reply.get("schema") == "pos.resume-admission/1":
+                pin = reply["snapshot"]
+                require(admissions.pop(pin, None) == digest(encode([key, reply])) and
+                        fingerprint == digest(encode(["resume-one/1", reply["job"], pin])),
+                        "resume admission mismatch", 4)
+        require(not admissions, "missing resume admission", 4)
         for job, in db.execute("SELECT id FROM jobs"):
             _tick(deadline)
             row = jobs.get(reg, job)
@@ -171,6 +180,17 @@ def check(folder, pin, deadline, stage=None):
     return dict(bytes_match=True, sha256=pin, **manifest)
 
 
+def _unconfirmed(reg, deadline):
+    """A settled worker from an older CLI may still be delivering its reply."""
+    waiting = []
+    watched = set(node.policy(reg)["watched"])
+    for ref, start in reg.records("work.start", ""):
+        _tick(deadline)
+        if ref not in watched and resources.process_sample(start)["present"] is not False:
+            waiting.append(ref)
+    return waiting
+
+
 def restore(folder, pin, destination, timeout):
     """Quarantine a new local copy before making registry.db visible."""
     deadline = time.monotonic() + timeout
@@ -182,16 +202,23 @@ def restore(folder, pin, destination, timeout):
         with closing(reg.db) as db:
             with db:
                 db.execute("BEGIN IMMEDIATE")
+                source_paused = node.policy(reg)["paused"]
                 active = [r[0] for r in db.execute(
                     "SELECT id FROM jobs WHERE state IN (?,?,?) ORDER BY id", attempts.ACTIVE)]
                 for job in active:
                     _tick(deadline)
                     jobs.finish(reg, jobs.get(reg, job), "unknown",
                                 "snapshot of active work: check the original outcome before rechecking")
+                versions = jobs.paused_versions(reg)
+                unconfirmed = _unconfirmed(reg, deadline) if versions else []
+            held = node.control(reg, "pause", "hold-copy-" + pin)["policy"]
+            require(held["paused"] and held == node.policy(reg), "restored node is not paused", 4)
+            with db:
                 reg._store("snapshot.restore", pin,
-                           dict(sha256=pin, at_ms=jobs.now_ms(), reconciled=active))
-            node.control(reg, "pause", "hold-copy-" + pin)
-            require(node.policy(reg)["paused"], "restored node is not paused", 4)
+                           dict(sha256=pin, at_ms=jobs.now_ms(), reconciled=active,
+                                source_paused=source_paused,
+                                held_generation=held["generation"], paused_versions=versions,
+                                unconfirmed=unconfirmed))
         counts = _audit(stage, timeout, deadline)
         require(not any(counts["tasks"].get(state) for state in (*attempts.ACTIVE, "queued")),
                 "active work in restored copy", 4)

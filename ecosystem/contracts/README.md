@@ -22,11 +22,15 @@ JSON Schema 2020-12，UTF-8。字段集合及枚举以本目录机器契约为�
 
 [pos.outcome/1](../jobs.py) 以原工作单提交键只读查询。单一数据库读事务关联 submission、task、attempt 和 receipt。提交凭证保留原 ID 与输入，不随状态变化。工作单可选的 input_receipt 指明原始仿真执行，同时进入提交凭证、请求指纹和检查点。省略时保留原格式和按内容核验的语义。attempt 和 receipt 允许 null。当前任务可能已重新排队或被取消，回执仍只描述对应尝试。旧版缺过程日志时不补造检查点。
 
+显式请求 `--recorded-cases` 时，已完成且日志和来源仍可核对的单另有 recorded 字段，包含仿真范围、条件、容差、按顺序记录的两组摘要和 recomputed=false。无此选项时输出不变。节点在恢复后的初始保护暂停下可另有 initial_hold，包含清单摘要 snapshot 和原节点暂停标记 source_paused。缺失或 null 时不得推定原节点在接单。
+
 [pos.node-plan/1](../scheduling.py) 在本机索引上只读预览。blocked_by 为节点拒绝条件，candidates 分页列出等待中的工作单及每项的首个阻塞原因。selected 是整个队列在当次观测下的首个可领取 ID，也可为 null。范围为本机 Pinned 的 pulse.verify，未签发租约或执行授权。
 
 [pos.node-policy/1](../node.py) 只属于当前本地索引。generation 逐次增加，paused 控制准入，limits 记录并发上限（1–8）、内存和磁盘可用量下限（MiB）与接电要求，watched 保存暂停与结果待核对时仍需观测的尝试引用。pos.node/1 只读观测包含当前策略、活动任务、进程存活证据及资源读数。空值代表未知或不适用。策略和任务状态在同一数据库的写事务内更新。
 
 [pos.local-snapshot/1](../snapshot.py) 是所有者在本机保存的私有完整恢复点。manifest.json 固定索引版本、保存时间、统计和文件摘要。只含 index.sqlite3 及可选 catalog.json 的说明，清单本身的摘要由所有者另存。恢复时记录 snapshot.restore，与来源清单摘要关联，写入新目录并暂停。不用于跨设备交换或共享资产。
+
+[pos.resume-admission/1](../jobs.py) 记录所有者在新恢复目录点名续办的尝试。admission 含 persisted、job、snapshot（原清单摘要）、attempt（新尝试编号）和 generation（初始保护暂停代次）。领取与 work.resume 校验摘要同时提交。恢复时只记录暂停版本与进程证据，不授予执行权限。普通观察名单之外尚需补查的旧进程在 node status 的可选 recovery_workers 中单列。任务状态、原回执与结果仍按 outcome 核对。重放键不会重新执行。详见[恢复约束](../../docs/LOCAL_RECOVERY.md#仅续办一个断点)。
 
 摘要采用 SHA-256。文件用原始字节，结构化投影用 Python JSON 的 UTF-8、键排序、无多余空格、非 ASCII 不转义表示。Git 对象保留完整提交和相对路径。内置实验的证据记录原索引与 OCR 摘要、媒体摘要、行号、时刻；实验存模型文件摘要、环境版本、六列轨迹与独立校验。列顺序为秒、d/q 电流 A、机械角速度 rad/s、角度 rad、电磁转矩 Nm。摘要用于发现损坏，不能替代签名。
 
