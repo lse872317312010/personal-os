@@ -73,6 +73,30 @@
   },
   {
     "schema": "pos.capability/1",
+    "id": "quantos.demo",
+    "project": "QuantOs",
+    "invoke": "python -m quantos.backtest.cli --input examples/backtrader_demo.csv --output NEW_FILE --compare-costs",
+    "inputs": "QuantOs 独立项目的固定合成样例",
+    "outputs": "quantos.costs.v1 原生回放报告，包含失败场景",
+    "environment": "QuantOs src、Python 3.12、Backtrader 1.9.78.123",
+    "permissions": "local-demo-only",
+    "resources": "本地 CPU，写入新文件，无账户或网络",
+    "acceptance": "先查询旧资产。原生退出 0、1、2 分别表示完整、存在失败场景、运行无效。仅限历史探索"
+  },
+  {
+    "schema": "pos.capability/1",
+    "id": "quantos.costs",
+    "project": "QuantOs",
+    "invoke": "python3 integrations/quantos_costs.py --quantos DIR register REPORT --key KEY",
+    "inputs": "固定公开合成日线、QuantOs 原生三档成本报告",
+    "outputs": "仅本地候选、分场景结果与拒绝原因、演示回执",
+    "environment": "对账需 Python 3.10+ 与 Git。原生回放需独立 Python 3.12 与 Backtrader 1.9.78.123",
+    "permissions": "local-demo-only",
+    "resources": "120 条合成日线，不接账户、行情或交易接口",
+    "acceptance": "核对信号、下次开盘、费用、现金、权益与回撤。留存部分失败和全部失败，禁止晋级"
+  },
+  {
+    "schema": "pos.capability/1",
     "id": "pipeline.review",
     "project": "embedded-project-pipeline",
     "invoke": "python3 -m pipeline verify ORDER EVIDENCE --json",

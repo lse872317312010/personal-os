@@ -221,6 +221,18 @@ class Registry(Catalog):
             self._store("payload", ref, payload)
         return self._store("asset", ref, doc)
 
+    def _projection(self, name, project, kind, title, source, conditions, parents, data, *,
+                    verification="candidate"):
+        """Content-addressed records for reviewed adapters, never external manifests."""
+        sha = digest(encode(data))
+        version = content_version(project, source, conditions, parents, sha)
+        ref = name + "@" + version
+        doc = dict(schema="pos.asset/1", id=name, version=version, project=project, kind=kind,
+                   title=title, source=source, location="pos:" + ref, sha256=sha,
+                   conditions=conditions, dependencies=parents, sharing="local-only",
+                   verification=verification)
+        return self._asset(doc, payload=data)
+
     def payload(self, ref):
         doc = self.get("asset", ref)
         require(doc["location"] == "pos:" + ref, "no local payload", 3)

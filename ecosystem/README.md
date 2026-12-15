@@ -86,6 +86,8 @@ review 在本地复算新增轨迹，无需 OEAL 或网络。原索引保留完�
 
 ## 登记其他成果
 
+QuantOs 的合成回放先查 `./pos --read-only assets --query quantos.costs`，再按[使用说明](../docs/QUANTOS.md)调用独立项目的 CLI 或复核旧回执。L2 只登记限定演示的候选摘要。
+
 `./pos register asset FILE --key KEY` 和 `./pos register receipt FILE --key KEY` 接收[契约](contracts/README.md)限定的单个 JSON 对象。外部资产只接受 candidate，外部回执不允许自称验收通过。不会读取 location 对应的文件或 URL。已有后续版本时增补依赖关系，不覆盖旧版。
 
 接单领域只支持公开样例的受限登记。在 8210b6a 的独立项目上执行以下操作，PIPELINE 为该目录，OUT 为本地私有临时目录的绝对路径。这里校验演示输出字段，无法仅凭输入 JSON 证明命令真正运行过。
@@ -116,9 +118,9 @@ JOB 取自 persisted=true 的 id。重复提交返回原提交凭证，当前状
 命令返回 pos.cli/1 单个 JSON 对象。成功取 data，错误检查 code 和 error。0 成功，2 参数或契约错误，3 引用不存在，4 冲突、权限或完整性拒绝，5 文件、数据库、工具或超时失败。目录和索引列表支持 query、limit（1–100）与 offset。全局 --timeout 单位为秒，作用于每次本地工具和数据库锁等待。--read-only 不创建索引。intent、projects 与 capabilities 可在无索引时查询。写入使用全局幂等键，相同请求返回原结果，不同请求冲突。键不能包含机密。SQLite 在提交成功后才回传结果。
 
 ```sh
-OEAL_ROOT="$OEAL" python3 -m unittest discover -s ecosystem/tests -v
+OEAL_ROOT="$OEAL" QUANTOS_ROOT="$QUANTOS" python3 -m unittest discover -s ecosystem/tests -v
 bash tool/check_contracts.sh
 npm --prefix services/agent_gateway test
 ```
 
-不指定 OEAL_ROOT 会跳过模型集成测试。CI 仅用合成时序和已审查的真实模型。原生验收见[宿主说明](../integrations/codex/README.md)。
+不指定 OEAL_ROOT 或 QUANTOS_ROOT 时跳过对应的模型集成测试。全量运行还需 Python 3.12 和 `backtrader==1.9.78.123`。CI 仅用合成输入和已审查的真实工具。原生验收见[宿主说明](../integrations/codex/README.md)。
