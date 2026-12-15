@@ -109,6 +109,18 @@
   },
   {
     "schema": "pos.capability/1",
+    "id": "node.local",
+    "project": "personal-os",
+    "invoke": "./pos --read-only node status",
+    "inputs": "本机当前 POS_HOME。显式 node pause、resume、configure 需要幂等键",
+    "outputs": "pos.node/1，资源观测、准入、任务状态、受控进程及退出观测",
+    "environment": "Python 3.10+，psutil 提供跨平台资源与进程观测",
+    "permissions": "owner-local-only",
+    "resources": "单次读取，无后台监控",
+    "acceptance": "只约束本索引的一次性 worker。未知保留空值，暂停与进程退出分别核对"
+  },
+  {
+    "schema": "pos.capability/1",
     "id": "strategy.history",
     "project": "personal-os",
     "invoke": "services/agent_gateway/history-export.mjs",
