@@ -16,6 +16,7 @@ from ecosystem.reuse import reuse
 from ecosystem.study import study
 from ecosystem.tests.test_registry import Local
 from ecosystem.tests.test_study import fixture
+from integrations.codex.answer import READER
 from integrations.github.reuse import STORE, recover
 
 
@@ -94,6 +95,21 @@ class Handoff(Local):
         self.assertEqual(answer["commit"], commit)
         self.assertEqual(answer["sha256"], digest(self.blob))
         self.assertFalse(answer["origin_authenticated"])
+        grade = [sys.executable, "-S", "-B", "integrations/codex/answer.py", "check",
+                 "--from-git", str(store), "--commit", commit, "--ref", self.ref,
+                 "--receipt", answer["receipt"]]
+        doc = {name: answer[name] for name in READER["required"] if name in answer}
+        doc.update(hardware_measured=False, interpretation="仅验证字段核对")
+        graded = subprocess.run(grade, input=encode(doc), capture_output=True, check=True,
+                                env={**os.environ, "POS_HOME": str(missing)})
+        summary = json.loads(graded.stdout)["data"]
+        self.assertTrue(summary["facts_match"])
+        self.assertEqual(summary["model_rerun"], "not_checked")
+        self.assertFalse(missing.exists())
+        doc["cases"] = list(reversed(doc["cases"]))
+        rejected = subprocess.run(grade, input=encode(doc), capture_output=True,
+                                  env={**os.environ, "POS_HOME": str(missing)})
+        self.assertEqual(rejected.returncode, 4)
         self.assertEqual(answer, self.cli("reuse", "--from-git", store, "--ref", self.ref,
                                          "--receipt", answer["receipt"]))
         self.cli("reuse", "--from-git", store, "--ref", self.ref,
