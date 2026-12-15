@@ -137,7 +137,7 @@
     "project": "QuantOs",
     "invoke": "python3 integrations/quantos_costs.py --quantos DIR register REPORT --key KEY",
     "inputs": "固定公开合成日线、原生报告。无索引且有独立留存的完整引用时，只读运行 python3 -B -S integrations/quantos_costs.py --quantos DIR recheck-file REF REPORT",
-    "outputs": "本地登记候选与演示回执。文件核对仅返回版本、各场景结果、失败原因和可用的成本拆分",
+    "outputs": "本地登记候选与演示回执。只读核对返回版本、场景结果、失败原因和可用的成本拆分。完整报告用 explain 或 recheck-file 加 --drawdowns 可查持仓次数、峰谷和恢复时间，见 docs/QUANTOS.md#最大回撤与恢复时间",
     "environment": "文件核对需 Python 3.10+ 标准库与 Git。登记另需 POS 依赖。原生回放需独立 Python 3.12 与 Backtrader 1.9.78.123",
     "permissions": "local-demo-only",
     "resources": "120 条合成日线，不接账户、行情或交易接口",

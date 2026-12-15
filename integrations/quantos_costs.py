@@ -188,18 +188,44 @@ def review(reg, ref, raw, report):
     return verified["check"]
 
 
-def explain(reg, ref, raw, report):
+def explain(reg, ref, raw, report, *, drawdowns=False):
     """Attribute the benchmark minus strategy gap on the reviewed demo's fixed fill paths."""
-    return _explanation(ref, raw, report, review(reg, ref, raw, report))
+    return _explanation(ref, raw, report, review(reg, ref, raw, report), drawdowns=drawdowns)
 
 
-def _explanation(ref, raw, report, check):
+def _slippage(orders, opens):
+    return sum((1 if order["side"] == "buy" else -1) * order["units"] *
+               (amount(order["price"]) - opens[order["fill"]]) for order in orders)
+
+
+def _drawdown(book, timestamps, opens, expected):
+    """Locate the already reconciled maximum in the demo's closing equity series."""
+    values = [amount(value) for value in book["equity"]]
+    high = peak = trough = 0
+    worst = Decimal(0)
+    for i, value in enumerate(values):
+        if value > values[high]:
+            high = i
+        pct = 100 * (values[high] - value) / values[high]
+        if pct > worst:  # Keep the first trough and the first equal high before it.
+            worst, peak, trough = pct, high, i
+    match(expected, worst)
+    recovered = next((timestamps[i] for i in range(trough + 1, len(values))
+                      if values[i] >= values[peak]), None)
+    # Each validated fill opens or closes the entire 50-unit position at the open.
+    held = sum((len(values) - o["fill"]) * (1 if o["side"] == "buy" else -1)
+               for o in book["orders"])
+    window = [o for o in book["orders"] if peak < o["fill"] <= trough]
+    cost = sum((amount(o["fee"]) for o in window), Decimal(0)) + _slippage(window, opens)
+    return dict(held_closes=held, closes=len(values), peak_at=timestamps[peak],
+                peak_equity=float(values[peak]), trough_at=timestamps[trough],
+                trough_equity=float(values[trough]), recovered_at=recovered,
+                max_drawdown_pct=float(worst), window_cost=float(cost.quantize(TOLERANCE)))
+
+
+def _explanation(ref, raw, report, check, *, drawdowns):
     require(check["status"] == "complete", "explanation requires three complete scenarios", 4)
     opens = [Decimal(row["open"]) for row in csv.DictReader(io.StringIO(raw.decode()))]
-
-    def slippage(book):
-        return sum((1 if order["side"] == "buy" else -1) * order["units"] *
-                   (amount(order["price"]) - opens[order["fill"]]) for order in book["orders"])
 
     def gap(case):
         return amount(case["benchmark"]["final_value"]) - amount(case["strategy"]["final_value"])
@@ -225,7 +251,7 @@ def _explanation(ref, raw, report, check):
         run = native["report"]
         difference = gap(case)
         fees = amount(case["strategy"]["fees"]) - amount(case["benchmark"]["fees"])
-        slip = slippage(run["strategy"]) - slippage(run["benchmark"])
+        slip = _slippage(run["strategy"]["orders"], opens) - _slippage(run["benchmark"]["orders"], opens)
         require(abs(difference - zero - fees - slip) <= TOLERANCE, "unexplained cost gap", 4)
         # Round native binary-price noise only after the accounting identity has passed.
         slip = slip.quantize(TOLERANCE)
@@ -233,6 +259,11 @@ def _explanation(ref, raw, report, check):
         cases.append(dict(id=case["id"], gap=float(difference), extra_fees=float(fees),
                           extra_slippage=float(slip), extra_cost=float(extra),
                           cost_share_pct=float(100 * extra / difference) if difference else None))
+        if drawdowns:
+            cases[-1]["drawdowns"] = {
+                side: _drawdown(run[side], run["timestamps"], opens, case[side]["max_drawdown_pct"])
+                for side in ("strategy", "benchmark")
+            }
     return dict(schema="pos.cost-explanation/1", scope=check["scope"], conditions=check["conditions"],
                 asset=ref, report_sha256=digest(encode(report)), gap_definition="benchmark_minus_strategy",
                 zero_cost_gap=float(zero), flat_intervals=intervals, cases=cases,
@@ -247,7 +278,7 @@ def report_bytes(path):
     return wire
 
 
-def recheck_file(ref, raw, report):
+def recheck_file(ref, raw, report, *, drawdowns=False):
     """Reconcile a supplied ledger against its full content reference without reading history."""
     verified = projection(raw, report)
     source = REV + ":" + CSV
@@ -260,7 +291,8 @@ def recheck_file(ref, raw, report):
                reference(verified["report_sha256"]): NATIVE_SCHEMA}
     require(ref in schemas, "report version mismatch", 4)
     check = verified["check"]
-    detail = _explanation(ref, raw, report, check) if check["status"] == "complete" else None
+    detail = (_explanation(ref, raw, report, check, drawdowns=drawdowns)
+              if check["status"] == "complete" else None)
     return dict(schema="pos.cost-recheck/1", scope=check["scope"], matched_ref=ref,
                 matched_schema=schemas[ref],
                 source=source, canonical_report_sha256=verified["report_sha256"], check=check,
@@ -280,10 +312,13 @@ def main():
         read = sub.add_parser(name)
         read.add_argument("ref")
         read.add_argument("report", type=Path)
+        if name != "review":
+            read.add_argument("--drawdowns", action="store_true",
+                              help="also locate each complete demo's peak, trough and recovery")
     args = parser.parse_args()
     raw = archive.blob(args.quantos, REV, CSV, 10)
     if args.command == "recheck-file":
-        return recheck_file(args.ref, raw, decode(report_bytes(args.report)))
+        return recheck_file(args.ref, raw, decode(report_bytes(args.report)), drawdowns=args.drawdowns)
     require(args.report.is_file() and args.report.stat().st_size <= 128_000,
             "expected single demo report")
     report = decode(args.report.read_bytes())
@@ -291,7 +326,7 @@ def main():
     reg = Registry(directory(readonly), readonly=readonly)
     try:
         if args.command == "explain":
-            return explain(reg, args.ref, raw, report)
+            return explain(reg, args.ref, raw, report, drawdowns=args.drawdowns)
         if readonly:
             return review(reg, args.ref, raw, report)
         return register(reg, raw, report, args.key)
