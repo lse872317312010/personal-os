@@ -105,6 +105,8 @@ Local Motion Comic 与 Pocket NAS 按[成片归档核对](../docs/MEDIA_ARCHIVE.
 
 QuantOs 的合成回放先查 `./pos --read-only assets --query quantos.costs`，再按[使用说明](../docs/QUANTOS.md)调用独立项目的 CLI 或复核旧回执。L2 只登记限定演示的候选摘要。
 
+Android Automation 先查 `./pos --read-only discover --query android-automation`，可按[框架回执复核](../docs/ANDROID_FRAMEWORK.md)核对特定预发布包与原始 JUnit 明细。只支持模拟器证据，不接入手机。
+
 `./pos register asset FILE --key KEY` 和 `./pos register receipt FILE --key KEY` 接收[契约](contracts/README.md)限定的单个 JSON 对象。外部资产只接受 candidate，外部回执不允许自称验收通过。不会读取 location 对应的文件或 URL。已有后续版本时增补依赖关系，不覆盖旧版。
 
 接单领域只支持公开样例的受限登记。在 8210b6a 的独立项目上执行以下操作，PIPELINE 为该目录，OUT 为本地私有临时目录的绝对路径。这里校验演示输出字段，无法仅凭输入 JSON 证明命令真正运行过。

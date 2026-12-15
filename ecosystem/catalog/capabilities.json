@@ -145,6 +145,18 @@
   },
   {
     "schema": "pos.capability/1",
+    "id": "android.framework",
+    "project": "android-automation",
+    "invoke": "python3 integrations/android_release.py --help",
+    "inputs": "包含指定提交的本地 Git 仓库及已下载的六个公开预发布附件",
+    "outputs": "校验和、原项目一致性核对和 API 30 模拟器框架回执。指定键时登记为候选",
+    "environment": "Python 3.11+、Git、POS 契约依赖",
+    "permissions": "owner-local-files-only",
+    "resources": "约 50 MiB 临时磁盘空间。无设备、网络或安装操作",
+    "acceptance": "限固定预发布附件、脚本和模拟器框架回执对账。APK 验签、生产适配器与真机均独立验收"
+  },
+  {
+    "schema": "pos.capability/1",
     "id": "node.local",
     "project": "personal-os",
     "invoke": "./pos --read-only node status",
