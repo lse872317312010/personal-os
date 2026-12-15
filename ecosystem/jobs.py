@@ -2,7 +2,7 @@
 import sqlite3
 import time
 
-from . import attempts, verification
+from . import attempts, node, verification
 from .core import Error, decode, digest, encode, require, validate
 from .reuse import origin
 
@@ -23,8 +23,8 @@ def submit(reg, ref, key, priority, seconds):
         asset = reg.get("asset", ref)
         require(asset["id"] == "pwm.pulse" and asset["verification"] == "verified",
                 "ineligible input", 4)
-        reg.db.execute("INSERT INTO jobs(id,spec,state,checkpoint) VALUES(?,?,'queued',?)",
-                       (spec["id"], encode(spec), asset["sha256"]))
+        reg.db.execute("INSERT INTO jobs(id,spec,state,checkpoint) VALUES(?,?,?,?)",
+                       (spec["id"], encode(spec), node.queued_state(reg), asset["sha256"]))
         return {"persisted": True, "id": spec["id"], "input": ref}
     return reg.transaction(key, spec, insert)
 
@@ -45,11 +45,11 @@ def history(reg, job, limit, offset):
 
 
 TRANSITIONS = {
-    "pause": {"queued": "paused", "running": "pause_requested"},
+    "pause": {"queued": "paused", "running": "pause_requested", "node_held": "paused"},
     "resume": {"paused": "queued"},
     "cancel": {"queued": "cancelled", "paused": "cancelled", "failed": "cancelled",
                "unknown": "cancelled", "running": "cancel_requested",
-               "pause_requested": "cancel_requested"},
+               "pause_requested": "cancel_requested", "node_held": "cancelled"},
     "retry": {"failed": "queued"},
     "reconcile": {state: "unknown" for state in attempts.ACTIVE},
     "recheck": {"unknown": "queued"},
@@ -61,6 +61,8 @@ def control(reg, job, action, key):
         row = _row(reg, job)
         target = TRANSITIONS[action].get(row["state"])
         require(target, "invalid transition", 4)
+        if target == "queued":
+            target = node.queued_state(reg)
         if target == "unknown":
             finish(reg, row, "unknown", "owner requested reconciliation")
         else:
@@ -88,6 +90,8 @@ def recover(reg, key):
 def claim(reg):
     with reg.db:
         reg.db.execute("BEGIN IMMEDIATE")
+        if not node.admitted(reg):
+            return None
         row = reg.db.execute("""SELECT id FROM jobs WHERE state='queued'
             ORDER BY json_extract(CAST(spec AS TEXT),'$.priority') DESC,rowid LIMIT 1""").fetchone()
         if not row:

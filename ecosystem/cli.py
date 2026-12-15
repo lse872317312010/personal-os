@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import handoff, jobs
+from . import handoff, jobs, node
 from .core import Catalog, Error, Registry, decode, directory, encode, require
 from .reuse import reuse
 from .study import study
@@ -33,6 +33,17 @@ def parser():
     attempts.add_argument("ref")
     attempts.add_argument("--limit", type=int, default=50)
     attempts.add_argument("--offset", type=int, default=0)
+    local = sub.add_parser("node", help="Manage workers sharing this local index")
+    actions = local.add_subparsers(dest="action", required=True)
+    actions.add_parser("status")
+    for name in ("pause", "resume", "configure"):
+        control = actions.add_parser(name)
+        control.add_argument("--key", required=True)
+        if name == "configure":
+            control.add_argument("--max-workers", type=int)
+            control.add_argument("--reserve-disk-mib", type=int)
+            control.add_argument("--reserve-memory-mib", type=int)
+            control.add_argument("--require-ac", action=argparse.BooleanOptionalAction)
     for name in ("projects", "capabilities", "assets", "receipts", "tasks"):
         q = sub.add_parser(name)
         q.add_argument("--query", default="")
@@ -103,7 +114,12 @@ def dispatch(reg, a):
         return handoff.prepare(reg, a.ref)
     if cmd == "task":
         return jobs.get(reg, a.ref)
+    if cmd == "node" and a.action == "status":
+        return node.status(reg)
     require(not a.read_only, "read-only request", 4)
+    if cmd == "node":
+        changes = {k: v for k, v in vars(a).items() if k in node.DEFAULTS and v is not None}
+        return node.control(reg, a.action, a.key, changes)
     if cmd == "register":
         require(a.file.is_file() and a.file.stat().st_size <= 65536, "expected a small manifest")
         doc = decode(a.file.read_bytes())
@@ -128,7 +144,13 @@ def execute():
         return handoff.from_git(a.from_git, a.commit, a.ref, a.query, a.timeout, list_only=a.list)
     if a.cmd in ("intent", "projects", "capabilities"):
         return dispatch(Catalog(directory(True, catalog_only=True)), a)
-    readonly = a.read_only or a.cmd in ("reuse", "handoff")
+    if a.cmd == "node" and a.action == "status":
+        home = directory(True, catalog_only=True)
+        index = home / "registry.db"
+        if not index.exists() and not index.is_symlink():
+            return node.uninitialized(home)
+    readonly = a.read_only or a.cmd in ("reuse", "handoff") or (
+        a.cmd == "node" and a.action == "status")
     reg = Registry(directory(readonly), a.timeout, readonly)
     try:
         return dispatch(reg, a)

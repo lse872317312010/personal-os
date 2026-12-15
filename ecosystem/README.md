@@ -126,6 +126,27 @@ JOB 取自 persisted=true 的 id。重复提交或控制返回原凭证，当前
 
 租约只限同一个本地数据库。领取时生成代次，提交步骤时刷新进度时间。连续 15 秒无新进度或超出尝试预算 5 秒时租约到期，以较早者为准。系统时钟回退至上次进度之前也按过期处理。旧代次或过期进程不能提交完成回执。seconds 是每次核验的时间预算，不支持强制终止任意进程。此能力没有跨机接替保证。
 
+## 优先把本机留给用户
+
+一个节点在这里指同一台机器上使用同一 POS_HOME 的 POS 核验进程。该入口只约束 `pos worker`，不接管独立运行的专业程序、其他索引或其他设备。所有工作进程都需使用本版代码。不要让不同机器共享 SQLite 文件。
+
+```sh
+./pos --read-only node status
+./pos node pause --key take-001
+./pos --read-only node status
+./pos node resume --key return-001
+```
+
+* 暂停在同一事务内阻止领单，排队单和新单进入 node_held，正在工作的进程收到暂停请求。等待 active 为空再核实 workers 和 watched_processes_exited。已知进程以 PID 和创建时间匹配，避免误认被复用的 PID。仅当受观察的原进程全部消失时该值才为 true。没有可核对的对象或缺少观测时为 null。无清理其他进程的操作。
+* 恢复接单时只释放 node_held。手动暂停的任务和因暂停结束本次尝试的任务仍为 paused，须显式 control resume 才能继续。状态为 unknown 的任务不参与。失联时先按上一节核对。暂停状态跨进程持久化。
+* 默认最多一项活动工作。可配置下次领取时所需的空闲空间和电源条件。以下命令仅为示例。0 关闭对应的空间门槛，`--no-require-ac` 关闭接电要求。任一明确要求的指标未知或不足时拒绝领取，检查 blocked_by。调整门槛不终止运行中的进程，主动收回资源用 node pause。
+
+```sh
+./pos node configure --max-workers 1 --reserve-memory-mib 256 --reserve-disk-mib 128 --require-ac --key policy-001
+```
+
+cpu_capacity 计入可见的 CPU 亲和性和 Linux cgroup v2 配额，memory_available_bytes 取可用内存与可见 cgroup 余量的较小值。这些是采样值，不能当作预留成功或硬限额。未建索引时仍可用标准库查节点，返回 index_missing，不自动初始化。未获取 GPU、温度、用户活动与模型额度，不猜测其值。
+
 ## 稳定接口与测试
 
 命令返回 pos.cli/1 单个 JSON 对象。成功取 data，错误检查 code 和 error。0 成功，2 参数或契约错误，3 引用不存在，4 冲突、权限或完整性拒绝，5 文件、数据库、工具或超时失败。目录和索引列表支持 query、limit（1–100）与 offset。全局 --timeout 单位为秒，作用于每次本地工具和数据库锁等待。--read-only 不创建索引。intent、projects 与 capabilities 可在无索引时查询。写入使用全局幂等键，相同请求返回原结果，不同请求冲突。键不能包含机密。SQLite 在提交成功后才回传结果。

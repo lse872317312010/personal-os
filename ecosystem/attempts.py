@@ -2,6 +2,7 @@
 import os
 
 from .core import Error, digest, encode, require
+from .resources import process_birth
 
 VERSION = "pulse.verify/2"
 ACTIVE = ("running", "pause_requested", "cancel_requested")
@@ -68,7 +69,8 @@ def start_attempt(reg, row, now):
         # Fail this attempt explicitly, without blocking the next queued job.
         restored, valid = [], False
     record = dict(schema="pos.attempt/1", id=key(row), snapshot=stamp, verifier=VERSION,
-                  pid=os.getpid(), started_ms=now, restored=restored, checkpoint_valid=valid,
+                  pid=os.getpid(), process_birth=process_birth(), started_ms=now,
+                  restored=restored, checkpoint_valid=valid,
                   deadline_ms=now + row["spec"]["budget"]["seconds"] * 1000)
     reg._store("work.start", key(row), record)
 
