@@ -2,6 +2,19 @@
 
 用于用户明确选定的非敏感本地样本。先用 `./pos --read-only assets --query media.readback` 检索，已有对应版本时直接复核。只有用户授权制作或传输时才操作相应项目。POS 适配器只读取给定文件和本地索引，不发起渲染、传输、设备登录、采集或发布。
 
+## 按登记键找回两个上传编号
+
+如果登记后没有收到回复，或原工作目录不可用，先在同一索引或[已核对的本机恢复副本](LOCAL_RECOVERY.md)里用原键查询。
+
+```sh
+python3 integrations/media_archive.py status --key media-001
+```
+
+* registration 是原登记结果，取 asset 作为下文 REF。receipt 是原本地登记回执。reports 给出每个文件当时的名称、尝试编号 attempt、长度和摘要。相同成片可以对应多次归档，不能用文件名或最近一次登记替代。
+* 查询只读本地索引，核对请求摘要、登记结果、回执、两个资产版本及对应报告。bytes_match 为 null，表示本次未读文件。旧报告的 contents_verified 仅描述当时的核对。当前存储状态、设备和授权需另查。
+* 如已有取回授权，使用原项目的 [drive_download.py](https://github.com/lse872317312010/android-pocket-nas/blob/7b1ada069d4e4e50f0330de957f22634dc8b3cc4/scripts/drive_download.py)，按两个原编号从受信任的只读视图取回到同一个新目录。保持原名，分别确认取回成功后再复核。编号本身不授予读取权限。不要公开报告或尝试编号。
+* 查不到时先确认索引位置、快照时间和登记键。上传和 POS 登记分属不同环节。尚未登记时只能按原上传记录向 Pocket NAS 核对。不要据此重复上传、启动设备或替换原文件。
+
 ## 复核已有副本
 
 使用固定的 media.readback 引用 REF。RESTORED 是已取回的目录，含 episode.mp4 和 episode.srt。无需原工作区、rclone、显卡或重新制作。
@@ -39,4 +52,4 @@ python3 integrations/media_archive.py register --timeline "$TIMELINE" \
 MOTION_ROOT="$STUDIO" POCKET_NAS_ROOT="$NAS" python3 -m unittest ecosystem.tests.test_media_native -v
 ```
 
-查看测试实际状态。未提供项目时该项跳过。常规跨平台套件单独检查本地文件对账、事务和版本语义。
+测试还会把索引快照恢复到新的暂停目录，按原登记键找回两个尝试编号，取回到另一个空目录并核对。未提供项目时该项跳过。常规跨平台套件单独检查本地文件对账、事务和版本语义。另见[回环断线和回执丢失记录](ACCEPTANCE.md#成片取回断线与本地登记回复丢失)。

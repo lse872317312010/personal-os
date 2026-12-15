@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from ecosystem.archive import blob
-from ecosystem.core import decode, encode
+from ecosystem.core import Registry, decode, encode
 from ecosystem.tests.test_registry import Local
 from integrations import media_archive as media
 
@@ -55,12 +55,14 @@ class LocalRoundTrip(Local):
         timeline.write_bytes(encode(dict(size=[320, 180], fps=24, shots=shots)))
         run(sys.executable, "-B", scripts / "assemble.py", timeline)
         native("inbox", drive, "--once")
+        attempts = []
         for name in media.FILES:
             source = render / name
             # Deliberately withhold the publisher. Establish that staging did finish
             # before the one-shot client exited without confirmation.
             wait = native("upload", source, drive, "--timeout", "3", code=1)
             token = re.search(rb"Upload attempt: ([0-9a-f]{32})", wait.stderr)[1].decode()
+            attempts.append(token)
             self.assertTrue((drive / "incoming" / token / "request.json").is_file())
             self.assertFalse((drive / "receipts" / (token + ".json")).exists())
             native("inbox", drive, "--once")
@@ -88,3 +90,21 @@ class LocalRoundTrip(Local):
         deadline = time.monotonic() + 10
         receipt = media.register(self.reg, timeline, render, restored, self.home, "roundtrip", deadline)
         self.assertTrue(media.review(self.reg, receipt["asset"], restored, deadline)["bytes_match"])
+
+        saved, fresh = self.home / "snapshot", self.home / "fresh"
+        pin = self.cli("snapshot", "save", saved)["sha256"]
+        self.cli("snapshot", "restore", saved, "--sha256", pin, "--to", fresh)
+        recovered = Registry(fresh, readonly=True)
+        self.addCleanup(recovered.db.close)
+        status = media.status(recovered, "roundtrip")
+        self.assertEqual(status["registration"], receipt)
+        self.assertEqual([r["attempt"] for r in status["reports"]], attempts)
+        self.assertIsNone(status["bytes_match"])
+        second = self.home / "second"
+        second.mkdir()
+        for report in status["reports"]:
+            native("download", drive, report["attempt"], second)
+        check = media.review(recovered, receipt["asset"], second, time.monotonic() + 10)
+        self.assertTrue(check["bytes_match"])
+        self.assertFalse(check["device_verified"])
+        self.assertEqual(len(list((drive / "receipts").glob("*.json"))), 2)
