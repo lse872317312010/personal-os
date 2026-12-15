@@ -39,13 +39,28 @@ POS_HOME="$FRESH" ./pos --read-only attempts "$JOB"
 
 本机恢复会保留快照中活动尝试的进程观测。若匹配的原进程仍在运行，恢复副本拒绝接单。无法观测时，按[本机暂停与恢复规则](../ecosystem/README.md#优先把本机留给用户)核对。旧快照无法发现快照之后在原目录启动的新进程。
 
+### 恢复整个节点接单
+
+**只有获准重新开放整个队列时，才能执行本段。** `node resume` 会让所有 node_held 重新排队，其他进程可以立即领取它们，后续提交也可排队。若仅获准续办一单，保持节点暂停。逐项暂停当前可见的其他任务也无法保护随后到达的工作。
+
+在恢复目录的 tasks 中确认目标 ID 和状态。也可用原提交键执行 `POS_HOME="$FRESH" ./pos --read-only outcome --key "$SUBMIT_KEY"`。下面假定目标状态为 paused，将其 ID 赋给 PAUSED_JOB。只有 paused 需要下面的 `control resume`。逐条核对结果，遇到失败或状态变化先停下查回。
+
 ```sh
 POS_HOME="$FRESH" ./pos node resume --key recovery-open-001
 POS_HOME="$FRESH" ./pos control resume "$PAUSED_JOB" --key resume-one-001
-POS_HOME="$FRESH" ./pos worker
+POS_HOME="$FRESH" ./pos --read-only node plan
 ```
 
-worker 仍按优先级领取一项，检查返回的任务 ID。对 unknown，普通 retry 被拒绝。只有在核对原结果且确认允许从头重做纯读取核验时，才单独使用 `control recheck`。已失去许可或已确认不应继续时用 cancel。原键仅用于查询或重放同一请求，不能用既有键代替新的恢复指令。
+核对 plan 中的 selected。它应当是准备继续的那张工作单。确认后再运行以下命令。
+
+```sh
+POS_HOME="$FRESH" ./pos worker --expect "$PAUSED_JOB"
+POS_HOME="$FRESH" ./pos --read-only task "$PAUSED_JOB"
+```
+
+若有另一项优先或资源条件改变，指定的任务可能无法领取。`--expect` 只约束当前进程，无法阻止其他 worker 领取工作。保留原队列，按[选择规则](../ecosystem/README.md#预览并限定下一张单)查明原因。若回复丢失，先在同一恢复目录按[原提交键查回](../ecosystem/README.md#命令断开后查询)。
+
+对 unknown，普通 retry 被拒绝。只有在核对原结果且确认允许从头重做纯读取核验时，才单独使用 `control recheck`。已失去许可或已确认不应继续时用 cancel。原键仅用于查询或重放同一请求，不能用既有键代替新的恢复指令。
 
 ## 可靠性边界
 

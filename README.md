@@ -6,9 +6,13 @@
 
 在本仓库根目录使用原生 Codex 或直接调用 CLI。Python 3.10+，依赖见 [操作手册](ecosystem/README.md)。
 
-**换到新的 Codex 网页工作区**时，若账号已有授权的私有研究副本，可直接说“从我的私有资产库复核上次的 PWM 实验，说明证据、假设和未知项，不重跑仿真。” [只读入口](integrations/codex/README.md)使用 GitHub 访问权限和 Python 标准库，不依赖上一次会话的磁盘。
+**换到新的 Codex 网页工作区**时，若账号已有授权的私有研究副本，可直接说“从我的私有资产库复核已有的 PWM 实验，说明证据、假设和未知项，不重跑仿真。” [只读入口](integrations/codex/README.md)使用已有的 GitHub CLI 读权限和 Python 标准库，不依赖上一次会话的磁盘。多版本时先列出候选，按实验条件选取，不能自动挑最新的。单个实验副本不含工作单。只有已获准的单个文件时，按[离线手册](ecosystem/README.md)用事先独立留存的 SHA-256 和完整引用 REF 复核原始字节。
 
-使用本地索引时运行以下命令。
+**查哪个项目能做这件事**时，在全新检出运行 `python3 -B pos --read-only discover --project 回测` 即可找到 [QuantOs](docs/QUANTOS.md)。也可以查“接单”“成片”或“微信”。仅查随版本发布的公共目录时无需安装第三方库。若 index 为 missing，本机历史未知。查询不授予执行权限。
+
+**执行中断**时，有原提交键就先[查回工作单](ecosystem/README.md#命令断开后查询)。QuantOs 前台回放单独用 [status 和 inspect](docs/QUANTOS.md#已有报告但没收到结果)核对原报告。若索引损坏，按[本机恢复说明](docs/LOCAL_RECOVERY.md)检查已有快照。结果仍未知时保留现场，避免重复执行。
+
+已在使用本机索引，或明确需要初始化一个新索引时，运行以下命令。仅查询已有记录时加 `--read-only`。
 
 ```sh
 python3 -m pip install -r ecosystem/requirements.txt
