@@ -1,0 +1,208 @@
+"""Reconcile a native QuantOs demo report with its pinned public CSV. No trading API."""
+import csv
+import io
+import math
+import sys
+from decimal import Decimal
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ecosystem import archive
+from ecosystem.cli import Parser, respond
+from ecosystem.core import Registry, decode, digest, directory, encode, require
+
+PROJECT = "QuantOs"
+REV = "09521714f704bf2ef53213666161b93814848081"
+CSV = "examples/backtrader_demo.csv"
+INPUT = "d9cdec2e86d24292fa95e776b95643ed603f00d8269efaf4dc8ff109eee4e15e"
+META = dict(mode="historical_exploration", adapter_version="1.0.0", engine="backtrader",
+            engine_version="1.9.78.123", input_sha256=INPUT, availability="assumed_before_next_open",
+            execution="next_open_fixed_adverse_slippage", terminal="mark_to_last_close")
+CONDITIONS = ("公开合成日线，SMA 5/15，等量买入持有基准。假设下次开盘前可见，"
+              "下次开盘含不利滑点，末次收盘估值。仅演示，未验证流动性或投资有效性。")
+PROFILES = {(10000, 5): "complete", (10000, 600): "partial", (1, 5): "failed"}
+TOLERANCE = Decimal("1e-8")
+
+
+def fields(row, names, expected=None):
+    fixed = expected or {}
+    require(type(row) is dict and set(row) == set(names.split()) | set(fixed) and
+            all(row[k] == v and type(row[k]) is type(v) for k, v in fixed.items()),
+            "unexpected report fields or metadata", 4)
+
+
+def amount(value):
+    require(type(value) in (int, float) and math.isfinite(value), "not a finite amount", 4)
+    return Decimal(str(value))
+
+
+def match(value, expected):
+    require(abs(amount(value) - expected) <= TOLERANCE, "inconsistent accounting", 4)
+
+
+def settings(config, fee, slip, cash):
+    fields(config, "cash fee_bps slip_bps", dict(strategy="sma", fast=5, slow=15, units=50))
+    require((amount(config["cash"]), amount(config["fee_bps"]), amount(config["slip_bps"])) ==
+            (cash, fee, slip), "unexpected settings", 4)
+
+
+def portfolio(report, rule, rows, initial, fee, slip):
+    """Check recorded fills and balances in decimal. Never submit or match orders."""
+    fields(report, "equity orders cash position final_value return_pct max_drawdown_pct fees",
+           dict(rule=rule, pending=None))
+    prices = [Decimal(row["close"]) for row in rows]
+    # The only accepted inputs are the public 120-day fixture and the two published rules.
+    # Compare exact sums to avoid rounding a mean close to the crossing.
+    if rule == "sma":
+        long = [False] * 14 + [sum(prices[i-5:i]) * 3 > sum(prices[i-15:i])
+                               for i in range(15, len(rows) + 1)]
+    else:
+        long = [True] * len(rows)
+    signals = [i for i, held in enumerate(long) if held != (i > 0 and long[i-1])]
+    orders = report["orders"]
+    require(type(orders) is list and len(orders) == len(signals) and signals[-1] < len(rows) - 1
+            and type(report["equity"]) is list and len(report["equity"]) == len(rows),
+            "missing orders, timestamps or equity", 4)
+    fills = {}
+    for order, signal in zip(orders, signals, strict=True):
+        index = signal + 1
+        side = "buy" if long[signal] else "sell"
+        fields(order, "price fee cash", dict(signal=signal, fill=index, side=side, units=50))
+        sign = 1 if side == "buy" else -1
+        price = Decimal(rows[index]["open"]) * (10000 + sign * slip) / 10000
+        paid = price * 50 * fee / 10000
+        match(order["price"], price)
+        match(order["fee"], paid)
+        fills[index] = (sign * 50, price, paid, order["cash"])
+    cash = peak = Decimal(initial)
+    drawdown = fees = Decimal(0)
+    position = 0
+    for i, close in enumerate(prices):
+        if i in fills:
+            units, price, paid, balance = fills[i]
+            cash -= units * price + paid
+            fees += paid
+            position += units
+            require(cash >= 0 and position in (0, 50), "unfunded execution", 4)
+            match(balance, cash)
+        value = cash + position * close
+        match(report["equity"][i], value)
+        peak = max(peak, value)
+        drawdown = max(drawdown, (peak - value) * 100 / peak)
+    require(type(report["position"]) is int and report["position"] == position,
+            "position mismatch", 4)
+    for name, expected in (("final_value", value), ("fees", fees), ("cash", cash),
+                           ("return_pct", (value / initial - 1) * 100),
+                           ("max_drawdown_pct", drawdown)):
+        match(report[name], expected)
+    return dict(fills=len(orders), fees=float(fees), final_value=float(value),
+                max_drawdown_pct=float(drawdown))
+
+
+def reconcile(raw, report):
+    require(digest(raw) == INPUT, "only the reviewed synthetic demo is eligible", 4)
+    rows = list(csv.DictReader(io.StringIO(raw.decode())))
+    fields(report, "settings status cases", dict(schema="quantos.costs.v1", **META))
+    initial, rate = (amount(report["settings"][name]) for name in ("cash", "fee_bps"))
+    status = PROFILES.get((initial, rate))
+    require(status and report["status"] == status and type(report["cases"]) is list and
+            len(report["cases"]) == 3, "wrong profile or missing scenario", 4)
+    settings(report["settings"], rate, 2, initial)
+    cases = []
+    for factor, name in enumerate(("zero", "configured", "double")):
+        case = report["cases"][factor]
+        fee, slip = rate * factor, 2 * factor
+        error = None
+        if initial == 1:
+            error = "sma 第 16 根未成交（Margin），请检查资金、数量和费用"
+        elif fee > 1000:
+            error = "单边费率须在 0 到 1000 之间"
+        outcome = "failed" if error else "complete"
+        fields(case, "fee_bps slip_bps " + ("error" if error else "report"),
+               dict(id=name, multiplier=factor, status=outcome))
+        require((amount(case["fee_bps"]), amount(case["slip_bps"])) == (fee, slip),
+                "wrong fee or slippage multiplier", 4)
+        summary = dict(id=name, status=outcome, fee_bps=int(fee), slip_bps=slip)
+        if error:
+            require(case["error"] == error, "unrecognized failure", 4)
+            summary["failure"] = error
+        else:
+            run = case["report"]
+            fields(run, "settings timestamps strategy benchmark", dict(schema="quantos.ohlc.v1", **META))
+            settings(run["settings"], fee, slip, initial)
+            require(run["timestamps"] == [row["timestamp"] for row in rows], "time mismatch", 4)
+            summary["strategy"] = portfolio(run["strategy"], "sma", rows, initial, fee, slip)
+            summary["benchmark"] = portfolio(run["benchmark"], "hold", rows, initial, fee, slip)
+        cases.append(summary)
+    return dict(schema="pos.cost-check/1", status=status, cases=cases, rows=len(rows),
+                scope="demo", conditions=CONDITIONS, engine_authenticated=False)
+
+
+def projection(raw, report):
+    # Keep the complete ledger with its producer. A summary alone cannot
+    # substitute for presenting that ledger during a later reconciliation.
+    return dict(schema="pos.costs/1", report_sha256=digest(encode(report)),
+                settings=report["settings"], metadata=META, check=reconcile(raw, report))
+
+
+def register(reg, raw, report, key):
+    require(reg.projects[PROJECT]["version"] == REV and reg.projects[PROJECT]["level"] in ("L2", "L3"),
+            "unregistered QuantOs version", 4)
+    data = projection(raw, report)
+    check = data["check"]
+    status = check["status"]
+
+    def insert():
+        ref = reg._projection("quantos.costs", PROJECT, "experiment",
+                              "合成回放成本与逐笔对账 " + status, REV + ":" + CSV,
+                              CONDITIONS, [], data)
+        ok = status == "complete"
+        receipt = dict(schema="pos.receipt/1", id="costs-" + digest(encode(key)),
+                       capability="quantos.costs", node="local", version=REV, attempt=1,
+                       execution="completed" if ok else "failed",
+                       verification="pending" if ok else "unknown", scope="demo",
+                       result="合成场景报告对账 " + status, artifacts=[ref],
+                       failure=None if ok else "native report: " + status,
+                       unknowns=["执行来源未签名", "真实市场、费用和成交可行性未验证"])
+        return dict(asset=ref, receipt=reg.receipt(receipt), check=check)
+
+    return reg.transaction(key, ["quantos.costs/1", REV, data["report_sha256"]], insert)
+
+
+def review(reg, ref, raw, report):
+    asset = reg.get("asset", ref)
+    require(asset["id"] == "quantos.costs" and asset["project"] == PROJECT and
+            asset["source"] == REV + ":" + CSV and asset["conditions"] == CONDITIONS,
+            "wrong cost report", 4)
+    data = reg.payload(ref)
+    require(encode(data) == encode(projection(raw, report)), "report version mismatch", 4)
+    return data["check"]
+
+
+def main():
+    parser = Parser(description=__doc__)
+    parser.add_argument("--quantos", type=Path, required=True)
+    sub = parser.add_subparsers(dest="command", required=True)
+    save = sub.add_parser("register")
+    save.add_argument("report", type=Path)
+    save.add_argument("--key", required=True)
+    read = sub.add_parser("review")
+    read.add_argument("ref")
+    read.add_argument("report", type=Path)
+    args = parser.parse_args()
+    raw = archive.blob(args.quantos, REV, CSV, 10)
+    require(args.report.is_file() and args.report.stat().st_size <= 128_000,
+            "expected single demo report")
+    report = decode(args.report.read_bytes())
+    readonly = args.command == "review"
+    reg = Registry(directory(readonly), readonly=readonly)
+    try:
+        if readonly:
+            return review(reg, args.ref, raw, report)
+        return register(reg, raw, report, args.key)
+    finally:
+        reg.db.close()
+
+
+if __name__ == "__main__":
+    sys.exit(respond(main))

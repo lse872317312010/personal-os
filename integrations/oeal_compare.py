@@ -8,7 +8,6 @@ from ecosystem import handoff, oeal
 from ecosystem.cli import Parser, respond
 from ecosystem.core import Registry, digest, directory, encode, require
 from ecosystem.reuse import check_origin, reuse
-from ecosystem.study import publish
 from ecosystem.verification import PULSE_CONDITIONS, TOLERANCE_A, check_motor, measured
 
 PROJECT = "open-engineering-agent-lab"
@@ -83,17 +82,17 @@ def compare(reg, basis, model_root, key, timeout):
     def execute():
         parent = basis["asset"]
         if basis["rechecked"] == "committed_projection":
-            parent = publish(reg, "pwm.snapshot", "personal-os", "evidence", "历史仿真只读摘要",
-                             basis["commit"] + ":" + basis["file"], "仅投影复核，来源未独立认证",
-                             [], basis, verification="candidate")
+            parent = reg._projection("pwm.snapshot", "personal-os", "evidence", "历史仿真只读摘要",
+                                     basis["commit"] + ":" + basis["file"],
+                                     "仅投影复核，来源未独立认证", [], basis)
         frames = [dict(id=c["evidence_id"], high_ms=c["high_ms"], period_ms=c["period_ms"])
                   for c in basis["cases"]]
         output = oeal.run(model_root, {"frames": frames}, timeout, placement=True)
         check = assess(basis, output)
         data = dict(method=METHOD, files=oeal.FILES, output=output, original=basis["asset"],
                     original_receipt=basis["receipt"])
-        result = publish(reg, "pwm.placement", PROJECT, "experiment", "相同伏秒下的单周期末值对照",
-                         MODEL, CONDITIONS, [parent], data, verification="candidate")
+        result = reg._projection("pwm.placement", PROJECT, "experiment", "相同伏秒下的单周期末值对照",
+                                 MODEL, CONDITIONS, [parent], data)
         receipt = dict(schema="pos.receipt/1", id="sim-placement-" + digest(encode(key)),
                        node="local", capability="oeal.placement", version=oeal.REV, attempt=1,
                        execution="completed", verification="passed", scope="simulation",

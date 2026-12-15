@@ -16,3 +16,5 @@ description: Discover project capabilities, check evidence before research, and 
 仅共享获授权的最少内容。禁止将本地注册表、个人资料、客户数据或完整会话写入公开仓库。
 
 明确要求比较单周期脉冲位置或平均电压时，先确认零速、初态、负载、时间单位与已有模型一致。按[手册](../../../ecosystem/README.md)调用 oeal_compare，只计算差异。报告数值核验、假设是否获支持和结论的适用范围。一般复核不启动新仿真。
+
+QuantOs 研究按[控制与复核规则](../../../docs/QUANTOS.md)区分临时调用和持久工作。先查历史资产，再按需调用原生 CLI。当前 L2 仅接收公开合成成本报告。报告中失败场景要保留，不能由登记成功推断投资有效性、后台授权或账户权限。
