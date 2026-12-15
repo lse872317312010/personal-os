@@ -13,7 +13,7 @@ from unittest.mock import patch
 from ecosystem import archive
 from ecosystem.core import Error, decode, encode
 from ecosystem.tests.test_registry import Local
-from integrations.quantos_costs import (CONDITIONS, CSV, PROJECT, REV, explain, recheck_file,
+from integrations.quantos_costs import (CONDITIONS, CSV, PROJECT, REV, _drawdown, explain, recheck_file,
                                         reconcile, register, review)
 
 
@@ -100,8 +100,12 @@ class Costs(Local):
                         self.assertIs(result[field], False)
                     if state == "complete":
                         self.assertEqual(result["explanation"], explain(self.reg, ref, self.raw, report))
+                        detail = recheck_file(ref, self.raw, report, drawdowns=True)
+                        self.assertEqual(detail["explanation"],
+                                         explain(self.reg, ref, self.raw, report, drawdowns=True))
                     else:
                         self.assertIsNone(result["explanation"])
+                        self.assertEqual(recheck_file(ref, self.raw, report, drawdowns=True), result)
                     for other, different in self.results.items():
                         if other != state:
                             with self.assertRaisesRegex(Error, "version mismatch"):
@@ -126,6 +130,9 @@ class Costs(Local):
                    os.environ["QUANTOS_ROOT"], "recheck-file", ref, path]
         run = subprocess.run(command, env=env, capture_output=True, timeout=30, check=True)
         self.assertEqual(decode(run.stdout)["data"], recheck_file(ref, self.raw, report))
+        run = subprocess.run([*command, "--drawdowns"], env=env, capture_output=True,
+                             timeout=30, check=True)
+        self.assertEqual(decode(run.stdout)["data"], recheck_file(ref, self.raw, report, drawdowns=True))
         self.assertEqual(path.read_bytes(), data)
         self.assertFalse(missing.exists())
         path.write_bytes(b" " * 128001)
@@ -192,6 +199,40 @@ class Costs(Local):
         altered["cases"][1]["report"]["strategy"]["orders"][0]["fee"] += 0.01
         with self.assertRaisesRegex(Error, "inconsistent accounting"):
             explain(self.reg, ref, self.raw, altered)
+
+    def test_drawdowns_preserve_dates_unrecovered_window_and_existing_explanation(self):
+        doc = self.results["complete"]
+        ref = register(self.reg, self.raw, doc, "peak")["asset"]
+        before = self.reg.db.total_changes
+        regular = explain(self.reg, ref, self.raw, doc)
+        detail = explain(self.reg, ref, self.raw, doc, drawdowns=True)
+        self.assertEqual(before, self.reg.db.total_changes)
+        times = doc["cases"][0]["report"]["timestamps"]
+        for row, expected_cost in zip(detail["cases"], [0, 21.9912245, 43.982498], strict=True):
+            windows = row.pop("drawdowns")
+            for side, n, peak, low, reset, cost in (
+                ("strategy", 56, 85, 112, None, expected_cost),
+                ("benchmark", 119, 52, 61, times[81], 0),
+            ):
+                window = windows[side]
+                self.assertEqual((window["held_closes"], window["closes"]), (n, 120))
+                self.assertEqual((window["peak_at"], window["trough_at"], window["recovered_at"]),
+                                 (times[peak], times[low], reset))
+                self.assertEqual(window["window_cost"], cost)
+                loss = window["peak_equity"] - window["trough_equity"]
+                self.assertAlmostEqual(loss, (517 if side == "strategy" else 565.5) + cost, places=8)
+                self.assertAlmostEqual(window["max_drawdown_pct"], 100 * loss / window["peak_equity"])
+        self.assertEqual(detail, regular)
+        changed = copy.deepcopy(doc)
+        changed["cases"][1]["report"]["strategy"]["equity"][112] += 1
+        with self.assertRaisesRegex(Error, "inconsistent accounting"):
+            recheck_file(ref, self.raw, changed, drawdowns=True)
+
+    def test_drawdown_ties_and_exact_recovery(self):
+        book = dict(equity=[10, 10, 8, 8, 10], orders=[])
+        window = _drawdown(book, ["a", "b", "c", "d", "e"], [], 20)
+        self.assertEqual((window["peak_at"], window["trough_at"], window["recovered_at"]),
+                         ("a", "c", "e"))
 
     def test_read_only_review_of_early_native_reports(self):
         def early(key, report):
