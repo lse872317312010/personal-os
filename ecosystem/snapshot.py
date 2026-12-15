@@ -9,7 +9,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from . import attempts, jobs, node
+from . import attempts, jobs, node, scheduling
 from .core import Error, Registry, decode, digest, directory, encode, require, validate
 
 SCHEMA = "pos.local-snapshot/1"
@@ -105,6 +105,7 @@ def _audit(home, timeout, deadline):
             row = jobs.get(reg, job)
             spec = row["spec"]
             validate("task", spec)
+            scheduling.require_pin(reg, spec)
             require(job in submissions and spec["id"] == job and
                     reg.get("asset", spec["input"])["sha256"] == row["checkpoint"],
                     "task input differs from checkpoint", 4)

@@ -2,11 +2,28 @@
 import time
 
 from . import node, verification
-from .core import Catalog, Error, decode, digest, encode, validate
+from .core import Catalog, Error, decode, digest, encode, require, validate
+from .reuse import origin
 
 
 def submission_receipt(spec):
-    return dict(persisted=True, id=spec["id"], input=spec["input"])
+    reply = dict(persisted=True, id=spec["id"], input=spec["input"])
+    if "input_receipt" in spec:
+        reply["input_receipt"] = spec["input_receipt"]
+    return reply
+
+
+def require_pin(reg, spec, *, asset=None):
+    """A version can describe multiple executions. Never substitute a different one."""
+    if "input_receipt" not in spec:
+        return
+    require(isinstance(spec["input_receipt"], str), "invalid receipt identifier", 4)
+    try:
+        if asset is None:
+            asset, _ = verification.manifests(reg, spec["input"])
+        origin(reg, spec["input"], asset["dependencies"][0], receipt_id=spec["input_receipt"])
+    except (Error, ValueError, KeyError, TypeError, RecursionError) as exc:
+        raise Error("missing or invalid original simulation receipt", 4) from exc
 
 
 def _input(reg, current, ref):
@@ -24,7 +41,7 @@ def _input(reg, current, ref):
         if not reg.db.execute("SELECT 1 FROM records WHERE kind='payload' AND ref=?",
                               (address,)).fetchone():
             return "input_missing", None
-    return None, asset["sha256"]
+    return None, asset
 
 
 def _candidates(reg):
@@ -36,6 +53,7 @@ def _candidates(reg):
     current = Catalog(reg.home)
     available = all("pulse.verify" in c.caps for c in (reg, current))
     inputs = {}
+    pins = {}
     submissions = None
 
     def reason(row, spec):
@@ -49,11 +67,22 @@ def _candidates(reg):
         ref = spec["input"]
         if ref not in inputs:
             inputs[ref] = _input(reg, current, ref)
-        why, sha = inputs[ref]
+        why, asset = inputs[ref]
         if why:
             return why
-        if sha != row["checkpoint"]:
+        if asset["sha256"] != row["checkpoint"]:
             return "input_changed"
+        if "input_receipt" in spec:
+            # Cache input manifests by version, but the execution check by both IDs.
+            pair = ref, spec["input_receipt"]
+            if pair not in pins:
+                try:
+                    require_pin(reg, spec, asset=asset)
+                    pins[pair] = True
+                except Error:
+                    pins[pair] = False
+            if not pins[pair]:
+                return "input_receipt_unavailable"
         validate("task", spec)
         if submissions is None:
             # Read small key/hash pairs once, then only the candidate submission responses.

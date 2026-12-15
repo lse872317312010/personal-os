@@ -93,6 +93,7 @@ def parser():
     run.add_argument("--oeal", type=Path, required=True)
     submit = sub.add_parser("submit")
     submit.add_argument("ref")
+    submit.add_argument("--receipt", help="Require this original simulation receipt throughout the task")
     submit.add_argument("--priority", type=int, default=0)
     submit.add_argument("--seconds", type=int, default=10)
     ctl = sub.add_parser("control")
@@ -175,7 +176,7 @@ def dispatch(reg, a):
     if cmd == "study":
         return study(reg, a)
     if cmd == "submit":
-        return jobs.submit(reg, a.ref, a.key, a.priority, a.seconds)
+        return jobs.submit(reg, a.ref, a.key, a.priority, a.seconds, receipt_id=a.receipt)
     if cmd == "control":
         return jobs.control(reg, a.ref, a.action, a.key)
     if cmd == "worker":

@@ -33,6 +33,11 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}@[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
     },
+    "input_receipt": {
+      "type": "string",
+      "pattern": "^sim-[a-f0-9]{64}$",
+      "maxLength": 68
+    },
     "capability": {
       "const": "pulse.verify"
     },

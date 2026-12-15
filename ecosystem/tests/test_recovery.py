@@ -31,8 +31,90 @@ class Recovery(Local):
         model = Path(os.environ["OEAL_ROOT"])
         args = SimpleNamespace(project="frames", source=local, sample="test", timeout=20,
                                oeal=model, key="model")
-        self.ref = study(self.reg, args)["asset"]
+        self.model_args = args
+        first = study(self.reg, args)
+        self.ref = first["asset"]
+        self.original = first["receipt"]
         self.job = jobs.submit(self.reg, self.ref, "task-A", 7, 10)["id"]
+
+    def test_pin_binds_submission_pause_and_verification_to_one_execution(self):
+        self.model_args.key = "same-model-new-execution"
+        repeated = study(self.reg, self.model_args)
+        rid = repeated["receipt"]
+        self.assertEqual(repeated["asset"], self.ref)
+        self.assertNotEqual(rid, self.original)
+        args = ("submit", self.ref, "--priority", "9", "--key", "exact", "--receipt")
+        ticket = self.cli(*args, rid)
+        self.assertEqual(ticket["input_receipt"], rid)
+        self.assertEqual(self.cli(*args, rid), ticket)
+        self.cli(*args, self.original, code=4)
+        self.cli("submit", self.ref, "--key", "missing", "--receipt", "sim-" + "a"*64, code=4)
+        self.cli("submit", self.ref, "--key", "bad", "--receipt", "sim-not-a-receipt", code=2)
+        self.assertEqual(len(self.cli("tasks")), 2)
+        job = ticket["id"]
+        first = jobs.work(self.reg, 1, expect=job)
+        self.assertEqual(first["state"], "paused")
+        jobs.control(self.reg, job, "resume", "go")
+        second = jobs.work(self.reg, expect=job)
+        self.assertEqual(second["progress"]["reused"], 1)
+        out = jobs.outcome(self.reg, "exact")
+        self.assertEqual(out["task"]["spec"]["input_receipt"], rid)
+        self.assertEqual(out["submission"], ticket)
+        self.assertEqual(out["receipt"]["verification"], "passed")
+        self.assertIn(rid, out["receipt"]["result"])
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM records WHERE kind='receipt' AND ref=?", (rid,))
+        with self.assertRaises(Error):
+            jobs.outcome(self.reg, "exact")
+        with self.assertRaises(Error):
+            snapshot.save(self.home, self.home / "bad", 10)
+
+    def test_missing_pin_does_not_block_another_task_with_the_same_asset(self):
+        self.model_args.key = "second-execution"
+        rid = study(self.reg, self.model_args)["receipt"]
+        high = jobs.submit(self.reg, self.ref, "high", 9, 10, receipt_id=rid)["id"]
+        lower = jobs.submit(self.reg, self.ref, "lower", 8, 10, receipt_id=self.original)["id"]
+        self.assertEqual(scheduling.plan(self.reg, 2, 0)["selected"], high)
+        # Even a well-formed, internally checksummed receipt for the wrong input cannot qualify.
+        other = self.reg.get("receipt", rid)
+        other["artifacts"] = list(reversed(other["artifacts"]))
+        raw = encode(other)
+        with self.reg.db:
+            self.reg.db.execute("UPDATE records SET body=?,digest=? WHERE kind='receipt' AND ref=?",
+                                (raw, digest(raw), rid))
+        self.assertEqual(scheduling.plan(self.reg, 2, 0)["selected"], lower)
+        with self.assertRaises(Error):
+            jobs.submit(self.reg, self.ref, "changed-input", 9, 10, receipt_id=rid)
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM records WHERE kind='receipt' AND ref=?", (rid,))
+        view = scheduling.plan(self.reg, 2, 0)
+        self.assertEqual(view["selected"], lower)
+        self.assertEqual(view["candidates"][0]["reason"], "input_receipt_unavailable")
+        with self.assertRaises(Error):
+            jobs.work(self.reg, expect=high)
+        self.assertEqual(jobs.work(self.reg, expect=lower)["state"], "completed")
+        self.assertEqual(jobs.get(self.reg, high)["attempt"], 0)
+        with self.assertRaises(Error):
+            snapshot.save(self.home, self.home / "bad", 10)
+
+    def test_original_receipt_lost_during_verification_cannot_certify_a_pass(self):
+        ticket = jobs.submit(self.reg, self.ref, "bound", 9, 10, receipt_id=self.original)
+        original = verification.match_report
+
+        def withdraw(*args):
+            checked = original(*args)
+            with self.operator.db:
+                self.operator.db.execute("DELETE FROM records WHERE kind='receipt' AND ref=?",
+                                         (self.original,))
+            return checked
+
+        with patch.object(verification, "match_report", withdraw):
+            row = jobs.work(self.reg, expect=ticket["id"])
+        self.assertEqual(row["state"], "failed")
+        end = jobs.outcome(self.reg, "bound")
+        self.assertEqual(end["receipt"]["verification"], "failed")
+        self.assertEqual(end["attempt"]["completed"], 2)
+        self.assertIn("receipt", end["receipt"]["failure"])
 
     def test_retrieve_by_key_after_both_client_replies_are_lost(self):
         # Discard both stdout streams. A second request has the same work spec.

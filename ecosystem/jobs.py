@@ -11,18 +11,21 @@ def now_ms():
     return time.time_ns() // 1_000_000
 
 
-def submit(reg, ref, key, priority, seconds):
+def submit(reg, ref, key, priority, seconds, *, receipt_id=None):
     spec = dict(schema="pos.task/1", id="job-" + digest(encode(key)), input=ref,
                 goal="复核已有仿真及来源", capability="pulse.verify",
                 acceptance="逐点解析校验及摘要一致", budget=dict(seconds=seconds, paid=0),
                 priority=priority, environment="local", permissions="local-read",
                 migration="Pinned", preemption="between-attempts")
+    if receipt_id is not None:
+        spec["input_receipt"] = receipt_id
     validate("task", spec)
 
     def insert():
         asset = reg.get("asset", ref)
         require(asset["id"] == "pwm.pulse" and asset["verification"] == "verified",
                 "ineligible input", 4)
+        scheduling.require_pin(reg, spec)
         reg.db.execute("INSERT INTO jobs(id,spec,state,checkpoint) VALUES(?,?,?,?)",
                        (spec["id"], encode(spec), node.queued_state(reg), asset["sha256"]))
         return scheduling.submission_receipt(spec)
@@ -103,6 +106,7 @@ def latest_outcome(reg, row):
             encode(receipt) == encode(_receipt(row, last, receipt["failure"], version)),
             "outcome receipt mismatch", 4)
     if last == "completed":
+        scheduling.require_pin(reg, row["spec"])
         asset = reg.get("asset", row["spec"]["input"])
         require(asset["id"] == "pwm.pulse" and asset["verification"] == "verified"
                 and asset["sha256"] == row["checkpoint"], "completed input mismatch", 4)
@@ -209,6 +213,12 @@ def finish(reg, row, state, failure, expected=None):
     now = now_ms()
     if state == "completed" and now > current["lease"]["started_ms"] + row["spec"]["budget"]["seconds"] * 1000:
         state, failure = "failed", "verification over budget"
+    if state == "completed":
+        # The input execution must still be verifiable when we commit a pass.
+        try:
+            scheduling.require_pin(reg, current["spec"])
+        except Error:
+            state, failure = "failed", "original simulation receipt no longer available"
     rid = attempts.key(row)
     attempts.close(reg, row, state, rid, now, expected)
     if state == "unknown":
@@ -221,10 +231,11 @@ def finish(reg, row, state, failure, expected=None):
 
 
 def _receipt(row, state, failure, version):
+    pin = row["spec"].get("input_receipt")
     return dict(schema="pos.receipt/1", id=attempts.key(row), node="local", version=version,
                 capability="pulse.verify", attempt=row["attempt"], execution=state,
                 verification="passed" if state == "completed" else state,
-                scope="simulation", result="trajectory replay " + state,
+                scope="simulation", result="trajectory replay " + state + (" for " + pin if pin else ""),
                 artifacts=[row["spec"]["input"]] if state == "completed" else [],
                 failure=failure, unknowns=["lost outcome"] if state == "unknown" else [])
 
@@ -271,8 +282,10 @@ def work(reg, max_steps=attempts.STEPS, *, expect=None):
     try:
         record = reg.get("work.start", attempts.key(row))
         require(record["checkpoint_valid"], "invalid recovery checkpoint", 4)
+        scheduling.require_pin(reg, spec)
         asset, _, evidence, result = verification.load_pulse(reg, spec["input"])
-        origin(reg, spec["input"], asset["dependencies"][0])
+        if "input_receipt" not in spec:
+            origin(reg, spec["input"], asset["dependencies"][0])
         require(asset["sha256"] == row["checkpoint"], "input changed", 4)
         output = result["output"]
         checked = record["restored"]

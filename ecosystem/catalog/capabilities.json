@@ -64,7 +64,7 @@
     "id": "pulse.verify",
     "project": "personal-os",
     "invoke": "./pos verify REF",
-    "inputs": "固定版本仿真和证据",
+    "inputs": "固定版本仿真和证据。需排队核对指定执行时用 ./pos submit REF --receipt RID --key KEY",
     "outputs": "最大绝对误差",
     "environment": "Python 3.10+",
     "permissions": "local-read",
