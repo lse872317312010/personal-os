@@ -67,9 +67,13 @@ def blocked(reg, current, active, sample=None, workers=None):
     return reasons
 
 
+def admission_reasons(reg):
+    return blocked(reg, policy(reg), _active(reg))
+
+
 def admitted(reg):
     """Called inside the very same write transaction as a claim."""
-    return not blocked(reg, policy(reg), _active(reg))
+    return not admission_reasons(reg)
 
 
 def _observe_workers(reg, ids):

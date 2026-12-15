@@ -137,6 +137,17 @@ python3 integrations/pipeline_demo.py "$OUT/plan.json" "$OUT/review.json" --key 
 
 JOB 取自 persisted=true 的 id。重复提交或控制返回原凭证，当前状态查 task，历次结果查 attempts。示例假定队列里只有这项工作。一次 worker 仅领取一个排队任务，按优先级再按提交顺序选择，不启动常驻服务。检查返回的任务 ID、state、progress 和回执。worker 命令成功仅表示返回了状态。
 
+### 预览并限定下一张单
+
+同一工作区有多项待办时，先用 `./pos --read-only node plan` 查看本机可领取的工作。队列依优先级降序，同级按提交顺序。要确保只执行选中的单，取 selected 返回的完整 JOB，运行 `./pos worker --expect "$JOB"`。也可加 `--max-steps 1`。只有该任务仍排在所有可领任务的第一位时才会领取。条件变化导致其无法领取时返回 4，不会转去执行另一张单。普通 worker 仍领取当前首个合格任务。
+
+* blocked_by 描述节点限制，包括所有者暂停、并发上限及资源预留。selected 为 null 时没有可领任务。预览不改变队列、不保留名额。领取使用独立事务，再核对节点条件。
+* candidates 为 queued 和 node_held，工作中、手动暂停和已结束的单另查 tasks。使用 --limit 和 --offset 分页，检查 more。selected 覆盖全部队列，可能在当前页之外。条目 reason 为 null 只表示该单通过预检，仍须查看节点限制和排序。
+* node_held 表示节点已挂起这项工作。缺少能力、输入或来源登记时，条目显示 capability_unavailable、input_missing 或 source_unavailable。保持原单，等条件恢复。invalid_task、invalid_manifest、input_changed 和 submission_mismatch 需检查记录、版本及备份。不要改原单或跳过验收。
+* 预览检查清单和本地正文是否存在，不读证据正文。实际执行时另行核对来源和正文，校验失败会留下失败记录。来源在领取前不可用时等待，不消耗尝试。若在领取后、读取前发现来源已撤下，则不读正文，保留此次失败。目录登记不能代替授权。变更登记前应先暂停节点并核实退出，文件变更与数据库事务相互独立。
+
+这里的任务均固定在原本机索引，不能据此选择外部设备、复制资产或迁移任务。
+
 ### 命令断开后查询
 
 保留提交用的非机密键。若提交或执行完没有收到回复，回到同一 POS_HOME 运行 `./pos --read-only outcome --key handoff-001`。只需原 submit 的键，不用重填参数。命令不新建索引、不重新提交或领取。不要根据相同输入、优先级或时间猜测工作单。

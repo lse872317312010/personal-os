@@ -1,7 +1,7 @@
 """Independent closed-form acceptance for the reviewed zero-speed fixture."""
 import math
 
-from .core import encode, require
+from .core import Catalog, encode, require
 from .oeal import FILES, REV
 
 TOLERANCE_A = 1e-8
@@ -83,8 +83,8 @@ def match_report(saved, check):
     return check
 
 
-def load_pulse(registry, ref):
-    """Load and pin both inputs before running any individual verification step."""
+def manifests(registry, ref):
+    """Check the two versioned references without opening either payload."""
     asset = registry.get("asset", ref)
     require(asset["id"] == "pwm.pulse" and asset["kind"] == "experiment" and
             asset["verification"] == "verified" and asset["project"] == "open-engineering-agent-lab"
@@ -96,6 +96,20 @@ def load_pulse(registry, ref):
             source["conditions"] == FRAME_CONDITIONS and
             source["verification"] == "verified" and not source["dependencies"],
             "invalid frame reference", 4)
+    return asset, source
+
+
+def available(registry, fresh, source):
+    """Both the captured and the current project registration must allow local reuse."""
+    return all(index.projects.get(source["project"], {}).get("level") in ("L2", "L3")
+               for index in (registry, fresh))
+
+
+def load_pulse(registry, ref):
+    """Check again just before reading stored evidence, including after a claim."""
+    asset, source = manifests(registry, ref)
+    require(available(registry, Catalog(registry.home), source), "source unavailable", 4)
+    parent = asset["dependencies"][0]
     evidence = registry.payload(parent)
     require(evidence["index"] == "data/evidence.jsonl" and
             source["source"] == evidence["revision"] + ":" + evidence["index"],

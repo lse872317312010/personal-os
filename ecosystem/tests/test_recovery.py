@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ecosystem import jobs, node, snapshot, verification
+from ecosystem import jobs, node, scheduling, snapshot, verification
 from ecosystem.core import Error, Registry, digest, encode
 from ecosystem.study import study
 from ecosystem.tests.test_registry import Local
@@ -305,10 +305,92 @@ jobs.work(reg)
 
     def test_source_no_longer_available(self):
         self.reg.projects["frames"]["level"] = "L1"
-        result = jobs.work(self.reg)
+        with patch.object(self.reg, "payload", side_effect=AssertionError("unexpected payload read")):
+            self.assertEqual(jobs.work(self.reg), {"state": "idle"})
+            self.assertEqual(jobs.get(self.reg, self.job)["attempt"], 0)
+            self.assertEqual(scheduling.plan(self.reg, 10, 0)["candidates"][0]["reason"],
+                             "source_unavailable")
+
+    def test_source_removed_between_claim_and_read_is_an_explicit_failure(self):
+        claim = jobs.claim
+
+        def withdraw(reg, **kwargs):
+            row = claim(reg, **kwargs)
+            (self.home / "private.json").rename(self.home / "retired")
+            return row
+
+        with patch.object(jobs, "claim", side_effect=withdraw), patch.object(
+                self.reg, "payload", side_effect=AssertionError("unexpected payload read")):
+            result = jobs.work(self.reg)
         self.assertEqual(result["state"], "failed")
         self.assertEqual(result["progress"]["completed"], 0)
         self.assertIn("source", self.reg.get("receipt", result["receipt"])["failure"])
+
+    def test_removed_project_waits_without_reading_or_blocking_other_jobs(self):
+        local = self.home / "extra"
+        fixture(local)
+        overlay = self.home / "private.json"
+        prior = json.loads(overlay.read_bytes())
+        newer = dict(prior[0], id="extra", version=subprocess.check_output(
+            ["git", "-C", local, "rev-parse", "HEAD"], text=True).strip())
+        overlay.write_bytes(encode([*prior, newer]))
+        reg = Registry(self.home)
+        self.addCleanup(reg.db.close)
+        extra = study(reg, SimpleNamespace(project="extra", source=local, sample="test", timeout=20,
+                                           oeal=Path(os.environ["OEAL_ROOT"]), key="more"))
+        high = jobs.submit(reg, extra["asset"], "higher", 9, 20)["id"]
+        self.assertEqual(self.cli("node", "plan")["selected"], high)
+        overlay.write_bytes(encode(prior))
+        with patch.object(reg, "payload", side_effect=AssertionError("unexpected payload read")):
+            preview = scheduling.plan(reg, 1, 0)
+            self.assertEqual(preview["selected"], self.job)
+            self.assertTrue(preview["more"])
+            self.assertEqual(preview["candidates"][0]["reason"], "source_unavailable")
+            self.assertNotIn(b"extra", encode(preview))
+            with self.assertRaises(Error):
+                jobs.work(reg, expect=high)
+            with self.assertRaises(Error):
+                verification.replay(reg, extra["asset"])
+        with patch.object(reg, "payload", wraps=reg.payload) as read:
+            self.assertEqual(jobs.work(reg, expect=self.job)["state"], "completed")
+            for item in read.call_args_list:
+                self.assertNotIn(item.args[0], [extra["asset"], extra["source"]])
+        self.assertEqual(jobs.get(reg, high)["attempt"], 0)
+        self.assertIsNone(self.cli("node", "plan")["selected"])
+        self.assertEqual(self.cli("worker")["state"], "idle")
+        overlay.write_bytes(encode([*prior, newer]))
+        self.assertEqual(self.cli("worker", "--expect", high)["state"], "completed")
+
+    def test_invalid_high_priority_or_missing_proof_cannot_bypass_validation(self):
+        higher = jobs.submit(self.reg, self.ref, "priority", 9, 10)["id"]
+        old = jobs.get(self.reg, higher)["spec"]
+        for raw, reason in ((b"{", "invalid_task"), (encode(dict(old, migration="Portable")), "invalid_task"),
+                            (encode(dict(old, priority=8)), "submission_mismatch")):
+            with self.reg.db:
+                self.reg.db.execute("UPDATE jobs SET spec=? WHERE id=?", (raw, higher))
+            preview = scheduling.plan(self.reg, 5, 0)
+            self.assertEqual(preview["selected"], self.job)
+            self.assertEqual(next(t["reason"] for t in preview["candidates"] if t["id"] == higher), reason)
+        with self.reg.db:
+            self.reg.db.execute("UPDATE jobs SET spec=? WHERE id=?", (encode(old), higher))
+            self.reg.db.execute("UPDATE requests SET response=? WHERE key='priority'", (b"{}",))
+        self.assertEqual(scheduling.plan(self.reg, 1, 0)["candidates"][0]["reason"], "submission_mismatch")
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM requests WHERE key='priority'")
+        self.assertEqual(jobs.work(self.reg)["id"], self.job)
+        self.assertEqual(jobs.get(self.reg, higher)["attempt"], 0)
+
+    def test_no_payload_or_no_registered_verifier_means_no_claim(self):
+        with patch.dict(self.reg.caps):
+            self.reg.caps.pop("pulse.verify")
+            self.assertEqual(scheduling.plan(self.reg, 1, 0)["candidates"][0]["reason"],
+                             "capability_unavailable")
+            self.assertIsNone(jobs.claim(self.reg))
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM records WHERE kind='payload' AND ref=?", (self.ref,))
+        self.assertEqual(self.cli("node", "plan")["candidates"][0]["reason"], "input_missing")
+        self.assertEqual(self.cli("worker")["state"], "idle")
+        self.assertEqual(jobs.get(self.reg, self.job)["attempt"], 0)
 
     def test_pending_attempt_cannot_self_certify(self):
         row = jobs.claim(self.reg)
