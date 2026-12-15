@@ -93,14 +93,14 @@ def _store_policy(reg, current, limits, paused, watched):
     return record
 
 
-def watch_lost(reg, ref):
-    """Transfer an unknown attempt to process observation in the same transaction."""
+def watch_exit(reg, ref):
+    """Track a lost attempt or one-shot CLI until the process actually exits."""
     current = policy(reg)
     watched = current["watched"]
     if ref in watched:
         return
     if not current["paused"]:
-        # Keep the list bounded when several incidents happen between owner pauses.
+        # Retain only unresolved workers across successive claims.
         watched = [w["attempt"] for w in _observe_workers(reg, watched) if w["present"] is not False]
     _store_policy(reg, current, current["limits"], current["paused"], sorted([*watched, ref]))
 

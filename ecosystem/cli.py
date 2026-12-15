@@ -2,6 +2,7 @@
 import argparse
 import os
 import sqlite3
+import stat
 import subprocess
 import sys
 from itertools import islice
@@ -21,7 +22,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     p = Parser(prog="pos")
-    p.add_argument("--timeout", type=int, default=10, help="seconds per DB lock or subprocess")
+    p.add_argument("--timeout", type=int, default=10, help="seconds per DB lock, subprocess or worker pipe reply")
     p.add_argument("--read-only", action="store_true")
     p.add_argument("--version", action="version", version="pos/1")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -180,14 +181,14 @@ def dispatch(reg, a):
     if cmd == "control":
         return jobs.control(reg, a.ref, a.action, a.key)
     if cmd == "worker":
-        return jobs.work(reg, a.max_steps, expect=a.expect)
+        return jobs.work(reg, a.max_steps, expect=a.expect, one_shot=True)
     if cmd == "recover":
         return jobs.recover(reg, a.key)
     raise Error("unsupported operation")
 
 
-def execute():
-    a = parser().parse_args()
+def execute(options=None):
+    a = parser().parse_args(namespace=options)
     require(1 <= a.timeout <= 300, "timeout must be 1..300 seconds")
     if a.cmd == "snapshot":
         from . import snapshot
@@ -215,13 +216,13 @@ def execute():
         reg.db.close()
 
 
-def respond(operation):
+def respond(operation, *, options=None):
     """Use the same envelope and exit codes in explicit local integrations."""
     os.umask(0o077)
     try:
         result = operation()
-        sys.stdout.buffer.write(encode(dict(schema="pos.cli/1", ok=True, data=result)) + b"\n")
-        return 0
+        raw = encode(dict(schema="pos.cli/1", ok=True, data=result))
+        code = 0
     except Error as exc:
         code, message = exc.code, str(exc)
     except subprocess.TimeoutExpired:
@@ -230,9 +231,47 @@ def respond(operation):
         code, message = 5, "local tool, file or database unavailable"
     except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
         code, message = 2, "invalid input data"
-    sys.stdout.buffer.write(encode(dict(schema="pos.cli/1", ok=False, code=code, error=message)) + b"\n")
+    if code:
+        raw = encode(dict(schema="pos.cli/1", ok=False, code=code, error=message))
+    raw += b"\n"
+    try:
+        if getattr(options, "cmd", None) == "worker" and stat.S_ISFIFO(os.fstat(1).st_mode):
+            if not _worker_reply(raw, max(1, min(options.timeout, 300))):
+                return 5
+        else:
+            sys.stdout.buffer.write(raw)
+    except OSError:
+        return 5
     return code
 
 
+def _worker_reply(raw, timeout):
+    """The DB has closed. Bound only the final pipe write in this one-shot CLI."""
+    import threading
+
+    sent = False
+
+    def write():
+        nonlocal sent
+        remaining = raw
+        try:
+            while remaining:
+                n = os.write(1, remaining)
+                if not n:
+                    return
+                remaining = remaining[n:]
+        except OSError:
+            return
+        sent = True
+
+    # A blocked buffered writer can deadlock interpreter shutdown. Use the raw
+    # descriptor and leave the receiver's file status flags unchanged.
+    thread = threading.Thread(target=write, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    return sent
+
+
 def main():
-    return respond(execute)
+    options = argparse.Namespace()
+    return respond(lambda: execute(options), options=options)
