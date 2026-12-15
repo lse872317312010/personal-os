@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -112,6 +113,52 @@ class NodeWork(Local):
 
     def submit(self, key):
         return jobs.submit(self.reg, self.ref, key, 1, 60)["id"]
+
+    @unittest.skipIf(resources.psutil is None, "requires process observation")
+    def test_worker_stuck_after_commit_counts_until_pipe_timeout(self):
+        first, later = self.submit("blocked"), self.submit("other")
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        self.addCleanup(os.close, write)
+        # The independent filler is deliberately much larger than a local pipe.
+        # Read one byte so we know the writer has started before launching the worker.
+        fill = [sys.executable, "-c", "import os; os.write(1, b'x' * 8388608)"]
+        with subprocess.Popen(fill, stdout=write, stderr=subprocess.DEVNULL) as filler:
+            try:
+                self.assertEqual(os.read(read, 1), b"x")
+                args = [sys.executable, "pos", "--timeout", "2", "worker", "--expect", first]
+                with subprocess.Popen(args, env=self.env, stdin=subprocess.DEVNULL, stdout=write,
+                                      stderr=subprocess.PIPE) as proc:
+                    try:
+                        deadline = time.monotonic() + 15
+                        while jobs.get(self.reg, first)["state"] != "completed":
+                            self.assertIsNone(proc.poll())
+                            self.assertLess(time.monotonic(), deadline)
+                            time.sleep(.01)
+                        confirmed = jobs.outcome(self.reg, "blocked")
+                        status = node.status(self.reg)
+                        self.assertEqual(status["active"], [])
+                        self.assertEqual(status["workers"][0]["recorded_pid"], proc.pid)
+                        self.assertTrue(status["workers"][0]["present"])
+                        self.assertIn("worker_limit", status["blocked_by"])
+                        self.assertIsNone(jobs.claim(self.reg))
+                        node.control(self.reg, "pause", "owner")
+                        with self.assertRaises(Error):
+                            node.control(self.reg, "resume", "early", ack_unobserved=True)
+                        self.assertEqual(proc.wait(timeout=6), 5)
+                        self.assertEqual(proc.stderr.read(), b"")
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+            finally:
+                if filler.poll() is None:
+                    filler.kill()
+        self.assertTrue(node.status(self.reg)["watched_processes_exited"])
+        self.assertEqual(jobs.outcome(self.reg, "blocked"), confirmed)
+        self.assertEqual(confirmed["receipt"]["verification"], "passed")
+        node.control(self.reg, "resume", "release")
+        self.assertEqual(self.cli("worker", "--expect", later)["state"], "completed")
+        self.assertEqual(node.policy(self.reg)["watched"], [later + ".1"])
 
     def test_preview_is_read_only_and_never_reserves_an_attempt(self):
         chosen, later = self.submit("first"), self.submit("later")

@@ -170,7 +170,7 @@ def recover(reg, key):
     return reg.transaction(key, ["recover/1"], expire)
 
 
-def claim(reg, *, expect=None):
+def claim(reg, *, expect=None, one_shot=False):
     with reg.db:
         reg.db.execute("BEGIN IMMEDIATE")
         job = scheduling.next_job(reg) if node.admitted(reg) else None
@@ -184,6 +184,9 @@ def claim(reg, *, expect=None):
         validate("task", claimed["spec"])
         require(claimed["spec"]["id"] == job, "task identity mismatch", 4)
         attempts.start_attempt(reg, claimed, now_ms())
+        if one_shot:
+            # A dedicated worker can still hold memory while delivering a committed reply.
+            node.watch_exit(reg, attempts.key(claimed))
         return get(reg, job)
 
 
@@ -222,7 +225,7 @@ def finish(reg, row, state, failure, expected=None):
     rid = attempts.key(row)
     attempts.close(reg, row, state, rid, now, expected)
     if state == "unknown":
-        node.watch_lost(reg, rid)
+        node.watch_exit(reg, rid)
     changed = reg.db.execute("""UPDATE jobs SET state=?,receipt=?,updated=CURRENT_TIMESTAMP
         WHERE id=? AND attempt=? AND state=?""",
         (state, rid, row["id"], row["attempt"], current["state"]))
@@ -271,9 +274,9 @@ def _save(reg, row, index, result, yield_after):
     return False
 
 
-def work(reg, max_steps=attempts.STEPS, *, expect=None):
+def work(reg, max_steps=attempts.STEPS, *, expect=None, one_shot=False):
     require(1 <= max_steps <= attempts.STEPS, "invalid step limit")
-    row = claim(reg, expect=expect)
+    row = claim(reg, expect=expect, one_shot=one_shot)
     if row is None:
         return {"state": "idle"}
     spec = row["spec"]
