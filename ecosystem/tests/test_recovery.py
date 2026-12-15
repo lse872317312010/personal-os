@@ -55,6 +55,9 @@ class Recovery(Local):
     def test_resume_one_never_opens_the_queue_and_replay_does_not_work_again(self):
         copy, job, pin = self._paused_copy()
         queued = jobs.outcome(copy, "task-A")
+        self.assertEqual(node.status(copy)["initial_hold"], dict(snapshot=pin, source_paused=False))
+        with self.assertRaisesRegex(Error, "no completed case journal"):
+            jobs.outcome(copy, "part", recorded_cases=True)
         args = ("node", "resume-one", job, "--from-snapshot", pin, "--key", "once")
         self.cli("--read-only", *args, home=copy.home, code=4)
         missing = self.home / "missing"
@@ -72,11 +75,22 @@ class Recovery(Local):
         with self.assertRaises(Error):
             jobs.resume_one(copy, job, pin, "new")
         latest = jobs.outcome(copy, "part")
+        self.assertNotIn("recorded", latest)
+        expected = self.reg.payload(self.ref)["check"]
+        with patch.object(verification, "verify_case", side_effect=AssertionError), \
+                patch.object(copy, "payload", side_effect=AssertionError):
+            observed = jobs.outcome(copy, "part", recorded_cases=True)
+        saved = observed.pop("recorded")
+        self.assertEqual(observed, latest)
+        self.assertFalse(saved["recomputed"])
+        self.assertEqual(saved["cases"], expected["cases"])
+        self.assertEqual(saved["scope"], "simulation")
         self.assertEqual(latest["attempt"]["reused"], 1)
         self.assertTrue(latest["attempt"]["pause_on_pressure"])
         self.assertIn(self.original, latest["receipt"]["result"])
         self.assertEqual(jobs.outcome(copy, "task-A"), queued)
         state = node.status(copy)
+        self.assertNotIn("initial_hold", state)
         self.assertTrue(state["policy"]["paused"])
         self.assertEqual(state["active"], [])
         self.assertIn(latest["attempt"]["id"], state["policy"]["watched"])
@@ -91,9 +105,13 @@ class Recovery(Local):
         with self.assertRaisesRegex(Error, "admission mismatch"):
             snapshot.save(copy.home, self.home / "mismatch", 20)
         self.assertEqual(jobs.outcome(copy, "part"), latest)
+        (copy.home / "private.json").rename(copy.home / "withdrawn")
+        with self.assertRaisesRegex(Error, "source unavailable"):
+            jobs.outcome(copy, "part", recorded_cases=True)
 
     def test_fresh_hold_cannot_override_an_existing_owner_pause(self):
         copy, job, pin = self._paused_copy(owner_paused=True)
+        self.assertEqual(node.status(copy)["initial_hold"], dict(snapshot=pin, source_paused=True))
         with self.assertRaises(Error):
             jobs.resume_one(copy, job, pin, "blocked")
         self.assertEqual(jobs.outcome(self.reg, "part"), jobs.outcome(copy, "part"))

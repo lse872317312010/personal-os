@@ -137,6 +137,7 @@ def status(reg):
         counts = dict(reg.db.execute("SELECT state,count(*) FROM jobs GROUP BY state"))
         watched = current["watched"]
         workers = _observe_workers(reg, sorted(set(watched) | set(active)))
+        initial = None
         recovery = []
         if current["paused"]:
             latest = reg.db.execute("""SELECT ref FROM records WHERE kind='snapshot.restore'
@@ -144,6 +145,7 @@ def status(reg):
             if latest:
                 hold = reg.get("snapshot.restore", latest["ref"])
                 if hold.get("held_generation") == current["generation"]:
+                    initial = dict(snapshot=latest["ref"], source_paused=hold.get("source_paused"))
                     recovery = _observe_workers(reg, hold["unconfirmed"])
     reasons = blocked(reg, current, active, sample, workers)
     released = None
@@ -158,6 +160,8 @@ def status(reg):
                   capability="pulse.verify", policy=current, resources=sample, tasks=counts,
                   active=active, workers=workers, watched_processes_exited=released,
                   accepting=not reasons, blocked_by=reasons)
+    if initial:
+        result["initial_hold"] = initial
     if recovery:
         result["recovery_workers"] = recovery
     return result

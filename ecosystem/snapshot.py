@@ -202,6 +202,7 @@ def restore(folder, pin, destination, timeout):
         with closing(reg.db) as db:
             with db:
                 db.execute("BEGIN IMMEDIATE")
+                source_paused = node.policy(reg)["paused"]
                 active = [r[0] for r in db.execute(
                     "SELECT id FROM jobs WHERE state IN (?,?,?) ORDER BY id", attempts.ACTIVE)]
                 for job in active:
@@ -215,6 +216,7 @@ def restore(folder, pin, destination, timeout):
             with db:
                 reg._store("snapshot.restore", pin,
                            dict(sha256=pin, at_ms=jobs.now_ms(), reconciled=active,
+                                source_paused=source_paused,
                                 held_generation=held["generation"], paused_versions=versions,
                                 unconfirmed=unconfirmed))
         counts = _audit(stage, timeout, deadline)

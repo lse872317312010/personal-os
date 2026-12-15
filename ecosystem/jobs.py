@@ -120,7 +120,7 @@ def latest_outcome(reg, row):
     return latest, receipt
 
 
-def outcome(reg, key):
+def outcome(reg, key, *, recorded_cases=False):
     """One read transaction. Never repeat a submission or grant a new lease."""
     validate_key(key)
     with reg.db:
@@ -130,8 +130,21 @@ def outcome(reg, key):
         saved = decode(entry["response"])
         task = submission(reg, key, entry["hash"], saved)
         latest, receipt = latest_outcome(reg, task)
-        return dict(schema="pos.outcome/1", submission=saved, task=task, attempt=latest,
-                    receipt=receipt)
+        answer = dict(schema="pos.outcome/1", submission=saved, task=task, attempt=latest,
+                      receipt=receipt)
+        if recorded_cases:
+            require(task["state"] == "completed" and latest and not latest["legacy"],
+                    "no completed case journal: use outcome without --recorded-cases", 4)
+            asset, source = verification.manifests(reg, task["spec"]["input"])
+            verification.require_source(reg, source)
+            # latest_outcome already matched the two steps to the end digest
+            # and receipt in this read transaction. Never run the solver here.
+            start = reg.get("work.start", latest["id"])
+            cases, _ = attempts.steps(reg, start)
+            answer["recorded"] = dict(scope="simulation", conditions=asset["conditions"],
+                                      tolerance_a=verification.TOLERANCE_A,
+                                      cases=cases, recomputed=False)
+        return answer
 
 
 TRANSITIONS = {

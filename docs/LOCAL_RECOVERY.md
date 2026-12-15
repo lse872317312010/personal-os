@@ -52,7 +52,7 @@ POS_HOME="$FRESH" ./pos --read-only node status
 
 逐项确认以下前提。任一不满足时保留暂停，不退回整队恢复。
 
-* 备份时节点接单，工作单已绑定原执行回执 input_receipt。当前 task.id 与 submission.id 相同，输入和回执相符，状态 paused，最近一次尝试干净暂停在 1/2。未开始的单、按内容提交的单和结果未知的单不适用。
+* node status 中 initial_hold.snapshot 等于独立保留的 PIN，initial_hold.source_paused 为 false，表示备份时节点没有暂停。缺字段或值未知时停止。工作单已绑定原执行回执 input_receipt。当前 task.id 与 submission.id 相同，输入和回执相符，状态 paused，最近一次尝试干净暂停在 1/2。未开始的单、按内容提交的单和结果未知的单不适用。
 * 恢复时使用支持本命令的代码。节点仍处在这次恢复建立的保护暂停。其后没有开放、重新暂停或调整节点设置，目标单也没有被重新暂停。
 * 核对 active、workers 和可选的 recovery_workers。后者列出恢复时发现但不在常规观察名单的旧进程。watched_processes_exited 只描述原观察名单。两张表里有任何 present 为 true 或 null 的记录都不能继续，也不能用 --ack-unobserved 代替。
 
@@ -65,6 +65,8 @@ POS_HOME="$FRESH" ./pos --read-only node status
 ```
 
 admission 记录本次获准的尝试，task 为查询到的当前状态。重复同一请求只返回原许可和当前状态，replayed 为 true。回复丢失先按 SUBMIT_KEY 查 outcome，核对尝试编号、回执与 progress.reused。命令成功不保证核验通过。前台执行期间 policy.paused 仍为 true，active 可有一项。用新键发出 `node pause` 仍会请求它停止。资源降到预留以下时按[运行中复查规则](../ecosystem/README.md#领取后资源不足时暂停)暂停。
+
+若结果为 completed，且需要汇报已记录的两组数值，用 `POS_HOME="$FRESH" ./pos --read-only outcome --key "$SUBMIT_KEY" --recorded-cases`。查看 recorded.cases 与 attempt.reused。顺序从第一组开始，前 reused 组来自断点，其余由这次尝试核验。只读历史摘要，不加载轨迹或重算。
 
 一次恢复只允许这样领取一次。即使中途中止，也不能从同一保护暂停继续领取其他单。快照和原目录之间没有共享锁，绝不能另起恢复副本绕过这个限制。
 

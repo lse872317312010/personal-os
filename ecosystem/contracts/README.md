@@ -22,6 +22,8 @@ JSON Schema 2020-12，UTF-8。字段集合及枚举以本目录机器契约为�
 
 [pos.outcome/1](../jobs.py) 以原工作单提交键只读查询。单一数据库读事务关联 submission、task、attempt 和 receipt。提交凭证保留原 ID 与输入，不随状态变化。工作单可选的 input_receipt 指明原始仿真执行，同时进入提交凭证、请求指纹和检查点。省略时保留原格式和按内容核验的语义。attempt 和 receipt 允许 null。当前任务可能已重新排队或被取消，回执仍只描述对应尝试。旧版缺过程日志时不补造检查点。
 
+显式请求 `--recorded-cases` 时，已完成且日志和来源仍可核对的单另有 recorded 字段，包含仿真范围、条件、容差、按顺序记录的两组摘要和 recomputed=false。无此选项时输出不变。节点在恢复后的初始保护暂停下可另有 initial_hold，包含清单摘要 snapshot 和原节点暂停标记 source_paused。缺失或 null 时不得推定原节点在接单。
+
 [pos.node-plan/1](../scheduling.py) 在本机索引上只读预览。blocked_by 为节点拒绝条件，candidates 分页列出等待中的工作单及每项的首个阻塞原因。selected 是整个队列在当次观测下的首个可领取 ID，也可为 null。范围为本机 Pinned 的 pulse.verify，未签发租约或执行授权。
 
 [pos.node-policy/1](../node.py) 只属于当前本地索引。generation 逐次增加，paused 控制准入，limits 记录并发上限（1–8）、内存和磁盘可用量下限（MiB）与接电要求，watched 保存暂停与结果待核对时仍需观测的尝试引用。pos.node/1 只读观测包含当前策略、活动任务、进程存活证据及资源读数。空值代表未知或不适用。策略和任务状态在同一数据库的写事务内更新。
