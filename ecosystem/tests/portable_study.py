@@ -1,0 +1,83 @@
+"""A fixed Linux numerical sample, rechecked in a separate Python installation."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from ecosystem.core import digest, encode
+from ecosystem.study import pulse_receipt
+from ecosystem.tests.test_handoff import git
+
+
+class PortableStudy(unittest.TestCase):
+    def test_recheck_1002_linux_samples_offline(self):
+        # These are two synthetic step inputs. Reconstruct the test envelope locally
+        # and compare the complete bytes with the digest measured on the producer.
+        vector = json.loads(Path(__file__).with_name("synthetic_5ms_linux.json").read_bytes())
+        ref = "pwm.pulse@d65310667aeec89f1eecb883097b80db02f3d9eb367b5783a4475f48fd9dcffe"
+        source = "pwm.frames@21b018d7f0c8e72e6ad1931644b3de516597987ee65e2f9a82390ff44a103c7a"
+        rid = "sim-66b81991bbcbd5d66335c6c8d32954cc89d8f4775420d29959670e2ae3dbd23b"
+        expected = "3371155ec24fbb720e87ee915c888c6d85ad65c6196ee79affafaa05b8d5dd62"
+        projection = dict(vector, receipt=pulse_receipt(rid, source, ref),
+                          schema="pos.pulse-handoff/1", audience="owner-private")
+        raw = encode(dict(schema="pos.cli/1", ok=True, data=projection)) + b"\n"
+        self.assertEqual(digest(raw), expected)
+
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
+        reader, store = root / "reader", root / "实验 5ms"
+        (reader / "ecosystem").mkdir(parents=True)
+        (reader / "integrations").mkdir()
+        for path in [Path("pos"), *Path("ecosystem").glob("*.py")]:
+            if path.name != "simulate.py":
+                shutil.copyfile(path, reader / path)
+        for name in ("oeal_periodic.py", "oeal_compare.py", "pulse_basis.py"):
+            shutil.copyfile(Path("integrations") / name, reader / "integrations" / name)
+        dest = store / "experiments/pwm.pulse" / (ref.split("@")[1] + ".json")
+        dest.parent.mkdir(parents=True)
+        git(store, "init", "-q")
+        git(store, "config", "core.autocrlf", "false")
+        dest.write_bytes(raw)
+        git(store, "add", ".")
+        git(store, "commit", "-qm", "synthetic 5ms")
+        commit = git(store, "rev-parse", "HEAD")
+        dest.write_bytes(b"changed working copy")
+        env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT") if key in os.environ}
+        env.update(POS_HOME=str(root / "missing"), PYTHONUTF8="1")
+
+        def read(*command, receipt=rid, code=0):
+            args = [sys.executable, "-B", "-S", *command, "--from-git", store,
+                    "--query", "PWM", "--commit", commit, "--receipt", receipt]
+            proc = subprocess.run(args, cwd=reader, env=env, timeout=30, capture_output=True)
+            self.assertEqual(proc.returncode, code, proc)
+            return json.loads(proc.stdout).get("data")
+
+        reuse = ["pos", "--read-only", "reuse"]
+        answer = read(*reuse)
+        self.assertIsNone(read(*reuse, receipt="sim-" + "0" * 64, code=4))
+        self.assertEqual((answer["asset"], answer["source"], answer["receipt"]), (ref, source, rid))
+        self.assertEqual((answer["commit"], answer["sha256"]), (commit, expected))
+        self.assertFalse(answer["origin_authenticated"])
+        self.assertEqual(answer["scope"], "simulation")
+        self.assertEqual([c["duty_pct"] for c in answer["cases"]], [40, 80])
+        self.assertEqual([c["points"] for c in answer["cases"]], [501, 501])
+        for case, initial in zip(answer["cases"], vector["check"]["cases"], strict=True):
+            self.assertEqual(case["final_id_a"], initial["final_id_a"])
+            self.assertLessEqual(case["max_error_a"], 1e-8)
+
+        # Independent reference: integrate both smooth segments of OEAL cycle 24
+        # at 5 microseconds. The reader has only the first cycle, no solver.
+        result = read("integrations/oeal_periodic.py")
+        self.assertIsNone(result["registration"])
+        analysis = result["analysis"]
+        self.assertEqual((analysis["original"], analysis["original_receipt"]), (ref, rid))
+        self.assertEqual(analysis["projection_sha256"], expected)
+        self.assertFalse(analysis["simulation_rerun"])
+        for case, rms in zip(analysis["cases"], [1.39654604091451, 2.68113955036023], strict=True):
+            self.assertAlmostEqual(case["pulse_rms_a"], rms, delta=1e-8)
+        self.assertFalse((root / "missing").exists())
