@@ -49,6 +49,9 @@ def parser():
     for name in ("pause", "resume", "configure"):
         control = actions.add_parser(name)
         control.add_argument("--key", required=True)
+        if name == "resume":
+            control.add_argument("--ack-unobserved", action="store_true",
+                                 help="owner independently confirmed exit of unobservable workers")
         if name == "configure":
             control.add_argument("--max-workers", type=int)
             control.add_argument("--reserve-disk-mib", type=int)
@@ -153,7 +156,8 @@ def dispatch(reg, a):
     require(not a.read_only, "read-only request", 4)
     if cmd == "node":
         changes = {k: v for k, v in vars(a).items() if k in node.DEFAULTS and v is not None}
-        return node.control(reg, a.action, a.key, changes)
+        return node.control(reg, a.action, a.key, changes,
+                            ack_unobserved=getattr(a, "ack_unobserved", False))
     if cmd == "register":
         require(a.file.is_file() and a.file.stat().st_size <= 65536, "expected a small manifest")
         doc = decode(a.file.read_bytes())

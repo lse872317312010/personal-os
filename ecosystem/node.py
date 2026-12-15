@@ -53,10 +53,14 @@ def _limits(limits, sample):
     return blocked
 
 
-def blocked(reg, current, active, sample=None):
+def blocked(reg, current, active, sample=None, workers=None):
     reasons = ["owner_paused"] if current["paused"] else []
     limits = current["limits"]
-    if len(active) >= limits["max_workers"]:
+    # Fencing a stale writer does not release the process or its memory.
+    if workers is None:
+        workers = _observe_workers(reg, current["watched"])
+    occupied = set(active) | {w["attempt"] for w in workers if w["present"] is not False}
+    if len(occupied) >= limits["max_workers"]:
         reasons.append("worker_limit")
     if limits["reserve_disk_mib"] or limits["reserve_memory_mib"] or limits["require_ac"]:
         reasons.extend(_limits(limits, sample if sample is not None else resources.observe(reg.home)))
@@ -69,8 +73,32 @@ def admitted(reg):
 
 
 def _observe_workers(reg, ids):
-    return [dict(attempt=ref, **resources.process_sample(attempts.optional(reg, "work.start", ref)))
-            for ref in ids]
+    workers = []
+    for ref in ids:
+        start = attempts.optional(reg, "work.start", ref)
+        workers.append(dict(attempt=ref, recorded_pid=start["pid"] if start else None,
+                            **resources.process_sample(start)))
+    return workers
+
+
+def _store_policy(reg, current, limits, paused, watched):
+    generation = current["generation"] + 1
+    record = dict(schema=SCHEMA, generation=generation, paused=paused,
+                  limits=limits, watched=watched)
+    reg._store("node.policy", f"{generation:020d}", record)
+    return record
+
+
+def watch_lost(reg, ref):
+    """Transfer an unknown attempt to process observation in the same transaction."""
+    current = policy(reg)
+    watched = current["watched"]
+    if ref in watched:
+        return
+    if not current["paused"]:
+        # Keep the list bounded when several incidents happen between owner pauses.
+        watched = [w["attempt"] for w in _observe_workers(reg, watched) if w["present"] is not False]
+    _store_policy(reg, current, current["limits"], current["paused"], sorted([*watched, ref]))
 
 
 def uninitialized(home):
@@ -92,12 +120,13 @@ def status(reg):
         counts = dict(reg.db.execute("SELECT state,count(*) FROM jobs GROUP BY state"))
         watched = current["watched"]
         workers = _observe_workers(reg, sorted(set(watched) | set(active)))
-    reasons = blocked(reg, current, active, sample)
+    reasons = blocked(reg, current, active, sample, workers)
     released = None
     if watched:
-        if active or any(w["present"] is True for w in workers):
+        seen = [w["present"] for w in workers if w["attempt"] in watched]
+        if set(active).intersection(watched) or any(p is True for p in seen):
             released = False
-        elif all(w["present"] is False for w in workers):
+        elif all(p is False for p in seen):
             released = True
     return dict(schema="pos.node/1", scope="local-index", os=platform.system(),
                 python=sys.version.split()[0], observed_ms=time.time_ns() // 1_000_000,
@@ -106,10 +135,12 @@ def status(reg):
                 accepting=not reasons, blocked_by=reasons)
 
 
-def control(reg, action, key, changes=None):
+def control(reg, action, key, changes=None, *, ack_unobserved=False):
     changes = {} if changes is None else changes
     require(action in ("pause", "resume", "configure"), "unknown node action")
     require(bool(changes) == (action == "configure"), "supply limits for configure only")
+    require(type(ack_unobserved) is bool and (not ack_unobserved or action == "resume"),
+            "process acknowledgement is only valid on resume")
 
     def apply():
         current = policy(reg)
@@ -127,15 +158,18 @@ def control(reg, action, key, changes=None):
         elif action == "resume":
             require(paused, "node is not paused", 4)
             require(not _active(reg), "wait for workers or reconcile lost attempts", 4)
-            require(not any(w["present"] is True for w in _observe_workers(reg, watched)),
+            checked = _observe_workers(reg, watched)
+            require(not any(w["present"] is True for w in checked),
                     "a watched process is still running", 4)
+            require(ack_unobserved or all(w["present"] is False for w in checked),
+                    "worker exit unobserved: confirm independently before --ack-unobserved", 4)
             paused, watched = False, []
             reg.db.execute("UPDATE jobs SET state='queued',updated=CURRENT_TIMESTAMP WHERE state='node_held'")
-        generation = current["generation"] + 1
-        record = dict(schema=SCHEMA, generation=generation, paused=paused,
-                      limits=limits, watched=watched)
-        reg._store("node.policy", f"{generation:020d}", record)
+        record = _store_policy(reg, current, limits, paused, watched)
         return dict(persisted=True, policy=record,
                     tasks=dict(reg.db.execute("SELECT state,count(*) FROM jobs GROUP BY state")))
 
-    return reg.transaction(key, ["node/1", action, changes], apply)
+    request = ["node/1", action, changes]
+    if ack_unobserved:
+        request.append("ack-unobserved")
+    return reg.transaction(key, request, apply)
