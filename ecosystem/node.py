@@ -137,6 +137,14 @@ def status(reg):
         counts = dict(reg.db.execute("SELECT state,count(*) FROM jobs GROUP BY state"))
         watched = current["watched"]
         workers = _observe_workers(reg, sorted(set(watched) | set(active)))
+        recovery = []
+        if current["paused"]:
+            latest = reg.db.execute("""SELECT ref FROM records WHERE kind='snapshot.restore'
+                                       ORDER BY rowid DESC LIMIT 1""").fetchone()
+            if latest:
+                hold = reg.get("snapshot.restore", latest["ref"])
+                if hold.get("held_generation") == current["generation"]:
+                    recovery = _observe_workers(reg, hold["unconfirmed"])
     reasons = blocked(reg, current, active, sample, workers)
     released = None
     if watched:
@@ -145,11 +153,25 @@ def status(reg):
             released = False
         elif all(p is False for p in seen):
             released = True
-    return dict(schema="pos.node/1", scope="local-index", os=platform.system(),
-                python=sys.version.split()[0], observed_ms=time.time_ns() // 1_000_000,
-                capability="pulse.verify", policy=current, resources=sample, tasks=counts,
-                active=active, workers=workers, watched_processes_exited=released,
-                accepting=not reasons, blocked_by=reasons)
+    result = dict(schema="pos.node/1", scope="local-index", os=platform.system(),
+                  python=sys.version.split()[0], observed_ms=time.time_ns() // 1_000_000,
+                  capability="pulse.verify", policy=current, resources=sample, tasks=counts,
+                  active=active, workers=workers, watched_processes_exited=released,
+                  accepting=not reasons, blocked_by=reasons)
+    if recovery:
+        result["recovery_workers"] = recovery
+    return result
+
+
+def require_resume(reg, current, *, ack_unobserved=False, additional=()):
+    """Common owner gate. Call only within the write transaction granting admission."""
+    require(current["paused"], "node is not paused", 4)
+    require(not _active(reg), "wait for workers or reconcile lost attempts", 4)
+    checked = _observe_workers(reg, [*current["watched"], *additional])
+    require(not any(w["present"] is True for w in checked),
+            "a watched process is still running", 4)
+    require(ack_unobserved or all(w["present"] is False for w in checked),
+            "worker exit unobserved: independent confirmation required for general resume", 4)
 
 
 def control(reg, action, key, changes=None, *, ack_unobserved=False):
@@ -173,13 +195,7 @@ def control(reg, action, key, changes=None, *, ack_unobserved=False):
             reg.db.execute("""UPDATE jobs SET state='pause_requested',updated=CURRENT_TIMESTAMP
                               WHERE state='running'""")
         elif action == "resume":
-            require(paused, "node is not paused", 4)
-            require(not _active(reg), "wait for workers or reconcile lost attempts", 4)
-            checked = _observe_workers(reg, watched)
-            require(not any(w["present"] is True for w in checked),
-                    "a watched process is still running", 4)
-            require(ack_unobserved or all(w["present"] is False for w in checked),
-                    "worker exit unobserved: confirm independently before --ack-unobserved", 4)
+            require_resume(reg, current, ack_unobserved=ack_unobserved)
             paused, watched = False, []
             reg.db.execute("UPDATE jobs SET state='queued',updated=CURRENT_TIMESTAMP WHERE state='node_held'")
         record = _store_policy(reg, current, limits, paused, watched)

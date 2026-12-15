@@ -39,9 +39,38 @@ POS_HOME="$FRESH" ./pos --read-only attempts "$JOB"
 
 本机恢复会保留快照中活动尝试的进程观测。若匹配的原进程仍在运行，恢复副本拒绝接单。无法观测时，按[本机暂停与恢复规则](../ecosystem/README.md#优先把本机留给用户)核对。旧快照无法发现快照之后在原目录启动的新进程。
 
+下面两种操作的授权范围不同。根据实际授权选择一项。只想查旧结果时，两项都不用做。
+
+### 仅续办一个断点
+
+若所有者只允许某张核验单在前台继续一次，在新恢复目录按原提交键查回。确认源目录已停用、恢复目录是唯一权威副本。PIN 是独立保留的快照清单 SHA-256，SUBMIT_KEY 是原提交键。
+
+```sh
+POS_HOME="$FRESH" ./pos --read-only outcome --key "$SUBMIT_KEY"
+POS_HOME="$FRESH" ./pos --read-only node status
+```
+
+逐项确认以下前提。任一不满足时保留暂停，不退回整队恢复。
+
+* 备份时节点接单，工作单已绑定原执行回执 input_receipt。当前 task.id 与 submission.id 相同，输入和回执相符，状态 paused，最近一次尝试干净暂停在 1/2。未开始的单、按内容提交的单和结果未知的单不适用。
+* 恢复时使用支持本命令的代码。节点仍处在这次恢复建立的保护暂停。其后没有开放、重新暂停或调整节点设置，目标单也没有被重新暂停。
+* 核对 active、workers 和可选的 recovery_workers。后者列出恢复时发现但不在常规观察名单的旧进程。watched_processes_exited 只描述原观察名单。两张表里有任何 present 为 true 或 null 的记录都不能继续，也不能用 --ack-unobserved 代替。
+
+把刚核对的 ID 赋给 PAUSED_JOB，为这次许可选择新键 ONE_KEY。以下命令在同一事务内只领取点名的一张单，前台复用第一组并核验剩余一组。队列保持关闭。不要另行执行 `control resume` 或 `worker`。
+
+```sh
+POS_HOME="$FRESH" ./pos node resume-one "$PAUSED_JOB" --from-snapshot "$PIN" --key "$ONE_KEY"
+POS_HOME="$FRESH" ./pos --read-only outcome --key "$SUBMIT_KEY"
+POS_HOME="$FRESH" ./pos --read-only node status
+```
+
+admission 记录本次获准的尝试，task 为查询到的当前状态。重复同一请求只返回原许可和当前状态，replayed 为 true。回复丢失先按 SUBMIT_KEY 查 outcome，核对尝试编号、回执与 progress.reused。命令成功不保证核验通过。前台执行期间 policy.paused 仍为 true，active 可有一项。用新键发出 `node pause` 仍会请求它停止。资源降到预留以下时按[运行中复查规则](../ecosystem/README.md#领取后资源不足时暂停)暂停。
+
+一次恢复只允许这样领取一次。即使中途中止，也不能从同一保护暂停继续领取其他单。快照和原目录之间没有共享锁，绝不能另起恢复副本绕过这个限制。
+
 ### 恢复整个节点接单
 
-**只有获准重新开放整个队列时，才能执行本段。** `node resume` 会让所有 node_held 重新排队，其他进程可以立即领取它们，后续提交也可排队。若仅获准续办一单，保持节点暂停。逐项暂停当前可见的其他任务也无法保护随后到达的工作。
+**只有获准重新开放整个队列时，才能执行本段。** `node resume` 会让所有 node_held 重新排队，其他进程可以立即领取它们，后续提交也可排队。逐项暂停当前可见的其他任务也无法保护随后到达的工作。整队恢复沿用节点的常规观察名单，旧版本未纳入名单的进程须独立核实。
 
 在恢复目录的 tasks 中确认目标 ID 和状态。也可用原提交键执行 `POS_HOME="$FRESH" ./pos --read-only outcome --key "$SUBMIT_KEY"`。下面假定目标状态为 paused，将其 ID 赋给 PAUSED_JOB。只有 paused 需要下面的 `control resume`。逐条核对结果，遇到失败或状态变化先停下查回。
 

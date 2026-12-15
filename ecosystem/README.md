@@ -264,9 +264,11 @@ setsid --fork ./pos worker --expect "$JOB" </dev/null >/dev/null 2>&1
 
 `./pos snapshot save DIR` 在新目录保存本机完整索引和可选项目清单，单独保留返回的 sha256。按[同机恢复说明](../docs/LOCAL_RECOVERY.md)执行 snapshot check 与 snapshot restore，核对后才能显式接单。快照包括私有元数据和请求记录，未加密。不得放进实验副本库。恢复副本不能自动阻止原设备继续工作。
 
+若只获准[续办一个断点](../docs/LOCAL_RECOVERY.md#仅续办一个断点)，先核实新恢复目录、原提交键和执行回执。仅在本版恢复产生的初始保护暂停下，所有者才可点名一次 `node resume-one`。不执行整队 `node resume`。普通 `worker --expect` 不能解除暂停。
+
 ## 优先把本机留给用户
 
-一个节点在这里指同一台机器上使用同一 POS_HOME 的 POS 核验进程。该入口只约束 `pos worker`，不接管独立运行的专业程序、其他索引或其他设备。所有工作进程都需使用本版代码。不要让不同机器共享 SQLite 文件。
+一个节点在这里指同一台机器上使用同一 POS_HOME 的 POS 核验进程。这里的暂停控制 `pos worker` 和点名恢复的尝试，不接管独立运行的专业程序、其他索引或其他设备。所有工作进程都需使用本版代码。不要让不同机器共享 SQLite 文件。
 
 ```sh
 ./pos --read-only node status

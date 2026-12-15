@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ecosystem import jobs, node, scheduling, snapshot, verification
+from ecosystem import jobs, node, resources, scheduling, snapshot, verification
 from ecosystem.core import Error, Registry, digest, encode
 from ecosystem.study import study
 from ecosystem.tests.test_registry import Local
@@ -36,6 +36,151 @@ class Recovery(Local):
         self.ref = first["asset"]
         self.original = first["receipt"]
         self.job = jobs.submit(self.reg, self.ref, "task-A", 7, 10)["id"]
+
+    def _paused_copy(self, *, owner_paused=False):
+        job = jobs.submit(self.reg, self.ref, "part", 9, 20, receipt_id=self.original)["id"]
+        first = self.cli("worker", "--max-steps", "1", "--expect", job)
+        self.assertEqual(first["state"], "paused")
+        if owner_paused:
+            node.control(self.reg, "pause", "stay-closed")
+        folder = self.home / "held"
+        pin = snapshot.save(self.home, folder, 20)["sha256"]
+        home = self.home / "restored"
+        snapshot.restore(folder, pin, home, 20)
+        copy = Registry(home)
+        self.addCleanup(copy.db.close)
+        return copy, job, pin
+
+    @unittest.skipIf(resources.psutil is None, "requires process observation")
+    def test_resume_one_never_opens_the_queue_and_replay_does_not_work_again(self):
+        copy, job, pin = self._paused_copy()
+        queued = jobs.outcome(copy, "task-A")
+        args = ("node", "resume-one", job, "--from-snapshot", pin, "--key", "once")
+        self.cli("--read-only", *args, home=copy.home, code=4)
+        missing = self.home / "missing"
+        self.cli(*args, home=missing, code=3)
+        self.assertFalse(missing.exists())
+        result = self.cli(*args, home=copy.home)
+        self.assertFalse(result["replayed"])
+        self.assertEqual(result["admission"]["attempt"], 2)
+        self.assertEqual(result["task"]["state"], "completed")
+        replay = jobs.resume_one(copy, job, pin, "once")
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(result["admission"], replay["admission"])
+        with self.assertRaises(Error):
+            jobs.resume_one(copy, self.job, pin, "once")
+        with self.assertRaises(Error):
+            jobs.resume_one(copy, job, pin, "new")
+        latest = jobs.outcome(copy, "part")
+        self.assertEqual(latest["attempt"]["reused"], 1)
+        self.assertTrue(latest["attempt"]["pause_on_pressure"])
+        self.assertIn(self.original, latest["receipt"]["result"])
+        self.assertEqual(jobs.outcome(copy, "task-A"), queued)
+        state = node.status(copy)
+        self.assertTrue(state["policy"]["paused"])
+        self.assertEqual(state["active"], [])
+        self.assertIn(latest["attempt"]["id"], state["policy"]["watched"])
+        self.assertEqual(jobs.work(copy), {"state": "idle"})
+        self.assertEqual(jobs.get(self.reg, job)["state"], "paused")
+        snapshot.save(copy.home, self.home / "next", 20)
+        wrong = encode({**result["admission"], "job": self.job})
+        with copy.db:
+            copy.db.execute("UPDATE requests SET response=? WHERE key='once'", (wrong,))
+        with self.assertRaisesRegex(Error, "admission mismatch"):
+            jobs.resume_one(copy, job, pin, "once")
+        with self.assertRaisesRegex(Error, "admission mismatch"):
+            snapshot.save(copy.home, self.home / "mismatch", 20)
+        self.assertEqual(jobs.outcome(copy, "part"), latest)
+
+    def test_fresh_hold_cannot_override_an_existing_owner_pause(self):
+        copy, job, pin = self._paused_copy(owner_paused=True)
+        with self.assertRaises(Error):
+            jobs.resume_one(copy, job, pin, "blocked")
+        self.assertEqual(jobs.outcome(self.reg, "part"), jobs.outcome(copy, "part"))
+        self.assertTrue(node.policy(copy)["paused"])
+
+    def test_new_node_or_individual_pause_rejects_previous_hold(self):
+        copy, job, pin = self._paused_copy()
+        for changed in (False, True):
+            if changed:
+                jobs.control(copy, job, "resume", "hold")
+                jobs.control(copy, job, "pause", "again")
+            before = jobs.outcome(copy, "part")
+            with self.assertRaises(Error):
+                jobs.resume_one(copy, job, pin if changed else "b" * 64, "one")
+            self.assertEqual(jobs.outcome(copy, "part"), before)
+        node.control(copy, "pause", "stop")
+        with self.assertRaisesRegex(Error, "unchanged hold"):
+            jobs.resume_one(copy, job, pin, "one")
+        self.assertFalse(copy.db.execute("SELECT 1 FROM requests WHERE key='one'").fetchone())
+
+    @unittest.skipIf(resources.psutil is None, "requires process observation")
+    def test_resume_one_checks_exit_resources_evidence_and_checkpoint_before_commit(self):
+        copy, job, pin = self._paused_copy()
+        before = jobs.outcome(copy, "part")
+        for observe in (True, None):
+            with patch.object(node, "_observe_workers", return_value=[{"present": observe}]), \
+                    self.assertRaises(Error):
+                jobs.resume_one(copy, job, pin, "once")
+        with patch.object(node, "resource_reasons", return_value=["memory_below_reserve"]), \
+                self.assertRaises(Error):
+            jobs.resume_one(copy, job, pin, "once")
+        with patch("ecosystem.attempts._restore", return_value=[]), self.assertRaises(Error):
+            jobs.resume_one(copy, job, pin, "once")
+        self.assertEqual(jobs.outcome(copy, "part"), before)
+        with copy.db:
+            copy.db.execute("DELETE FROM records WHERE kind='receipt' AND ref=?", (self.original,))
+        with self.assertRaises(Error):
+            jobs.resume_one(copy, job, pin, "once")
+        self.assertEqual(jobs.outcome(copy, "part"), before)
+        self.assertFalse(copy.db.execute("SELECT 1 FROM requests WHERE key='once'").fetchone())
+        self.assertEqual(node.status(copy)["active"], [])
+
+    def test_prior_unwatched_process_cannot_be_assumed_gone(self):
+        # Like a pre-observation CLI, the embedded call has a recorded PID
+        # but no node watch. This process is still alive during the restore.
+        job = jobs.submit(self.reg, self.ref, "embedded", 9, 20, receipt_id=self.original)["id"]
+        jobs.work(self.reg, 1, expect=job)
+        folder, target = self.home / "saved", self.home / "target"
+        pin = snapshot.save(self.home, folder, 20)["sha256"]
+        snapshot.restore(folder, pin, target, 20)
+        copy = Registry(target)
+        self.addCleanup(copy.db.close)
+        self.assertEqual(node.policy(copy)["watched"], [])
+        self.assertEqual(copy.get("snapshot.restore", pin)["unconfirmed"], [job + ".1"])
+        observed = node.status(copy)
+        self.assertIsNone(observed["watched_processes_exited"])
+        self.assertEqual(observed["recovery_workers"][0]["attempt"], job + ".1")
+        self.assertIsNot(observed["recovery_workers"][0]["present"], False)
+        with self.assertRaises(Error):
+            jobs.resume_one(copy, job, pin, "deny")
+        self.assertEqual(jobs.get(copy, job)["attempt"], 1)
+
+    @unittest.skipIf(resources.psutil is None, "requires process observation")
+    def test_operator_can_stop_a_single_grant_before_payload_access(self):
+        copy, job, pin = self._paused_copy()
+        operator = Registry(copy.home)
+        self.addCleanup(operator.db.close)
+        run = jobs._run
+
+        def interleave(*args):
+            status = node.status(operator)
+            self.assertTrue(status["policy"]["paused"])
+            self.assertFalse(status["accepting"])
+            self.assertEqual(status["active"], [job + ".2"])
+            self.assertTrue(jobs.resume_one(operator, job, pin, "one")["replayed"])
+            jobs.submit(operator, self.ref, "later", 9, 2)
+            self.assertEqual(jobs.work(operator), {"state": "idle"})
+            self.assertEqual(jobs.outcome(operator, "later")["task"]["state"], "node_held")
+            node.control(operator, "pause", "stop-now")
+            return run(*args)
+
+        with patch.object(jobs, "_run", interleave), patch.object(verification, "load_pulse") as load:
+            reply = jobs.resume_one(copy, job, pin, "one")
+        load.assert_not_called()
+        self.assertEqual(reply["task"]["state"], "paused")
+        self.assertEqual(reply["task"]["progress"]["reused"], 1)
+        self.assertIsNone(jobs.outcome(copy, "part")["receipt"])
 
     def test_pin_binds_submission_pause_and_verification_to_one_execution(self):
         self.model_args.key = "same-model-new-execution"
