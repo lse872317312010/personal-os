@@ -120,39 +120,48 @@ class NodeWork(Local):
         read, write = os.pipe()
         self.addCleanup(os.close, read)
         self.addCleanup(os.close, write)
-        # The independent filler is deliberately much larger than a local pipe.
-        # Read one byte so we know the writer has started before launching the worker.
-        fill = [sys.executable, "-c", "import os; os.write(1, b'x' * 8388608)"]
-        with subprocess.Popen(fill, stdout=write, stderr=subprocess.DEVNULL) as filler:
+        # Fill the buffer without leaving another write in progress. A pending
+        # synchronous write can block Windows during child stdio initialization.
+        if os.name == "nt":
+            import ctypes
+            import msvcrt
+
+            capacity = ctypes.c_ulong()
+            handle = ctypes.c_void_p(msvcrt.get_osfhandle(read))
+            self.assertTrue(ctypes.windll.kernel32.GetNamedPipeInfo(
+                handle, None, None, ctypes.byref(capacity), None))
+            self.assertGreater(capacity.value, 0)
+            self.assertEqual(os.write(write, b"x" * capacity.value), capacity.value)
+        else:
+            os.set_blocking(write, False)
+            with self.assertRaises(BlockingIOError):
+                while os.write(write, b"x" * 4096):
+                    pass
+            os.set_blocking(write, True)
+        args = [sys.executable, "pos", "--timeout", "2", "worker", "--expect", first]
+        with subprocess.Popen(args, env=self.env, stdin=subprocess.DEVNULL, stdout=write,
+                              stderr=subprocess.PIPE) as proc:
             try:
-                self.assertEqual(os.read(read, 1), b"x")
-                args = [sys.executable, "pos", "--timeout", "2", "worker", "--expect", first]
-                with subprocess.Popen(args, env=self.env, stdin=subprocess.DEVNULL, stdout=write,
-                                      stderr=subprocess.PIPE) as proc:
-                    try:
-                        deadline = time.monotonic() + 15
-                        while jobs.get(self.reg, first)["state"] != "completed":
-                            self.assertIsNone(proc.poll())
-                            self.assertLess(time.monotonic(), deadline)
-                            time.sleep(.01)
-                        confirmed = jobs.outcome(self.reg, "blocked")
-                        status = node.status(self.reg)
-                        self.assertEqual(status["active"], [])
-                        self.assertEqual(status["workers"][0]["recorded_pid"], proc.pid)
-                        self.assertTrue(status["workers"][0]["present"])
-                        self.assertIn("worker_limit", status["blocked_by"])
-                        self.assertIsNone(jobs.claim(self.reg))
-                        node.control(self.reg, "pause", "owner")
-                        with self.assertRaises(Error):
-                            node.control(self.reg, "resume", "early", ack_unobserved=True)
-                        self.assertEqual(proc.wait(timeout=6), 5)
-                        self.assertEqual(proc.stderr.read(), b"")
-                    finally:
-                        if proc.poll() is None:
-                            proc.kill()
+                deadline = time.monotonic() + 15
+                while jobs.get(self.reg, first)["state"] != "completed":
+                    self.assertIsNone(proc.poll())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(.01)
+                confirmed = jobs.outcome(self.reg, "blocked")
+                status = node.status(self.reg)
+                self.assertEqual(status["active"], [])
+                self.assertEqual(status["workers"][0]["recorded_pid"], proc.pid)
+                self.assertTrue(status["workers"][0]["present"])
+                self.assertIn("worker_limit", status["blocked_by"])
+                self.assertIsNone(jobs.claim(self.reg))
+                node.control(self.reg, "pause", "owner")
+                with self.assertRaises(Error):
+                    node.control(self.reg, "resume", "early", ack_unobserved=True)
+                self.assertEqual(proc.wait(timeout=6), 5)
+                self.assertEqual(proc.stderr.read(), b"")
             finally:
-                if filler.poll() is None:
-                    filler.kill()
+                if proc.poll() is None:
+                    proc.kill()
         self.assertTrue(node.status(self.reg)["watched_processes_exited"])
         self.assertEqual(jobs.outcome(self.reg, "blocked"), confirmed)
         self.assertEqual(confirmed["receipt"]["verification"], "passed")
