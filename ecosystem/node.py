@@ -2,9 +2,10 @@
 import platform
 import sys
 import time
+from itertools import combinations
 
 from . import attempts, resources
-from .core import require
+from .core import decode, digest, encode, require, validate_key
 
 DEFAULTS = dict(max_workers=1, reserve_memory_mib=0, reserve_disk_mib=0, require_ac=False)
 SCHEMA = "pos.node-policy/1"
@@ -18,16 +19,21 @@ def _validate(limits):
                 for k in ("reserve_memory_mib", "reserve_disk_mib")), "invalid node limits")
 
 
-def policy(reg):
-    row = reg.db.execute("SELECT ref FROM records WHERE kind='node.policy' ORDER BY ref DESC LIMIT 1").fetchone()
-    if row is None:
+def _policy_at(reg, ref):
+    if ref is None:
         return dict(schema=SCHEMA, generation=0, paused=False, limits=dict(DEFAULTS), watched=[])
-    record = reg.get("node.policy", row["ref"])
+    record = attempts.optional(reg, "node.policy", ref)
+    require(isinstance(record, dict), "missing node policy", 4)
     require(record["schema"] == SCHEMA and type(record["generation"]) is int and
-            f"{record['generation']:020d}" == row["ref"] and type(record["paused"]) is bool
+            f"{record['generation']:020d}" == ref and type(record["paused"]) is bool
             and type(record["watched"]) is list, "invalid node policy", 4)
     _validate(record["limits"])
     return record
+
+
+def policy(reg):
+    row = reg.db.execute("SELECT ref FROM records WHERE kind='node.policy' ORDER BY ref DESC LIMIT 1").fetchone()
+    return _policy_at(reg, row["ref"] if row else None)
 
 
 def queued_state(reg):
@@ -127,12 +133,78 @@ def uninitialized(home):
                 accepting=False, blocked_by=["index_missing"])
 
 
-def status(reg):
+def _control_request(action, changes, ack):
+    request = ["node/1", action, changes]
+    if ack:
+        request.append("ack-unobserved")
+    return request
+
+
+def _binding(key, fingerprint, reply):
+    return digest(encode(["node.control/1", key, fingerprint, reply]))
+
+
+def check_control_reply(key, fingerprint, stored):
+    """Detect swapped replies, even for two keys with the same request digest."""
+    require(isinstance(stored, dict), "expected a node control", 4)
+    reply = {k: v for k, v in stored.items() if k != "node_control_sha256"}
+    require(reply.keys() == {"persisted", "policy", "tasks"} and reply["persisted"] is True
+            and isinstance(reply["policy"], dict) and isinstance(reply["tasks"], dict),
+            "expected a node control", 4)
+    bound = "node_control_sha256" in stored
+    if bound:
+        require(stored["node_control_sha256"] == _binding(key, fingerprint, reply),
+                "node control binding mismatch", 4)
+    return reply, bound
+
+
+def _control_forms(limits):
+    yield "pause", {}, False
+    yield "resume", {}, False
+    yield "resume", {}, True
+    # The original ledger stores a request digest and the resulting limits.
+    # Check the 15 possible field sets, including explicitly unchanged values.
+    for size in range(1, len(DEFAULTS) + 1):
+        for names in combinations(DEFAULTS, size):
+            yield "configure", {k: limits[k] for k in names}, False
+
+
+def _recorded_control(reg, key, current):
+    validate_key(key)
+    row = reg.db.execute("SELECT hash,response FROM requests WHERE key=?", (key,)).fetchone()
+    require(row, "unknown node control", 3)
+    reply, bound = check_control_reply(key, row["hash"], decode(row["response"]))
+    number = reply["policy"].get("generation")
+    require(type(number) is int and 1 <= number <= current["generation"], "wrong policy generation", 4)
+    saved = _policy_at(reg, f"{number:020d}")
+    require(encode(saved) == encode(reply["policy"]), "node control policy mismatch", 4)
+    previous = _policy_at(reg, f"{number - 1:020d}" if number > 1 else None)
+    form = next(((action, fields, ack) for action, fields, ack in _control_forms(saved["limits"])
+                 if digest(encode(_control_request(action, fields, ack))) == row["hash"]), None)
+    require(form, "node control request mismatch", 4)
+    action, changes, ack = form
+    require(saved["limits"] == {**previous["limits"], **changes}, "unexpected resource limits", 4)
+    if action == "configure":
+        valid = saved["paused"] == previous["paused"] and saved["watched"] == previous["watched"]
+        matches = all(current["limits"][k] == value for k, value in changes.items())
+    else:
+        if action == "pause":
+            valid = saved["paused"] and set(previous["watched"]).issubset(saved["watched"])
+        else:
+            valid = previous["paused"] and not saved["paused"] and not saved["watched"]
+        matches = saved["paused"] == current["paused"]
+    require(valid, "unexpected node policy change", 4)
+    return dict(action=action, changes=changes, ack_unobserved=ack, policy=saved, key_bound=bound,
+                same_generation=number == current["generation"], settings_match=matches)
+
+
+def status(reg, *, key=None):
     """Combine an atomic queue snapshot with a best-effort resource observation."""
     sample = resources.observe(reg.home)
     with reg.db:
         reg.db.execute("BEGIN")
         current = policy(reg)
+        control_record = _recorded_control(reg, key, current) if key is not None else None
         active = _active(reg)
         counts = dict(reg.db.execute("SELECT state,count(*) FROM jobs GROUP BY state"))
         watched = current["watched"]
@@ -162,6 +234,8 @@ def status(reg):
                   accepting=not reasons, blocked_by=reasons)
     if initial:
         result["initial_hold"] = initial
+    if control_record:
+        result["recorded_control"] = control_record
     if recovery:
         result["recovery_workers"] = recovery
     return result
@@ -184,6 +258,8 @@ def control(reg, action, key, changes=None, *, ack_unobserved=False):
     require(bool(changes) == (action == "configure"), "supply limits for configure only")
     require(type(ack_unobserved) is bool and (not ack_unobserved or action == "resume"),
             "process acknowledgement is only valid on resume")
+    request = _control_request(action, changes, ack_unobserved)
+    fingerprint = digest(encode(request))
 
     def apply():
         current = policy(reg)
@@ -203,10 +279,10 @@ def control(reg, action, key, changes=None, *, ack_unobserved=False):
             paused, watched = False, []
             reg.db.execute("UPDATE jobs SET state='queued',updated=CURRENT_TIMESTAMP WHERE state='node_held'")
         record = _store_policy(reg, current, limits, paused, watched)
-        return dict(persisted=True, policy=record,
-                    tasks=dict(reg.db.execute("SELECT state,count(*) FROM jobs GROUP BY state")))
+        reply = dict(persisted=True, policy=record,
+                     tasks=dict(reg.db.execute("SELECT state,count(*) FROM jobs GROUP BY state")))
+        return dict(reply, node_control_sha256=_binding(key, fingerprint, reply))
 
-    request = ["node/1", action, changes]
-    if ack_unobserved:
-        request.append("ack-unobserved")
-    return reg.transaction(key, request, apply)
+    stored = reg.transaction(key, request, apply)
+    reply, _ = check_control_reply(key, fingerprint, stored)
+    return reply

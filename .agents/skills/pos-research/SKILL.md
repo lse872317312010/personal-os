@@ -31,6 +31,8 @@ description: Discover project capabilities, check evidence before research, and 
 
 用户要求收回本机资源时先用 `./pos node pause --key KEY`，再用 `./pos --read-only node status` 核实阻止领单、活动尝试及原进程是否退出。只覆盖当前索引的核验 worker。不能仅凭 paused 或进程号判断资源已经释放。只有在用户明确恢复时才重新允许领单，手动暂停的任务保持原状。
 
+暂停、恢复接单或资源配置的回复丢失时，先用 [node status --key KEY](../../../ecosystem/README.md#节点控制命令没有收到回复) 只读核对。区分当时的 recorded_control、当前策略与接单限制。查不到时保留未知，不重放控制命令来试探。
+
 明确要求比较单周期脉冲位置或平均电压时，先确认零速、初态、负载、时间单位与已有模型一致。按[手册](../../../ecosystem/README.md)调用 oeal_compare，只计算差异。报告数值核验、假设是否获支持和结论的适用范围。一般复核不启动新仿真。若转子已有初速，先看[转动时的反例](../../../docs/PWM_PERIODIC.md#已经转动时能否沿用零速波形)，不要沿用静止模型的波形排序。
 
 询问重复同一周期后的均值、纹波或有效值时，按[稳态复核](../../../docs/PWM_PERIODIC.md)从已有首周期推导。区分首周期、稳态末值和整周期统计。此路径默认只读，不重跑模型。使用私有来源需明确授权。

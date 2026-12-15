@@ -295,6 +295,22 @@ setsid --fork ./pos worker --expect "$JOB" </dev/null >/dev/null 2>&1
 ./pos node configure --max-workers 1 --reserve-memory-mib 256 --reserve-disk-mib 128 --require-ac --key policy-001
 ```
 
+### 节点控制命令没有收到回复
+
+在同一 POS_HOME 按原键查 `node pause`、`node resume` 或 `node configure`。这一步只读。键未提交时，重发原命令可能第一次改变接单状态。已经提交时，重发成功也只返回当时的回执。
+
+```sh
+./pos --read-only node status --key take-001
+```
+
+* `recorded_control` 只描述该键在此索引里的记录。action 区分三种操作，changes 列出明确设置的资源项，包括传入后值不变的项。ack_unobserved 只说明当时有无传入确认参数。policy 为该次提交后的策略。
+* 顶层 policy、tasks 和 active 取自同一次只读事务。看当前能否接单要查顶层 accepting 和 blocked_by。判断资源是否收回还要看 workers 和 watched_processes_exited。进程和资源是本机瞬时观测。
+* same_generation 表示记录和当前策略的代次是否相同。settings_match 对暂停或恢复只比较 paused，对配置只比较当时指定的几项。改动后再改回也会匹配。恢复设置匹配时仍可能因资源不足或供电未知而无法接单。恢复快照本身也会暂停接单。
+* key_bound 为 true 时核对了控制键、请求摘要和原回复的联合摘要。新版在原事务内保存该摘要，不另存键或改写历史。旧记录为 false，仍核对请求摘要和原策略，但无法排除同一命令的两张有效旧回执被对调。摘要检查不能认证操作者或签发者。
+* 未找到索引或键时返回 3，另类请求键或核对冲突返回 4。先核实目录、键和快照时间。单独查当前状态可去掉 `--key`。不要尝试猜键来执行控制。工作单用 `outcome --key` 查原提交键，单次续办也用原工作单的提交键。
+
+详见[丢失控制回复后的实测](../docs/ACCEPTANCE.md#节点控制回复丢失)。
+
 ### 领取后资源不足时暂停
 
 普通 worker 在领取时检查门槛。要让本次核验在运行期间也遵守节点已配置的内存、磁盘和电源条件，加 `--pause-on-pressure`。以下命令限定本次可执行的工作单。

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from ecosystem import jobs, node, resources, snapshot, verification
-from ecosystem.core import Error, Registry
+from ecosystem.core import Error, Registry, encode
 from ecosystem.study import study
 from ecosystem.tests.test_registry import Local
 from ecosystem.tests.test_study import fixture
@@ -25,6 +25,7 @@ class Policy(Local):
         self.assertFalse(info["accepting"])
         self.assertEqual(info["blocked_by"], ["index_missing"])
         self.assertIsNone(info["tasks"])
+        self.cli("node", "status", "--key", "lost", home=home, code=3)
         self.assertFalse(home.exists())
 
     def test_persisted_limits_and_idempotency(self):
@@ -49,6 +50,70 @@ class Policy(Local):
         self.cli("node", "resume", "--key", "open")
         self.assertEqual(self.cli("node", "pause", "--key", "hold"), first)
         self.assertFalse(node.policy(self.reg)["paused"])
+        current = self.cli("--read-only", "node", "status", "--key", "hold")
+        record = current["recorded_control"]
+        self.assertEqual(record["policy"], first["policy"])
+        self.assertTrue(record["key_bound"])
+        self.assertFalse(record["same_generation"] or record["settings_match"])
+        self.assertFalse(current["policy"]["paused"])
+
+    def test_only_explicit_settings_are_compared_across_generations(self):
+        old = dict(node.DEFAULTS)
+        for mask in range(1, 16):
+            fields = {k: v for i, (k, v) in enumerate(old.items()) if mask & (1 << i)}
+            node.control(self.reg, "configure", str(mask), fields)
+            got = node.status(self.reg, key=str(mask))["recorded_control"]
+            self.assertEqual(got["changes"], fields)
+            self.assertTrue(got["same_generation"] and got["settings_match"])
+        node.control(self.reg, "configure", "ac", {"require_ac": True})
+        for mask in range(1, 16):
+            got = node.status(self.reg, key=str(mask))["recorded_control"]
+            self.assertEqual(got["settings_match"], "require_ac" not in got["changes"])
+        node.control(self.reg, "pause", "stop")
+        node.control(self.reg, "resume", "once", ack_unobserved=True)
+        with patch.object(resources, "psutil", None):
+            status = node.status(self.reg, key="once")
+        self.assertTrue(status["recorded_control"]["ack_unobserved"])
+        self.assertTrue(status["recorded_control"]["settings_match"])
+        self.assertFalse(status["accepting"])
+        self.assertIn("power_unknown", status["blocked_by"])
+        node.control(self.reg, "pause", "again")
+        prior = node.status(self.reg, key="stop")["recorded_control"]
+        self.assertFalse(prior["same_generation"])
+        self.assertTrue(prior["settings_match"])
+
+    def test_legacy_control_is_read_without_backfilling_or_replaying(self):
+        original = node.control(self.reg, "configure", "old", {"reserve_memory_mib": 0})
+        with self.reg.db:
+            self.reg.db.execute("UPDATE requests SET response=? WHERE key='old'", (encode(original),))
+        self.reg.transaction("other", ["not-node"], lambda: original)
+        node.control(self.reg, "pause", "now")
+        before = (self.home / "registry.db").read_bytes()
+        status = node.status(self.reg, key="old")
+        self.assertTrue(status["policy"]["paused"])
+        prior = status["recorded_control"]
+        self.assertFalse(prior["key_bound"])
+        self.assertEqual(prior["changes"], {"reserve_memory_mib": 0})
+        self.assertEqual(prior["policy"], original["policy"])
+        for key, code in (("unknown", 3), ("other", 4), (" ", 2)):
+            with self.assertRaises(Error) as error:
+                node.status(self.reg, key=key)
+            self.assertEqual(error.exception.code, code)
+        self.assertEqual(before, (self.home / "registry.db").read_bytes())
+
+    def test_same_operation_replies_cannot_be_interchanged(self):
+        node.control(self.reg, "pause", "first")
+        node.control(self.reg, "resume", "middle")
+        node.control(self.reg, "pause", "last")
+        with self.reg.db:
+            self.reg.db.execute("UPDATE requests SET response=(SELECT response FROM requests "
+                                "WHERE key='last') WHERE key='first'")
+        with self.assertRaisesRegex(Error, "binding mismatch"):
+            node.status(self.reg, key="first")
+        with self.assertRaisesRegex(Error, "binding mismatch"):
+            node.control(self.reg, "pause", "first")
+        with self.assertRaisesRegex(Error, "binding mismatch"):
+            snapshot.save(self.home, self.home / "invalid-copy", 10)
 
     def test_missing_readings_never_satisfy_explicit_minima(self):
         limits = dict(max_workers=2, reserve_memory_mib=10, reserve_disk_mib=20, require_ac=True)
