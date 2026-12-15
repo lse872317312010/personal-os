@@ -1,10 +1,22 @@
-# Personal OS
+# Personal OS V2.0
 
-一个 Agent-agnostic 的个人策略资产与反馈闭环系统，当前优先 Web 与用户自管的私有网关，后续保留 Android 设备方向。
+以长期资产连接独立项目、原生 Agent 和设备。第一条研究路径从离线资料出发，经专业仿真和独立验证，登记可追溯结果，供下一次会话复用。
 
-Personal OS 自己保存、校验和恢复个人资料与行动历史。需要规划、解释和复盘时，由用户选择的外部 Agent 提出建议。用户决定是否采纳并记录实际结果。见[项目宪法](CONSTITUTION.md)、[项目章程](docs/PROJECT_CHARTER.md)与[当前路线图](docs/ROADMAP.md)。
+[宪法](CONSTITUTION.md) · [章程](docs/PROJECT_CHARTER.md) · [生态清单](docs/ECOSYSTEM.md) · [架构](docs/ARCHITECTURE.md) · [路线](docs/ROADMAP.md) · [验收与阻塞](docs/ACCEPTANCE.md)
 
-当前聚焦 Web 浏览器内的真实可用性和自动 Agent 闭环。Windows/Linux 启动包维护、Android 真机与两端同步后排；桌面包不再自动构建发布。见[Web 验证决策 0019](docs/decisions/0019-web-validation-only.md)。
+在本仓库根目录使用原生 Codex 或直接调用 CLI。Python 3.10+，依赖见 [操作手册](ecosystem/README.md)。
+
+```sh
+python3 -m pip install -r ecosystem/requirements.txt
+./pos projects
+./pos capabilities
+./pos assets --query PWM
+./pos status
+```
+
+## Personal Strategy & Feedback Application
+
+下文保留原个人策略与反馈应用的使用说明和设备决策，仅限此应用。旧版[里程碑](docs/ROADMAP.v1.md)与[迁移边界](docs/DOMAIN_APPLICATIONS.md)单列。
 
 ## 自动 Agent Web 闭环
 
@@ -41,7 +53,7 @@ Personal OS 自己保存、校验和恢复个人资料与行动历史。需要�
 
 产品的核心价值不是一次性AI分析，而是让第二轮策略明确利用第一轮真实结果，并且更换模型或Agent后仍能继续同一历史。
 
-## 当前冻结决策
+## 策略应用的既有决策
 
 - 最终设备 MVP 保留 Android；当前按用户要求优先交付 Web 自动 Agent 闭环和用户自管的私有部署；
 - Redmi Turbo是首个Primary Vault和dogfood设备；

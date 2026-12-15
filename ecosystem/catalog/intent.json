@@ -1,0 +1,13 @@
+{
+  "schema": "pos.intent/1",
+  "priority": "E1",
+  "goal": "从离线证据到可复核的实验与新会话复用",
+  "constraints": [
+    "按次运行",
+    "不主动采集或外发",
+    "不修改领域历史",
+    "不自动交易或交付"
+  ],
+  "unattended_research": false,
+  "paid_budget": 0
+}

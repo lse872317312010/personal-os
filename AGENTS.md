@@ -1,6 +1,6 @@
 # Personal OS 协作规则
 
-先读[项目宪法](CONSTITUTION.md)和[当前路线图](docs/ROADMAP.md)。本仓库维护本地优先的个人资料与行动历史，独立于其他领域项目。
+先读[项目宪法](CONSTITUTION.md)和[当前路线图](docs/ROADMAP.md)。本仓库是生态总控工作区。先查 `./pos intent`、`./pos projects`、`./pos capabilities` 和 `./pos assets`，再按需加载领域指引及[研究 Skill](.agents/skills/pos-research/SKILL.md)。专业验收由原项目负责。仅按需提交持久工作单。不要把私有清单、正文、授权、客户资料、令牌或原始会话日志提交到仓库。
 
 ## 交付与合并
 

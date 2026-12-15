@@ -1,0 +1,233 @@
+"""Single-owner local catalog and immutable, versioned records. No domain imports."""
+import hashlib
+import json
+import math
+import os
+import sqlite3
+import stat
+from functools import lru_cache
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+
+ROOT = Path(__file__).resolve().parent
+
+
+class Error(Exception):
+    def __init__(self, message, code=2):
+        super().__init__(message)
+        self.code = code
+
+
+def require(ok, message, code=2):
+    if not ok:
+        raise Error(message, code)
+
+
+def encode(data):
+    return json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False,
+                      separators=(",", ":")).encode()
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def decode(data):
+    def pairs(items):
+        result = dict(items)
+        require(len(result) == len(items), "duplicate JSON field")
+        return result
+
+    def number(text):
+        value = float(text)
+        require(math.isfinite(value), "non-finite number")
+        return value
+
+    return json.loads(data, object_pairs_hook=pairs, parse_float=number, parse_constant=number)
+
+
+@lru_cache
+def validator(kind):
+    schema = decode((ROOT / "contracts" / (kind + ".v1.json")).read_bytes())
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema)
+
+
+def validate(kind, doc):
+    error = next(validator(kind).iter_errors(doc), None)
+    if error:
+        raise Error(f"{kind}/1 contract violation at {error.json_path} ({error.validator})")
+
+
+def directory(readonly=False):
+    path = Path(os.environ.get("POS_HOME", ROOT.parent / ".pos"))
+    if not readonly:
+        path.mkdir(exist_ok=True, mode=0o700, parents=True)
+    require(not path.is_symlink() and path.is_dir(), "invalid local directory", 4)
+    if os.name == "posix":
+        info = path.stat()
+        require(info.st_uid == os.getuid() and not stat.S_IMODE(info.st_mode) & 0o077,
+                "require owner-only POS_HOME (0700)", 4)
+    return path
+
+
+def catalog(path):
+    def load(name):
+        return decode((ROOT / "catalog" / (name + ".json")).read_bytes())
+
+    def index(kind, records):
+        result = {}
+        require(isinstance(records, list), "expected manifest list")
+        for item in records:
+            validate(kind, item)
+            require(item["id"] not in result, "duplicate catalog id", 4)
+            result[item["id"]] = item
+        return result
+
+    projects = load("projects")
+    overlay = path / "private.json"
+    if overlay.exists():
+        require(not overlay.is_symlink(), "unsafe project overlay", 4)
+        records = decode(overlay.read_bytes())
+        require(isinstance(records, list), "expected private project array")
+        projects.extend(records)
+    projects = index("project", projects)
+    caps = index("capability", load("capabilities"))
+    require(all(c["project"] in projects for c in caps.values()), "unknown project")
+    return projects, caps, load("intent")
+
+
+class Registry:
+    def __init__(self, home, timeout=10, readonly=False):
+        self.projects, self.caps, self.intent = catalog(home)
+        self.home = home
+        path = home / "registry.db"
+        require(not path.is_symlink(), "unsafe index", 4)
+        if readonly:
+            require(path.is_file(), "no index", 3)
+            self.db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout)
+        else:
+            self.db = sqlite3.connect(path, timeout=timeout)
+        self.db.row_factory = sqlite3.Row
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        require(version in (0, 1), "incompatible index version", 4)
+        if not readonly:
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS records(
+                    kind TEXT, ref TEXT, body BLOB NOT NULL, digest TEXT NOT NULL,
+                    created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(kind,ref));
+                CREATE TABLE IF NOT EXISTS requests(
+                    key TEXT PRIMARY KEY, hash TEXT NOT NULL, response BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS jobs(
+                    id TEXT PRIMARY KEY, spec BLOB NOT NULL, state TEXT NOT NULL,
+                    attempt INTEGER DEFAULT 0, checkpoint TEXT, receipt TEXT,
+                    updated TEXT DEFAULT CURRENT_TIMESTAMP);
+                PRAGMA user_version=1;
+            """)
+
+    def transaction(self, key, request, action):
+        require(isinstance(key, str) and key.strip() and len(key) <= 128, "invalid key")
+        fingerprint = digest(encode(request))
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("SELECT * FROM requests WHERE key=?", (key,)).fetchone()
+            if row:
+                require(row["hash"] == fingerprint, "idempotency key conflict", 4)
+                return decode(row["response"])
+            reply = action()
+            self.db.execute("INSERT INTO requests VALUES(?,?,?)", (key, fingerprint, encode(reply)))
+            return reply
+
+    def get(self, kind, ref):
+        row = self.db.execute("SELECT * FROM records WHERE kind=? AND ref=?", (kind, ref)).fetchone()
+        require(row is not None, "unknown reference", 3)
+        require(digest(row["body"]) == row["digest"], "record digest mismatch", 4)
+        return decode(row["body"])
+
+    def find(self, kind, query, limit, offset):
+        # Search literal text only. Reading a URI or running a manifest is never implicit.
+        hits = []
+        for row in self.db.execute("SELECT ref,body FROM records WHERE kind=? ORDER BY ref", (kind,)):
+            if query.casefold() in row["body"].decode().casefold():
+                if offset:
+                    offset -= 1
+                    continue
+                hits.append(self.get(kind, row["ref"]))
+                if len(hits) == limit:
+                    break
+        return hits
+
+    def _store(self, kind, ref, doc):
+        raw = encode(doc)
+        previous = self.db.execute("SELECT body,digest FROM records WHERE kind=? AND ref=?",
+                                   (kind, ref)).fetchone()
+        if previous:
+            require(previous["body"] == raw and previous["digest"] == digest(raw),
+                    "immutable reference conflict", 4)
+        else:
+            self.db.execute("INSERT INTO records(kind,ref,body,digest) VALUES(?,?,?,?)",
+                            (kind, ref, raw, digest(raw)))
+        return ref
+
+    def asset(self, doc):
+        return self._asset(doc, payload=None)
+
+    def _asset(self, doc, *, payload):
+        validate("asset", doc)
+        require(doc["project"] in self.projects, "unknown project", 3)
+        ref = doc["id"] + "@" + doc["version"]
+        require(ref not in doc["dependencies"], "self reference")
+        for parent in doc["dependencies"]:
+            self.get("asset", parent)
+        if payload is None:
+            require(not doc["id"].startswith("pwm."), "reserved study id", 4)
+            require(doc["verification"] == "candidate", "external input must be a candidate", 4)
+            require(not doc["location"].startswith("pos:"), "reserved location", 4)
+        else:
+            require(doc["location"] == "pos:" + ref and digest(encode(payload)) == doc["sha256"],
+                    "payload mismatch", 4)
+            self._store("payload", ref, payload)
+        return self._store("asset", ref, doc)
+
+    def payload(self, ref):
+        doc = self.get("asset", ref)
+        require(doc["location"] == "pos:" + ref, "no local payload", 3)
+        payload = self.get("payload", ref)
+        require(digest(encode(payload)) == doc["sha256"], "content hash mismatch", 4)
+        return payload
+
+    def receipt(self, doc):
+        return self._receipt(doc, internal=False)
+
+    def _receipt(self, doc, *, internal):
+        validate("receipt", doc)
+        require(doc["capability"] in self.caps, "unknown capability", 3)
+        if not internal:
+            require(not doc["id"].startswith(("job-", "sim-")), "reserved receipt", 4)
+            require(doc["verification"] in ("pending", "unknown"), "external claim unverified", 4)
+        require(doc["execution"] == "completed" or doc["failure"] is not None, "missing failure")
+        if doc["verification"] == "passed":
+            require(doc["execution"] == "completed" and doc["artifacts"] and
+                    not doc["failure"] and doc["scope"] != "unknown", "invalid pass", 4)
+        if doc["execution"] == "unknown":
+            require(doc["verification"] == "unknown" and doc["unknowns"], "unknown outcome required")
+        for ref in doc["artifacts"]:
+            self.get("asset", ref)
+        return self._store("receipt", doc["id"], doc)
+
+    def trace(self, ref):
+        seen, pending, records = set(), [ref], []
+        while pending:
+            current = pending.pop()
+            if current not in seen:
+                item = self.get("asset", current)
+                records.append(item)
+                pending.extend(item["dependencies"])
+                seen.add(current)
+        return records
+
+    def status(self):
+        return {"projects": len(self.projects), "capabilities": len(self.caps),
+                "records": dict(self.db.execute("SELECT kind,count(*) FROM records GROUP BY kind")),
+                "tasks": dict(self.db.execute("SELECT state,count(*) FROM jobs GROUP BY state"))}

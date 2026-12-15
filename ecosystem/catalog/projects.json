@@ -1,0 +1,312 @@
+[
+  {
+    "schema": "pos.project/1",
+    "id": "lse-blog",
+    "category": "历史站点",
+    "role": "Hexo 博客源文件与发布配置",
+    "repository": "https://github.com/lse872317312010/lse-blog",
+    "version": "975b3c9d70e724f90b7a64ba1cb76b3ff06d8ded",
+    "entry": "https://github.com/lse872317312010/lse-blog/blob/975b3c9d70e724f90b7a64ba1cb76b3ff06d8ded/package.json",
+    "authority": "https://github.com/lse872317312010/lse-blog/tree/master",
+    "dependencies": [],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "github-slideshow",
+    "category": "历史练习",
+    "role": "GitHub 教学幻灯片",
+    "repository": "https://github.com/lse872317312010/github-slideshow",
+    "version": "39c76af05490e22e16a0475c9c5c86e498699415",
+    "entry": "https://github.com/lse872317312010/github-slideshow/blob/39c76af05490e22e16a0475c9c5c86e498699415/README.md",
+    "authority": "https://github.com/lse872317312010/github-slideshow/tree/main",
+    "dependencies": [],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "TeachYourselfCS-CN",
+    "category": "资料 Fork",
+    "role": "计算机自学译文",
+    "repository": "https://github.com/lse872317312010/TeachYourselfCS-CN",
+    "version": "462859256ef31fc867909335855c8f79d93e8101",
+    "entry": "https://github.com/lse872317312010/TeachYourselfCS-CN/blob/462859256ef31fc867909335855c8f79d93e8101/README.md",
+    "authority": "https://github.com/lse872317312010/TeachYourselfCS-CN/tree/master",
+    "dependencies": [
+      "izackwu/TeachYourselfCS-CN"
+    ],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "lse872317312010",
+    "category": "展示",
+    "role": "个人资料与项目入口",
+    "repository": "https://github.com/lse872317312010/lse872317312010",
+    "version": "cf04efd055175779df38be1410927ce69f731d78",
+    "entry": "https://github.com/lse872317312010/lse872317312010/blob/cf04efd055175779df38be1410927ce69f731d78/README.md",
+    "authority": "https://github.com/lse872317312010/lse872317312010/tree/main",
+    "dependencies": [],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "HowToCook",
+    "category": "资料 Fork",
+    "role": "菜谱资料",
+    "repository": "https://github.com/lse872317312010/HowToCook",
+    "version": "2006aa6e43c47f3bf5cb30e02cbc682eccbbf379",
+    "entry": "https://github.com/lse872317312010/HowToCook/blob/2006aa6e43c47f3bf5cb30e02cbc682eccbbf379/README.md",
+    "authority": "https://github.com/lse872317312010/HowToCook/tree/master",
+    "dependencies": [
+      "Anduin2017/HowToCook"
+    ],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "fanqiang",
+    "category": "上游 Fork",
+    "role": "网络工具资料归档，仅登记",
+    "repository": "https://github.com/lse872317312010/fanqiang",
+    "version": "560ea7ee1a9178b1687f8b76f7caa605c83bdf82",
+    "entry": "https://github.com/lse872317312010/fanqiang/blob/560ea7ee1a9178b1687f8b76f7caa605c83bdf82/README.md",
+    "authority": "https://github.com/lse872317312010/fanqiang/tree/master",
+    "dependencies": [
+      "bannedbook/fanqiang"
+    ],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "Waking-Up",
+    "category": "资料 Fork",
+    "role": "面试知识",
+    "repository": "https://github.com/lse872317312010/Waking-Up",
+    "version": "c1f3e9cd98505523530f4c15d7df392b24ae9775",
+    "entry": "https://github.com/lse872317312010/Waking-Up/blob/c1f3e9cd98505523530f4c15d7df392b24ae9775/README.md",
+    "authority": "https://github.com/lse872317312010/Waking-Up/tree/master",
+    "dependencies": [
+      "wolverinn/Waking-Up"
+    ],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "Iridescent",
+    "category": "资料 Fork",
+    "role": "算法笔记与练习",
+    "repository": "https://github.com/lse872317312010/Iridescent",
+    "version": "d2bb00caf560184b9a68a6f5f3d72706875ab8d3",
+    "entry": "https://github.com/lse872317312010/Iridescent/blob/d2bb00caf560184b9a68a6f5f3d72706875ab8d3/README.md",
+    "authority": "https://github.com/lse872317312010/Iridescent/tree/master",
+    "dependencies": [
+      "wolverinn/Iridescent"
+    ],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "git_exersice",
+    "category": "历史练习",
+    "role": "Git 操作练习",
+    "repository": "https://github.com/lse872317312010/git_exersice",
+    "version": "7f6c0ac33830d264025f0e00d31ca81a1c03486e",
+    "entry": "https://github.com/lse872317312010/git_exersice/blob/7f6c0ac33830d264025f0e00d31ca81a1c03486e/hellow.md",
+    "authority": "https://github.com/lse872317312010/git_exersice/tree/master",
+    "dependencies": [],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "bcst_csapp",
+    "category": "实验 Fork",
+    "role": "CSAPP 练习",
+    "repository": "https://github.com/lse872317312010/bcst_csapp",
+    "version": "275aebde1da4ad05b2b816e3ec9d535f79bbaea4",
+    "entry": "https://github.com/lse872317312010/bcst_csapp/blob/275aebde1da4ad05b2b816e3ec9d535f79bbaea4/README.md",
+    "authority": "https://github.com/lse872317312010/bcst_csapp/tree/main",
+    "dependencies": [
+      "yangminz/bcst_csapp"
+    ],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "lse872317312010.github.io",
+    "category": "发布产物",
+    "role": "博客静态页面",
+    "repository": "https://github.com/lse872317312010/lse872317312010.github.io",
+    "version": "bc083456b7d4726d30a0bdbc460a33e475b1419b",
+    "entry": "https://github.com/lse872317312010/lse872317312010.github.io/blob/bc083456b7d4726d30a0bdbc460a33e475b1419b/index.html",
+    "authority": "https://github.com/lse872317312010/lse872317312010.github.io/tree/master",
+    "dependencies": [
+      "lse-blog"
+    ],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "animeko",
+    "category": "应用 Fork",
+    "role": "多平台番剧应用",
+    "repository": "https://github.com/lse872317312010/animeko",
+    "version": "234c65d0e0d39d61284ab935877496886717dc7e",
+    "entry": "https://github.com/lse872317312010/animeko/blob/234c65d0e0d39d61284ab935877496886717dc7e/README.md",
+    "authority": "https://github.com/lse872317312010/animeko/tree/main",
+    "dependencies": [
+      "open-ani/animeko"
+    ],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "tauri-react-motor-ctr",
+    "category": "空仓库",
+    "role": "未发现提交，目标未知",
+    "repository": "https://github.com/lse872317312010/tauri-react-motor-ctr",
+    "version": "empty",
+    "entry": "https://github.com/lse872317312010/tauri-react-motor-ctr",
+    "authority": "https://github.com/lse872317312010/tauri-react-motor-ctr",
+    "dependencies": [],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "personal-os",
+    "category": "公共基础设施",
+    "role": "资产和任务协调，保留策略与反馈应用",
+    "repository": "https://github.com/lse872317312010/personal-os",
+    "version": "ee89d99d36c1eb511a078f0dfee0bcb8f814d711",
+    "entry": "https://github.com/lse872317312010/personal-os/blob/ee89d99d36c1eb511a078f0dfee0bcb8f814d711/README.md",
+    "authority": "https://github.com/lse872317312010/personal-os/tree/main",
+    "dependencies": [],
+    "level": "L2"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "QuantOs",
+    "category": "自研研究",
+    "role": "金融证据与假设核验，无交易授权",
+    "repository": "https://github.com/lse872317312010/QuantOs",
+    "version": "09521714f704bf2ef53213666161b93814848081",
+    "entry": "https://github.com/lse872317312010/QuantOs/blob/09521714f704bf2ef53213666161b93814848081/README.md",
+    "authority": "https://github.com/lse872317312010/QuantOs/tree/main",
+    "dependencies": [],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "WeChat-AI-AutoReply",
+    "category": "适配器 Fork",
+    "role": "桌面消息交互候选，未授权读取或发送",
+    "repository": "https://github.com/lse872317312010/WeChat-AI-AutoReply",
+    "version": "d39948512b34e797c5763538f59a70af53ca7a97",
+    "entry": "https://github.com/lse872317312010/WeChat-AI-AutoReply/blob/d39948512b34e797c5763538f59a70af53ca7a97/README.md",
+    "authority": "https://github.com/lse872317312010/WeChat-AI-AutoReply/tree/main",
+    "dependencies": [
+      "Luofeng-Cloud/WeChat-AI-AutoReply"
+    ],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "android-automation",
+    "category": "执行基础设施",
+    "role": "本地视觉执行、回执和版本保护，待真机",
+    "repository": "https://github.com/lse872317312010/android-automation",
+    "version": "cc30d3e56fe20170c1819104fe9e8e40d9edcd39",
+    "entry": "https://github.com/lse872317312010/android-automation/blob/cc30d3e56fe20170c1819104fe9e8e40d9edcd39/README.md",
+    "authority": "https://github.com/lse872317312010/android-automation/tree/main",
+    "dependencies": [],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "open-engineering-agent-lab",
+    "category": "自研研究",
+    "role": "工程仿真、实验与专业核验",
+    "repository": "https://github.com/lse872317312010/open-engineering-agent-lab",
+    "version": "0fa22bb490a06822de37bea952bf38402dd369fd",
+    "entry": "https://github.com/lse872317312010/open-engineering-agent-lab/blob/0fa22bb490a06822de37bea952bf38402dd369fd/README.md",
+    "authority": "https://github.com/lse872317312010/open-engineering-agent-lab/tree/main",
+    "dependencies": [],
+    "level": "L2"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "android-pocket-nas",
+    "category": "存储基础设施",
+    "role": "按需传输与授权存储，双机常驻待验",
+    "repository": "https://github.com/lse872317312010/android-pocket-nas",
+    "version": "7b1ada069d4e4e50f0330de957f22634dc8b3cc4",
+    "entry": "https://github.com/lse872317312010/android-pocket-nas/blob/7b1ada069d4e4e50f0330de957f22634dc8b3cc4/README.md",
+    "authority": "https://github.com/lse872317312010/android-pocket-nas/tree/main",
+    "dependencies": [],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "March7thAssistant",
+    "category": "应用 Fork",
+    "role": "桌面专用助手，Android 分支另验",
+    "repository": "https://github.com/lse872317312010/March7thAssistant",
+    "version": "9aad5be682f46de71a8b8bba40375e779aeef2ec",
+    "entry": "https://github.com/lse872317312010/March7thAssistant/blob/9aad5be682f46de71a8b8bba40375e779aeef2ec/README.md",
+    "authority": "https://github.com/lse872317312010/March7thAssistant/tree/main",
+    "dependencies": [
+      "moesnow/March7thAssistant"
+    ],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "local-motion-comic",
+    "category": "领域应用",
+    "role": "分镜、生成与合成工具，渲染待验",
+    "repository": "https://github.com/lse872317312010/local-motion-comic",
+    "version": "060a05a90265f9cd0deb8f0ecf0e2b0650c64042",
+    "entry": "https://github.com/lse872317312010/local-motion-comic/blob/060a05a90265f9cd0deb8f0ecf0e2b0650c64042/README.md",
+    "authority": "https://github.com/lse872317312010/local-motion-comic/tree/main",
+    "dependencies": [],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "embedded-project-pipeline",
+    "category": "领域应用",
+    "role": "接单计划和交付证据检查，样例限人工复核",
+    "repository": "https://github.com/lse872317312010/embedded-project-pipeline",
+    "version": "8210b6a647395d3d26acc39c92de0f052b5a69c3",
+    "entry": "https://github.com/lse872317312010/embedded-project-pipeline/blob/8210b6a647395d3d26acc39c92de0f052b5a69c3/README.md",
+    "authority": "https://github.com/lse872317312010/embedded-project-pipeline/tree/main",
+    "dependencies": [],
+    "level": "L2"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "PetitMeow",
+    "category": "应用 Fork",
+    "role": "MaaFramework 移动端专用助手",
+    "repository": "https://github.com/lse872317312010/PetitMeow",
+    "version": "65c174e4bb83440d455183a6e18cf176fb51fc73",
+    "entry": "https://github.com/lse872317312010/PetitMeow/blob/65c174e4bb83440d455183a6e18cf176fb51fc73/README.md",
+    "authority": "https://github.com/lse872317312010/PetitMeow/tree/main",
+    "dependencies": [
+      "huanxin886/PetitMeow"
+    ],
+    "level": "L1"
+  },
+  {
+    "schema": "pos.project/1",
+    "id": "wechat-ext",
+    "category": "本地待核实",
+    "role": "Windows 来源候选，无现场访问或授权",
+    "repository": null,
+    "version": "unknown",
+    "entry": "docs/decisions/0020-intent-and-agent-boundaries.md",
+    "authority": "owner-local",
+    "dependencies": [],
+    "level": "L1"
+  }
+]

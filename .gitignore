@@ -22,3 +22,6 @@ services/agent_gateway/web/
 services/agent_gateway/runtime/
 .env.local
 apps/personal_os_app/web/fonts/*.ttf
+
+# Local ecosystem registry, evidence and receipts
+/.pos/
