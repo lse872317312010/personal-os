@@ -107,7 +107,7 @@ review 在本地复算新增轨迹，无需 OEAL 或网络。原索引保留完�
 
 Local Motion Comic 与 Pocket NAS 按[成片归档核对](../docs/MEDIA_ARCHIVE.md)关联分镜参数、成片和字幕摘要、取回证据。查 `./pos --read-only assets --query media.readback` 后可用固定版本与已取回文件离线复核。不会自动传输或发布。
 
-QuantOs 的合成回放先查 `./pos --read-only assets --query quantos.costs`，再按[使用说明](../docs/QUANTOS.md)调用独立项目的 CLI 或复核旧回执。L2 只登记限定演示的候选摘要。
+QuantOs 的合成回放先查 `./pos --read-only assets --query quantos.costs`，再按[使用说明](../docs/QUANTOS.md)调用独立项目的 CLI 或复核旧回执。限定 L3 仅支持按键发起一次本机合成回放及回查，不接入后台队列。
 
 Android Automation 先查 `./pos --read-only discover --query android-automation`，可按[框架回执复核](../docs/ANDROID_FRAMEWORK.md)核对特定预发布包与原始 JUnit 明细。只支持模拟器证据，不接入手机。
 

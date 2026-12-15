@@ -27,6 +27,6 @@ description: Discover project capabilities, check evidence before research, and 
 
 询问重复同一周期后的均值、纹波或有效值时，按[稳态复核](../../../docs/PWM_PERIODIC.md)从已有首周期推导。区分首周期、稳态末值和整周期统计。此路径默认只读，不重跑模型。使用私有来源需明确授权。
 
-QuantOs 研究按[控制与复核规则](../../../docs/QUANTOS.md)区分临时调用和持久工作。先查历史资产，再按需调用原生 CLI。当前 L2 仅接收公开合成成本报告。报告中失败场景要保留，不能由登记成功推断投资有效性、后台授权或账户权限。
+QuantOs 研究按[控制与复核规则](../../../docs/QUANTOS.md)先查历史资产，再按需调用原生 CLI。限定 L3 只支持明确发起的本机公开合成回放。使用 quantos_call.py 后回复丢失，先在原索引用同一工具的 `status --key 原提交键`。保留失败场景，未知结果先核对。不得由登记成功推断投资有效性、后台授权或账户权限。
 
 成片取回先查 media.readback，按[归档核对](../../../docs/MEDIA_ARCHIVE.md)用已有引用与本地副本复核。提交超时先核对原尝试，不重复传输。文件一致、可播放、设备在线和允许发布分别判断。
