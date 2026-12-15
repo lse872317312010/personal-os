@@ -1,6 +1,6 @@
 # Personal OS 协作规则
 
-先读[项目宪法](CONSTITUTION.md)和[当前路线图](docs/ROADMAP.md)。本仓库是生态总控工作区。按需加载领域指引及[研究 Skill](.agents/skills/pos-research/SKILL.md)。通常先用 `./pos --read-only` 查询 intent、projects、capabilities 和 assets。专业验收由原项目负责。仅按需提交持久工作单。不要把私有清单、正文、授权、客户资料、令牌或原始会话日志提交到仓库。
+先读[项目宪法](CONSTITUTION.md)和[当前路线图](docs/ROADMAP.md)。本仓库是生态总控工作区。按需加载领域指引及[研究 Skill](.agents/skills/pos-research/SKILL.md)。通常先用 `./pos --read-only discover --query 主题` 查目标、项目、能力与本地历史。检查 index 与 more。无索引时不能断言没有历史。专业验收由原项目负责。仅按需提交持久工作单。不要把私有清单、正文、授权、客户资料、令牌或原始会话日志提交到仓库。
 
 在新的 Codex 网页工作区，若用户明确要求读取自己的私有 PWM 实验，直接运行 `python3 -B integrations/github/reuse.py --query PWM`。只需 Python 3.10+ 和已有 GitHub 只读访问。无需安装依赖、创建空索引或嵌套启动 Codex。遇到多版本，先用 `--list`，按用户指定的条件选择固定引用；无法区分时保留分歧。按[复核规则](integrations/codex/README.md)报告来源、假设、两组结果及未知项。一般项目查询不触发私有访问。
 

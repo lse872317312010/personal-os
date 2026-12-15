@@ -1,6 +1,18 @@
 [
   {
     "schema": "pos.capability/1",
+    "id": "research.discover",
+    "project": "personal-os",
+    "invoke": "./pos --read-only discover --query TOPIC",
+    "inputs": "一个非空主题，可选每类记录的 limit 和 offset",
+    "outputs": "pos.discovery/1，目标约束、匹配的项目与能力、可用的本地资产清单及后续页提示",
+    "environment": "Python 3.10+ 与目录契约校验依赖",
+    "permissions": "owner-local-read",
+    "resources": "单次加载本地目录，无联网或专业项目调用",
+    "acceptance": "与逐项查询一致。区分无索引与未命中。不执行清单、核准成果或代替领域复核"
+  },
+  {
+    "schema": "pos.capability/1",
     "id": "offline.frames",
     "project": "personal-os",
     "invoke": "./pos study",

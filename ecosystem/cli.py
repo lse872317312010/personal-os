@@ -4,6 +4,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+from itertools import islice
 from pathlib import Path
 
 from . import handoff, jobs, node
@@ -44,9 +45,9 @@ def parser():
             control.add_argument("--reserve-disk-mib", type=int)
             control.add_argument("--reserve-memory-mib", type=int)
             control.add_argument("--require-ac", action=argparse.BooleanOptionalAction)
-    for name in ("projects", "capabilities", "assets", "receipts", "tasks"):
+    for name in ("discover", "projects", "capabilities", "assets", "receipts", "tasks"):
         q = sub.add_parser(name)
-        q.add_argument("--query", default="")
+        q.add_argument("--query", required=name == "discover", default="")
         q.add_argument("--limit", type=int, default=50)
         q.add_argument("--offset", type=int, default=0)
     for name in ("show", "trace", "payload", "receipt", "verify", "task"):
@@ -84,21 +85,43 @@ def parser():
     return p
 
 
+def page(reg, kind, query, limit, offset):
+    if kind in ("assets", "receipts"):
+        return reg.find(kind[:-1], query, limit, offset)
+    if kind == "tasks":
+        rows = (jobs.get(reg, r[0]) for r in reg.db.execute("SELECT id FROM jobs ORDER BY id"))
+    else:
+        rows = (reg.projects if kind == "projects" else reg.caps).values()
+    term = query.casefold()
+    hits = (row for row in rows if term in encode(row).decode().casefold())
+    return list(islice(hits, offset, offset + limit))
+
+
+def discover(reg, query, limit, offset):
+    """One topic, one catalog load. A missing local index is not a negative search."""
+    require(query.strip() and len(query) <= 256, "expected a nonempty topic up to 256 characters")
+    installed = isinstance(reg, Registry)
+    result = dict(schema="pos.discovery/1", intent=reg.intent, query=query, offset=offset,
+                  limit=limit, index="available" if installed else "missing", assets=None, more=[])
+    for kind in ("projects", "capabilities", "assets"):
+        if kind == "assets" and not installed:
+            continue
+        rows = page(reg, kind, query, limit + 1, offset)
+        result[kind] = rows[:limit]
+        if len(rows) > limit:
+            result["more"].append(kind)
+    return result
+
+
 def dispatch(reg, a):
     cmd = a.cmd
     if hasattr(a, "limit"):
         require(1 <= a.limit <= 100 and 0 <= a.offset <= 2147483647, "invalid page")
         if cmd == "attempts":
             return jobs.history(reg, a.ref, a.limit, a.offset)
-        if cmd in ("assets", "receipts"):
-            return reg.find(cmd[:-1], a.query, a.limit, a.offset)
-        if cmd == "tasks":
-            rows = (jobs.get(reg, r[0]) for r in reg.db.execute("SELECT id FROM jobs ORDER BY id"))
-        else:
-            rows = getattr(reg, cmd if cmd == "projects" else "caps").values()
-        from itertools import islice
-        hits = (r for r in rows if a.query.casefold() in encode(r).decode().casefold())
-        return list(islice(hits, a.offset, a.offset + a.limit))
+        if cmd == "discover":
+            return discover(reg, a.query, a.limit, a.offset)
+        return page(reg, cmd, a.query, a.limit, a.offset)
     if cmd == "intent":
         return reg.intent
     if cmd == "status":
@@ -147,12 +170,16 @@ def execute():
                                 receipt_id=a.receipt)
     if a.cmd in ("intent", "projects", "capabilities"):
         return dispatch(Catalog(directory(True, catalog_only=True)), a)
-    if a.cmd == "node" and a.action == "status":
+    if a.cmd == "discover" or (a.cmd == "node" and a.action == "status"):
         home = directory(True, catalog_only=True)
         index = home / "registry.db"
-        if not index.exists() and not index.is_symlink():
+        try:
+            index.lstat()
+        except FileNotFoundError:
+            if a.cmd == "discover":
+                return dispatch(Catalog(home), a)
             return node.uninitialized(home)
-    readonly = a.read_only or a.cmd in ("reuse", "handoff") or (
+    readonly = a.read_only or a.cmd in ("discover", "reuse", "handoff") or (
         a.cmd == "node" and a.action == "status")
     reg = Registry(directory(readonly), a.timeout, readonly)
     try:
