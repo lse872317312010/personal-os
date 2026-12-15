@@ -61,7 +61,7 @@ python3 -m pip install -r ecosystem/requirements.txt 'numpy>=1.26,<3'
 ./pos status
 ```
 
-上例的 assets、status 与 receipts、tasks 一样，未加 `--read-only` 时可初始化本机索引。只想知道是否已有历史时，先用 discover。按引用查询单条记录、查看 attempts、提交核验单或控制已有任务都不会创建索引。缺少索引时核实 POS_HOME 和备份，不能据此认定原任务未执行。
+上例的 assets、status 与 receipts、tasks 一样，未加 `--read-only` 时可初始化本机索引。只想知道是否已有历史时，先用 discover。按引用查询单条记录、查看 attempts、提交核验单或控制已有任务都不会创建索引。缺少索引时核实 POS_HOME 和备份，不能据此认定原任务未执行。参见[空工作区验收](../docs/ACCEPTANCE.md#缺索引时保持历史未知)。
 
 默认索引在仓库根的 `.pos/`，已忽略。长期使用可在启动前将 POS_HOME 指向自己管理的本地专用目录。POSIX 要求所有者独占目录，Windows 需本地用户 ACL。单用户边界，不加密，不开放网络服务。不要存入凭据、私信、公司或客户数据，也不要把该目录同步到其他授权域。已有公开目录不依赖私有项目。
 
@@ -177,18 +177,26 @@ python3 -B -S integrations/pipeline_pulse.py --pipeline "$PIPELINE" \
 
 一般复核直接用[前台只读入口](#已有实验的只读复用)。只有明确要求持久交接，且当前索引已有核验所需的已验证波形、来源和仿真回执时才提交。Git 副本可按提交、引用和原回执复核，但不会登记这些本机记录，无法单独用于排队。不要补签原回执或重跑仿真来填补缺口。
 
+两份仿真记录的[命令计时](../docs/ACCEPTANCE.md#直接复核与持久交接的成本)显示，恢复时均复用了第一组的核验结果，但总耗时仍高于直接复核。
+
 ```sh
+unset JOB
 ./pos submit "$REF" --key handoff-001 --priority 2 --seconds 10
+```
+
+确认本次提交返回 data.persisted=true，核对 data.input，再将 data.id 赋给 JOB。无回复或失败时先[用原提交键查回](#命令断开后查询)，不要沿用旧 JOB。下面演示暂停、分步执行和继续，假定节点已获准接单，目标在可领任务中排第一。逐条核对命令结果，状态不符时停止并查询。
+
+```sh
 ./pos control pause "$JOB" --key pause-001
 ./pos control resume "$JOB" --key resume-001
-./pos worker --max-steps 1
+./pos worker --expect "$JOB" --max-steps 1
 ./pos --read-only task "$JOB"
 ./pos control resume "$JOB" --key resume-002
-./pos worker
+./pos worker --expect "$JOB"
 ./pos --read-only attempts "$JOB"
 ```
 
-JOB 取自 persisted=true 的 id。重复提交或控制返回原凭证，当前状态查 task，历次结果查 attempts。示例假定队列里只有这项工作。一次 worker 仅领取一个排队任务，按优先级再按提交顺序选择，不启动常驻服务。检查返回的任务 ID、state、progress 和回执。worker 命令成功仅表示返回了状态。
+重复提交或控制返回原凭证，当前状态查 task，历次结果查 attempts。如有其他单排在前面，先[预览并限定任务](#预览并限定下一张单)，保留原有优先级。一次 worker 仅领取一个排队任务，按优先级再按提交顺序选择，不启动常驻服务。`--expect` 只约束当前进程领取的 ID。检查返回的任务 ID、state、progress 和回执。worker 命令成功仅表示返回了状态。
 
 **指定原实验。** 同一份轨迹可能来自两次独立仿真。仅按 REF 提交时核对内容版本及任一匹配的原始回执。要确认某次执行，首次提交时同时传 REF 和它的原仿真回执 RID。下面以新任务为例。
 
