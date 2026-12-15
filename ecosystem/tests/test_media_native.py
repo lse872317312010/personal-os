@@ -55,24 +55,24 @@ class LocalRoundTrip(Local):
         timeline.write_bytes(encode(dict(size=[320, 180], fps=24, shots=shots)))
         run(sys.executable, "-B", scripts / "assemble.py", timeline)
         native("inbox", drive, "--once")
-        attempts = []
-        for name in media.FILES:
-            source = render / name
+        def publish(source, destination, reports, expected):
             # Deliberately withhold the publisher. Establish that staging did finish
             # before the one-shot client exited without confirmation.
             wait = native("upload", source, drive, "--timeout", "3", code=1)
             token = re.search(rb"Upload attempt: ([0-9a-f]{32})", wait.stderr)[1].decode()
-            attempts.append(token)
             self.assertTrue((drive / "incoming" / token / "request.json").is_file())
             self.assertFalse((drive / "receipts" / (token + ".json")).exists())
             native("inbox", drive, "--once")
             for _ in range(2):
                 check = native("upload", source, drive, "--check-attempt", token, "--timeout", "10")
-                self.assertEqual(check.stdout.decode().strip(), name)
+                self.assertEqual(check.stdout.decode().strip(), expected)
             report = native("verify", source, drive, token).stdout
-            (self.home / (name + ".verify.json")).write_bytes(report)
-            native("download", drive, token, restored)
-            self.assertEqual((restored / name).read_bytes(), source.read_bytes())
+            (reports / (source.name + ".verify.json")).write_bytes(report)
+            native("download", drive, token, destination)
+            self.assertEqual((destination / expected).read_bytes(), source.read_bytes())
+            return token
+
+        attempts = [publish(render / name, restored, self.home, name) for name in media.FILES]
         self.assertEqual(len(list((drive / "receipts").glob("*.json"))), 2)
         self.assertEqual(len(list((drive / "files").iterdir())), 2)
         self.assertFalse(list((drive / "incoming").iterdir()))
@@ -108,3 +108,26 @@ class LocalRoundTrip(Local):
         self.assertTrue(check["bytes_match"])
         self.assertFalse(check["device_verified"])
         self.assertEqual(len(list((drive / "receipts").glob("*.json"))), 2)
+
+        # An editor changes only the subtitle. Reuse the first video upload.
+        edit = self.home / "edit"
+        edit.mkdir()
+        shots[0]["subtitle"] = "Crimson"
+        revised = edit / "timeline.json"
+        revised.write_bytes(encode(dict(size=[320, 180], fps=24, shots=shots)))
+        video, subtitle = media.FILES
+        (edit / video).write_bytes((render / video).read_bytes())
+        (edit / subtitle).write_bytes((render / subtitle).read_bytes().replace(b"Red", b"Crimson"))
+        (edit / (video + ".verify.json")).write_bytes(
+            native("verify", edit / video, drive, attempts[0]).stdout)
+        changed = publish(edit / subtitle, second, edit, "episode (2).srt")
+        deadline = time.monotonic() + 10
+        copy = media.register(self.reg, revised, edit, second, edit, "edit", deadline,
+                              reported_names=True)
+        self.assertEqual([r["attempt"] for r in media.status(self.reg, "edit")["reports"]],
+                         [attempts[0], changed])
+        self.assertNotEqual(copy["export"], receipt["export"])
+        self.assertTrue(media.review(self.reg, copy["asset"], second, deadline,
+                                     reported_names=True)["bytes_match"])
+        self.assertTrue(media.review(recovered, receipt["asset"], second, deadline)["bytes_match"])
+        self.assertEqual(len(list((drive / "receipts").glob("*.json"))), 3)

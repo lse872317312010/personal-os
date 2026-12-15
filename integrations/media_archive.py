@@ -81,25 +81,47 @@ def declared(path, deadline):
     return dict(timeline_sha256=meta["sha256"], size=size, fps=fps, shots=recipe)
 
 
-def exported(folder, deadline):
+def exported(folder, deadline, names=FILES):
     require(folder.is_dir() and not folder.is_symlink(), "expected a local export directory", 4)
-    files = [inspect(folder / name, deadline) for name in FILES]
+    files = [inspect(folder / name, deadline) for name in names]
     require(files[0]["size_bytes"] > 0, "empty media", 4)
     return files
 
 
 def validate_reports(reports, files):
+    """Bind each exported role to the exact local name chosen by Pocket NAS."""
     require(type(reports) is list and len(reports) == len(FILES), "incomplete report set", 4)
     require(type(files) is list and [f["name"] for f in files] == list(FILES),
             "unexpected media pair", 4)
     attempts = set()
+    expected = []
     for report, item in zip(reports, files, strict=True):
         attempt = report["attempt"]
         require(isinstance(attempt, str) and re.fullmatch("[0-9a-f]{32}", attempt) and
                 attempt not in attempts, "missing or repeated upload attempt", 4)
         attempts.add(attempt)
-        require(encode(report) == encode(dict(**item, attempt=attempt, contents_verified=True)),
+        # The fixed export names are short, so drive_names.numbered_name never
+        # needs its long-name fallback. The number is independent for each file.
+        stem, suffix = item["name"].rsplit(".", 1)
+        name = report["name"]
+        require(isinstance(name, str) and len(name) <= 255 and
+                (name == item["name"] or
+                 re.fullmatch(rf"{stem} \([1-9][0-9]*\)\.{suffix}", name)),
+                "unexpected Pocket NAS filename", 4)
+        target = dict(item, name=name)
+        require(encode(report) == encode(dict(**target, attempt=attempt, contents_verified=True)),
                 "readback report does not match file", 4)
+        expected.append(target)
+    return expected
+
+
+def _readback(restored, expected, deadline, reported_names):
+    names = tuple(item["name"] for item in expected)
+    require(names == FILES or reported_names,
+            "numbered copy: confirm the report names and use --reported-names", 4)
+    files = exported(restored, deadline, names)
+    require(encode(files) == encode(expected), "different export version", 4)
+    return files
 
 
 def _receipt(key, ref, parent):
@@ -114,18 +136,19 @@ def _request(media, proof):
     return ["media.readback/1", ASSEMBLY, VERIFY, media, proof]
 
 
-def register(reg, timeline, original, restored, reports, key, deadline):
+def register(reg, timeline, original, restored, reports, key, deadline, *, reported_names=False):
     for project, rev in ((STUDIO, ASSEMBLY), (DRIVE, VERIFY)):
         require(reg.projects[project]["version"] == rev and
                 reg.projects[project]["level"] in ("L2", "L3"), "unexpected project revision", 4)
     require(reports.is_dir() and not reports.is_symlink(), "expected local reports", 4)
     plan = declared(timeline, deadline)
     files = exported(original, deadline)
-    require(files == exported(restored, deadline) and
-            all(not (original / name).samefile(restored / name) for name in FILES),
-            "expected a distinct byte-identical restored pair", 4)
     checks = [inspect(reports / (name + ".verify.json"), deadline, limit=8192)[1] for name in FILES]
-    validate_reports(checks, files)
+    expected = validate_reports(checks, files)
+    copies = _readback(restored, expected, deadline, reported_names)
+    require(all(not (original / name).samefile(restored / copy["name"])
+                for name, copy in zip(FILES, copies, strict=True)),
+            "expected a distinct byte-identical restored pair", 4)
     media = dict(schema="pos.media-export/1", declared=plan, files=files)
     proof = dict(schema="pos.media-readback/1", reports=checks)
 
@@ -152,8 +175,8 @@ def _stored(reg, ref):
     require(len(parents) == 1 and proof["schema"] == "pos.media-readback/1", "missing export", 4)
     media, inputs = read(parents[0], "media.export", STUDIO, ASSEMBLY + ":assemble.py", EXPORT)
     require(not inputs and media["schema"] == "pos.media-export/1", "invalid export", 4)
-    validate_reports(proof["reports"], media["files"])
-    return parents[0], media, proof
+    expected = validate_reports(proof["reports"], media["files"])
+    return parents[0], media, proof, expected
 
 
 def status(reg, key):
@@ -167,7 +190,7 @@ def status(reg, key):
         require(type(saved) is dict and saved.keys() == {"asset", "export", "receipt"} and
                 all(isinstance(v, str) for v in saved.values()), "expected a media registration", 4)
         ref = saved["asset"]
-        parent, media, proof = _stored(reg, ref)
+        parent, media, proof, _ = _stored(reg, ref)
         require(saved["export"] == parent and row["hash"] == digest(encode(_request(media, proof))),
                 "media request mismatch", 4)
         receipt = reg.get("receipt", saved["receipt"])
@@ -177,10 +200,9 @@ def status(reg, key):
                     bytes_match=None, device_verified=False)
 
 
-def review(reg, ref, restored, deadline):
-    parent, media, _ = _stored(reg, ref)
-    files = exported(restored, deadline)
-    require(encode(files) == encode(media["files"]), "different export version", 4)
+def review(reg, ref, restored, deadline, *, reported_names=False):
+    parent, media, _, expected = _stored(reg, ref)
+    files = _readback(restored, expected, deadline, reported_names)
     return dict(asset=ref, export=parent, files=files, declared=media["declared"],
                 bytes_match=True, device_verified=False, verification="candidate")
 
@@ -196,6 +218,9 @@ def main():
     read = sub.add_parser("review")
     read.add_argument("ref")
     read.add_argument("--restored", type=Path, required=True)
+    for cmd in (save, read):
+        cmd.add_argument("--reported-names", action="store_true",
+                         help="Read the exact Pocket NAS copy names from the verified report pair")
     lookup = sub.add_parser("status", help="Find the original upload attempts by registration key")
     lookup.add_argument("--key", required=True)
     args = parser.parse_args()
@@ -207,9 +232,9 @@ def main():
         if args.command == "status":
             return status(reg, args.key)
         if args.command == "review":
-            return review(reg, args.ref, args.restored, deadline)
+            return review(reg, args.ref, args.restored, deadline, reported_names=args.reported_names)
         return register(reg, args.timeline, args.original, args.restored, args.reports,
-                        args.key, deadline)
+                        args.key, deadline, reported_names=args.reported_names)
     finally:
         reg.db.close()
 
