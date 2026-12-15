@@ -37,6 +37,8 @@ description: Discover project capabilities, check evidence before research, and 
 
 QuantOs 研究按[控制与复核规则](../../../docs/QUANTOS.md)先查历史资产，再按需调用原生 CLI。限定 L3 只支持明确发起的本机公开合成回放。使用 quantos_call.py 后回复丢失，先在原索引用同一工具的 `status --key 原提交键`。原文件仍在时可用 inspect 只读对账。若要解释演示中策略与基准的差距，用原报告和资产引用运行 quantos_costs.py 的 explain，区分空仓期间的价格变化、手续费与滑点。报告一致不证明写入者身份，不能据此补发回执、重跑或改判未知状态。保留失败场景。不得由登记成功推断投资有效性、后台授权或账户权限。
 
+若新环境缺原索引，但有获准的原生合成报告、事先独立留存的完整资产引用和固定 QuantOs Git 对象，按[文件核对](../../../docs/QUANTOS.md#只有报告和原引用)使用 `recheck-file`。不建库、不启动回放。只报告内容匹配与账目，不据此确认登记、执行或回执。
+
 成片取回先查 media.readback。登记回复丢失时，用 `python3 integrations/media_archive.py status --key KEY` 在原索引核对两个上传编号。按[归档核对](../../../docs/MEDIA_ARCHIVE.md)用已有引用与本地副本复核。未确认时不重复上传。历史报告、当前文件一致性、可播放、设备在线和允许发布分别判断。
 
 询问已有 PWM 仿真能否覆盖接单要求时，用原引用和仿真回执按[证据范围对照](../../../ecosystem/README.md#用已有仿真检查接单证据缺口)检查。仅限虚构的主机复核与台架需求。说明缺什么记录，不把演示、估算或主机日志当作实测、报价或客户验收。

@@ -13,7 +13,8 @@ from unittest.mock import patch
 from ecosystem import archive
 from ecosystem.core import Error, decode, encode
 from ecosystem.tests.test_registry import Local
-from integrations.quantos_costs import CONDITIONS, CSV, PROJECT, REV, explain, reconcile, register, review
+from integrations.quantos_costs import (CONDITIONS, CSV, PROJECT, REV, explain, recheck_file,
+                                        reconcile, register, review)
 
 
 @unittest.skipUnless(os.getenv("QUANTOS_ROOT"), "requires reviewed QuantOs and Backtrader")
@@ -65,6 +66,8 @@ class Costs(Local):
         before = self.reg.db.total_changes
         with self.assertRaisesRegex(Error, "version mismatch"):
             review(self.reg, first["asset"], self.raw, explicit)
+        with self.assertRaisesRegex(Error, "version mismatch"):
+            recheck_file(first["asset"], self.raw, explicit)
         with self.assertRaisesRegex(Error, "key conflict"):
             register(self.reg, self.raw, explicit, "original")
         self.assertEqual(self.reg.db.total_changes, before)
@@ -77,6 +80,59 @@ class Costs(Local):
             receipt = self.reg.get("receipt", result["receipt"])
             self.assertEqual(receipt["artifacts"], [result["asset"]])
             self.assertEqual(receipt["verification"], "pending")
+
+    def test_file_matches_two_recorded_formats_without_claiming_history(self):
+        for state, report in self.results.items():
+            modern = register(self.reg, self.raw, report, state)["asset"]
+            with self.reg.db:
+                old = self.reg._projection("quantos.costs", PROJECT, "experiment", "earlier",
+                                           REV + ":" + CSV, CONDITIONS, [], report)
+            self.assertNotEqual(modern, old)
+            for ref, schema in ((modern, "pos.costs/1"), (old, "quantos.costs.v1")):
+                with self.subTest(state=state, schema=schema):
+                    result = recheck_file(ref, self.raw, report)
+                    self.assertEqual(result["matched_ref"], ref)
+                    self.assertEqual(result["matched_schema"], schema)
+                    self.assertEqual(result["scope"], "demo")
+                    self.assertEqual(result["check"], review(self.reg, ref, self.raw, report))
+                    for field in ("index_checked", "receipt_verified", "submission_verified",
+                                  "original_bytes_verified", "engine_authenticated", "file_origin_authenticated"):
+                        self.assertIs(result[field], False)
+                    if state == "complete":
+                        self.assertEqual(result["explanation"], explain(self.reg, ref, self.raw, report))
+                    else:
+                        self.assertIsNone(result["explanation"])
+                    for other, different in self.results.items():
+                        if other != state:
+                            with self.assertRaisesRegex(Error, "version mismatch"):
+                                recheck_file(ref, self.raw, different)
+        bad = copy.deepcopy(self.results["complete"])
+        bad["cases"][0]["report"]["strategy"]["equity"][50] += 1
+        with self.reg.db:
+            ref = self.reg._projection("quantos.costs", PROJECT, "experiment", "wrong ledger",
+                                       REV + ":" + CSV, CONDITIONS, [], bad)
+        with self.assertRaisesRegex(Error, "inconsistent accounting"):
+            recheck_file(ref, self.raw, bad)
+
+    def test_recheck_file_needs_no_index_engine_or_packages(self):
+        report = self.results["complete"]
+        ref = register(self.reg, self.raw, report, "original")["asset"]
+        missing = self.home / "absent"
+        path = self.home / "costs.json"
+        path.write_bytes(encode(report) + b"\n\n")
+        data = path.read_bytes()
+        env = dict(os.environ, POS_HOME=str(missing))
+        command = [sys.executable, "-B", "-S", "integrations/quantos_costs.py", "--quantos",
+                   os.environ["QUANTOS_ROOT"], "recheck-file", ref, path]
+        run = subprocess.run(command, env=env, capture_output=True, timeout=30, check=True)
+        self.assertEqual(decode(run.stdout)["data"], recheck_file(ref, self.raw, report))
+        self.assertEqual(path.read_bytes(), data)
+        self.assertFalse(missing.exists())
+        path.write_bytes(b" " * 128001)
+        bad = subprocess.run(command, env=env, capture_output=True, timeout=30)
+        self.assertEqual(bad.returncode, 4)
+        self.assertEqual(decode(bad.stdout)["error"], "invalid report size")
+        self.assertFalse(missing.exists())
 
     def test_all_outcomes_are_preserved(self):
         for name, doc in self.results.items():
