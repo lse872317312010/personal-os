@@ -112,6 +112,48 @@ class Call(Local):
             self.assertEqual(self.submit(), pending)
         self.assertFalse(self.reg.status()["records"])
 
+    def test_only_one_request_per_target_even_before_publication(self):
+        native = calls.launch
+
+        def competing(stage, profile):
+            # The first reservation must already be visible to other CLI connections.
+            self.assertFalse(self.out.exists())
+            other = Registry(self.home, timeout=1)
+            try:
+                with patch.object(calls, "launch", side_effect=AssertionError("duplicate replay")):
+                    with self.assertRaisesRegex(Error, "reserved"):
+                        calls.run(other, "second", self.root, "fee-limit", self.out)
+                    self.assertIsNone(calls.reserved(other, "second"))
+                    self.assertEqual(calls.run(other, "test", self.root, profile, self.out)["execution"],
+                                     "unknown")
+            finally:
+                other.db.close()
+            return native(stage, profile)
+
+        with patch.object(calls, "launch", competing):
+            first = self.submit()
+        self.assertEqual(first["execution"], "completed")
+        self.out.unlink()
+        with patch.object(calls, "launch", side_effect=AssertionError("reused old destination")):
+            with self.assertRaisesRegex(Error, "reserved"):
+                self.submit("second")
+            self.assertEqual(self.submit(), first)
+        other = self.submit("second", out=self.folder / "separate.json")
+        self.assertEqual(other["asset"], first["asset"])
+        self.assertNotEqual(other["receipt"], first["receipt"])
+
+    def test_prior_reservation_without_receipt_or_output_still_blocks_another_key(self):
+        target = calls.digest(encode(os.path.normcase(str(self.out.resolve()))))
+        old = calls.request("old", "standard", target)
+        # A version 1 index from before the output check, lost after reservation.
+        self.reg.transaction("old", old, lambda: old)
+        with patch.object(calls, "launch", side_effect=AssertionError("lost request relaunched")):
+            with self.assertRaisesRegex(Error, "reserved"):
+                self.submit()
+            self.assertEqual(self.submit("old")["execution"], "unknown")
+        self.assertIsNone(calls.reserved(self.reg, "test"))
+        self.assertFalse(self.out.exists())
+
     def test_publication_race_and_timeout_do_not_produce_a_candidate(self):
         native = calls.launch
 
