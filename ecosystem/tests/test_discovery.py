@@ -181,11 +181,16 @@ class Discovery(Local):
         self.assertEqual(pages[-1]["capabilities"], [])
 
     def test_project_terms_exclude_protocol_urls_and_undeclared_actions(self):
-        for term, ids in (("pos", {"personal-os"}), ("oEaL", {"open-engineering-agent-lab"}),
+        for term, ids in (("pos", {"personal-os"}), ("V2.0", {"personal-os"}),
+                          ("oEaL", {"open-engineering-agent-lab"}),
                           ("github.com", set()), ("[%_]", set()),
                           ("微信", {"wechat-ext", "WeChat-AI-AutoReply"})):
             result = dispatch(self.reg, parser().parse_args(["discover", "--project", term]))
             self.assertEqual({p["id"] for p in result["projects"]}, ids)
+            if term == "V2.0":
+                project, = result["projects"]
+                self.assertEqual(project["entry"], project["repository"] + "/blob/" +
+                                 project["version"] + "/README.md")
             if term == "微信" or not ids:
                 self.assertEqual(result["capabilities"], [])
         for flags in (["--project", " "], ["--project", "x" * 257],

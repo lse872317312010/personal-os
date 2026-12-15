@@ -175,10 +175,10 @@
     "schema": "pos.project/1",
     "id": "personal-os",
     "category": "公共基础设施",
-    "role": "POS 资产和任务协调，保留策略与反馈应用",
+    "role": "POS V2.0 资产和任务协调，保留策略与反馈应用",
     "repository": "https://github.com/lse872317312010/personal-os",
-    "version": "ee89d99d36c1eb511a078f0dfee0bcb8f814d711",
-    "entry": "https://github.com/lse872317312010/personal-os/blob/ee89d99d36c1eb511a078f0dfee0bcb8f814d711/README.md",
+    "version": "97e97093732ee9e4c602891ca27b51852fbdb866",
+    "entry": "https://github.com/lse872317312010/personal-os/blob/97e97093732ee9e4c602891ca27b51852fbdb866/README.md",
     "authority": "https://github.com/lse872317312010/personal-os/tree/main",
     "dependencies": [],
     "level": "L2"
@@ -289,8 +289,8 @@
     "category": "应用 Fork",
     "role": "MaaFramework 移动端专用助手",
     "repository": "https://github.com/lse872317312010/PetitMeow",
-    "version": "65c174e4bb83440d455183a6e18cf176fb51fc73",
-    "entry": "https://github.com/lse872317312010/PetitMeow/blob/65c174e4bb83440d455183a6e18cf176fb51fc73/README.md",
+    "version": "340e5bd1ce24388f50f32b27e338fb858eae94c3",
+    "entry": "https://github.com/lse872317312010/PetitMeow/blob/340e5bd1ce24388f50f32b27e338fb858eae94c3/README.md",
     "authority": "https://github.com/lse872317312010/PetitMeow/tree/main",
     "dependencies": [
       "huanxin886/PetitMeow"
