@@ -19,7 +19,7 @@ description: Discover project capabilities, check evidence before research, and 
 
 本机混合队列先用 `./pos --read-only node plan` 检查节点限制和下一张可领的单。只获准执行指定任务时，必须确认 selected 与它相同，使用 `./pos worker --expect "$JOB"`。拒绝后重新核对，不省略 ID 尝试其他单。
 
-相同实验内容可有不同执行回执。需要匹配指定的历史运行时，按[复核手册](../../../ecosystem/README.md)用 `--ref REF --receipt RID` 同时核对。Git 副本另固定提交。回执冲突时保留差异，不重新仿真补发。
+相同实验内容可有不同执行回执。需要匹配指定的历史运行时，按[复核手册](../../../ecosystem/README.md)用 `--ref REF --receipt RID` 同时核对。Git 副本另固定提交。排队用 `./pos submit REF --receipt RID --key KEY` 并核对 input_receipt。回执冲突时保留差异，不换用其他执行或重新仿真补发。
 
 用户要求收回本机资源时先用 `./pos node pause --key KEY`，再用 `./pos --read-only node status` 核实阻止领单、活动尝试及原进程是否退出。只覆盖当前索引的核验 worker。不能仅凭 paused 或进程号判断资源已经释放。只有在用户明确恢复时才重新允许领单，手动暂停的任务保持原状。
 
