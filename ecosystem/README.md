@@ -46,6 +46,8 @@ python3 -B integrations/github/reuse.py --commit "$COMMIT" --ref "$REF" --receip
 
 需要了解一个主题时，用 `./pos --read-only discover --query QuantOs` 同时查询目标、项目、能力和本地历史资产。沿用以下各命令的字面匹配规则，忽略大小写，不执行清单、不读取资产正文、不访问 GitHub。输入为 1–256 个字符的非空主题。查到候选后另按项目规则复核。
 
+查“调节时间”“无持仓”或“初始转速”时，能力的 acceptance 给出已有公开研究的章节位置。先读对应的版本、工况和反例。即使本机索引缺失也可查这些公开说明。[三问复用对照](../docs/ACCEPTANCE.md#直接定位已有研究)记录了检索局限。
+
 要查一个项目做过什么，用 `./pos --read-only discover --project 回测`。按项目 ID、类别或职责匹配关键词，再按归属列出该组项目的全部能力和本机资产清单。也可试 `接单`、`OEAL`、`成片` 或 `微信`。该模式只做字面匹配，会保留多个合适的项目。查具体证据和跨项目引用仍用 `--query` 和 `trace`。例如查 `--project OEAL` 只会列出 OEAL 名下的结果，引用它们的其他项目另查。
 
 * 返回 pos.discovery/1。index 为 available 且 assets 为空数组，表示本页没有命中。index 为 missing 且 assets 为 null，表示没有本地索引可查，历史未知。索引损坏返回错误。
@@ -82,6 +84,7 @@ python3 integrations/local_catalog.py --archive "$ARCHIVE"
 目录初始化只在第一次执行。已有 private.json 时拒绝覆盖。可按 [Project 契约](contracts/project.v1.json) 审查后补充本地数组，项目 ID 和提交须与命令匹配。来源和 OEAL 都需已有 Git 对象，缺失时显式停止。
 
 * 读取 data/evidence.jsonl 的两个 verified_local 帧点，要求同源、周期相同、占空比不同。校验时间、归档 OCR、原媒体摘要及占空比。适配范围只覆盖这种已知格式，不自动下载文件，也不重做 OCR。
+* [相邻两帧](../docs/ACCEPTANCE.md#相邻两帧来自同一份归档)的报告和媒体路径均相同且核实为完整 Git 对象 ID 时，一次提取只读取这两份文件各一次。分别核对两帧的时间、读数和声明。要求该版本在提取期间保持可用，不在两帧间再次检测文件对象的物理损坏。下次提取仍从 Git 重读。
 * 采用 OEAL 0fa22bb 的 examples/pmsm_step.json 和模型模块。执行前验证四个文件的 Git 路径和 SHA-256，仅在临时导入路径加载固定代码。使用原 simulate 分段衔接，保存完整轨迹。输入中的 1 V 为实验假设。
 * 结果包含 asset、source、receipt 和 check。使用新进程查询，REF 为完整 id@version，RID 为回执 ID。
 

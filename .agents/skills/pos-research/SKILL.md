@@ -17,6 +17,8 @@ description: Discover project capabilities, check evidence before research, and 
 
 仅共享获授权的最少内容。禁止将本地注册表、个人资料、客户数据或完整会话写入公开仓库。
 
+查询已有研究时，先看匹配能力的 acceptance 中是否有公开验收章节。按问题核对原文中的条件、版本、反例和限制。项目名的字面匹配可能无关，例如“空仓”也会命中空仓库。公开说明不能证明本机有工作单、原回执或访问权。
+
 工作单提交或执行回复丢失时，先在原索引运行 `./pos --read-only outcome --key 原提交键`。区分提交凭证、当前任务、最近一次尝试和回执。输入相同可能有多张单，缺回复时不要按相似度猜测或重复提交。
 
 本机已开放的混合队列先用 `./pos --read-only node plan` 检查节点限制和下一张可领的单。只获准执行指定任务时，必须确认 selected 与它相同，使用 `./pos worker --expect "$JOB"`。拒绝后重新核对，不省略 ID 尝试其他单。
