@@ -52,6 +52,25 @@ NumPy 2.3.5 与 2.5.5 的整组轨迹文件摘要相同。最大逐点电流误�
 
 [只读解析入口](PWM_PERIODIC.md)复用首周期，从另一个索引取到相同内容但回执不同，按原执行固定后该索引拒绝读取。改用对应原索引与已授权副本复核，结果一致。对照仿真的末值、均值、纹波和有效值共 144 个量，最大偏差低于 1.75 × 10⁻¹¹ A。云端 Linux 上新进程本地 Git 读取与求值 15 次，中位 69.38 ms。GitHub 读取单次约 2.51 s。均不含对话与推理开销。未将解析求值当作新的仿真执行。
 
+### 复用电流环的两次提案
+
+先检查[零速脉冲和 5 A 阶跃的适用边界](OEAL_B1.md)。按 OEAL 自带的 current-loop-design 说明，在两份干净检出中记录实际 HEAD。两次均为 Python 3.12.14 与 jsonschema 4.26.0。归档内的原运行环境为 Python 3.12.16。复现使用公开合成输入，未安装全局插件或调用在线模型、MATLAB 和设备。
+
+```sh
+# 在 OEAL 0fa22bb490a06822de37bea952bf38402dd369fd 及其独立环境内
+oeal validate-spec examples/ir/foc-experiment.json
+oeal list-models
+GITHUB_SHA="$(git rev-parse HEAD)" python benchmarks/validate_p3.py
+GITHUB_SHA="$(git rev-parse HEAD)" oeal run-experiment examples/ir/foc-experiment.json --output outputs/current-loop/result.json
+# 在单独的原始 6709e916ba91ad9fc2a3cecf027d9e4dd398584d 检出内
+PYTHONPATH=src GITHUB_SHA="$(git rev-parse HEAD)" python benchmarks/validate_p3.py
+```
+
+* 固定目标摘要为 `606ca202c8744859ea566fc9182eabd842154fa9b4be89e00532c7fdb24c2934`。原始版本用 NumPy 2.3.5 重现归档的 `p3/report.json` 和 5 个账本对象，字节全部相同。归档迭代摘要为 `16c2a2ce6df64356872030007004990b7c35dee5d29b88f16d404bdce0949670`。
+* 在 0fa22bb 与 NumPy 2.5.5 上复现。另经 create_experiment_tools 的同一会话提出、执行、核验并比较原定两组提案。独立从每组 401 行、13 列数据检查时刻、指令、末段 38 点误差、峰值、调节时间、电压和限幅时长，与原判据的指标差小于 1e-10（SI）。新旧轨迹逐项相同。新版本的迭代摘要为 `85bb9322d4161e008f0e4ef30641017793322057d4b08e80788c67bac0324880`，保留各自的来源。新会话验收旧轨迹以及原会话验收改动样本均被拒绝。
+* 原始 CLI 与修正提案使用相同的数值，但在 JSON 中分别以整数和浮点数表示两个速率，输入摘要不同。轨迹相同不能认定执行身份相同。15 项项目原生工具和 FOC 测试通过。只读入口分别替换 9 个所需对象之一时均拒绝。
+* 在同一台云端 Linux 上，用新进程交替对照 12 轮，另预热一轮。原生固定回归每轮运行两次迭代，中位 1164.52 ms。只读核对历史记录中位 111.32 ms。两条路径的目标、提案、原判定和数值指标可比。只读查询省去重新计算，不能据此断言新版仍通过。未比较一般模型任务或长期使用收益。
+
 ## E2 与 E3
 
 [QuantOs 对账](QUANTOS.md)使用 0952171 的公开合成 CSV 和原生 CLI，Backtrader 1.9.78.123。在默认资金、费率和滑点下，三个成本场景的策略与买入持有期末值分别为 10415.50 / 10571.50、10375.57 / 10567.94、10335.63 / 10564.38。120 条合成日线，策略 11 笔、基准 1 笔。独立核对每次信号、成交、余额、权益和回撤。费率调至 600 bp 时双倍场景越界，资金改为 1 时三组都失败，原生命令均以 1 退出。索引保留拒绝原因。专业项目相关 46 项测试通过。没有读取账户、连接真实行情或形成策略结论。

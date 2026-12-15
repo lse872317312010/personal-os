@@ -225,7 +225,7 @@
     "schema": "pos.project/1",
     "id": "open-engineering-agent-lab",
     "category": "自研研究",
-    "role": "OEAL 工程仿真、电机 PWM 实验与专业核验",
+    "role": "OEAL 工程仿真、电机 PWM 实验、5 A 电流环 B1 与专业核验",
     "repository": "https://github.com/lse872317312010/open-engineering-agent-lab",
     "version": "0fa22bb490a06822de37bea952bf38402dd369fd",
     "entry": "https://github.com/lse872317312010/open-engineering-agent-lab/blob/0fa22bb490a06822de37bea952bf38402dd369fd/README.md",

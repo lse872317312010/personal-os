@@ -34,7 +34,7 @@ jobs:
         run: |
           git init "$RUNNER_TEMP/oeal"
           git -C "$RUNNER_TEMP/oeal" remote add origin https://github.com/lse872317312010/open-engineering-agent-lab.git
-          git -C "$RUNNER_TEMP/oeal" sparse-checkout set src examples
+          git -C "$RUNNER_TEMP/oeal" sparse-checkout set src examples evidence/toolkit/current-loop-design/2026-12-10
           git -C "$RUNNER_TEMP/oeal" fetch --filter=blob:none --depth=1 origin 0fa22bb490a06822de37bea952bf38402dd369fd
           git -C "$RUNNER_TEMP/oeal" checkout --detach FETCH_HEAD
       - name: Retrieve reviewed public QuantOs files
