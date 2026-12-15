@@ -211,17 +211,23 @@ class Registry(Catalog):
         ):
             yield row["ref"], self.get(kind, row["ref"])
 
-    def find(self, kind, query, limit, offset):
+    def find(self, kind, query, limit, offset, *, projects=None):
         # Search literal text only. Reading a URI or running a manifest is never implicit.
         hits = []
-        for row in self.db.execute("SELECT ref,body FROM records WHERE kind=? ORDER BY ref", (kind,)):
-            if query.casefold() in row["body"].decode().casefold():
-                if offset:
-                    offset -= 1
+        term = query.casefold()
+        for row in self.db.execute("SELECT ref,body,digest FROM records WHERE kind=? ORDER BY ref", (kind,)):
+            if term and term not in row["body"].decode().casefold():
+                continue
+            if projects is not None:
+                require(digest(row["body"]) == row["digest"], "record digest mismatch", 4)
+                if decode(row["body"])["project"] not in projects:
                     continue
-                hits.append(self.get(kind, row["ref"]))
-                if len(hits) == limit:
-                    break
+            if offset:
+                offset -= 1
+                continue
+            hits.append(self.get(kind, row["ref"]))
+            if len(hits) == limit:
+                break
         return hits
 
     def _store(self, kind, ref, doc):
