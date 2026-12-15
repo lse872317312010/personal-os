@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "version",
+    "project",
+    "kind",
+    "title",
+    "source",
+    "location",
+    "sha256",
+    "conditions",
+    "dependencies",
+    "sharing",
+    "verification"
+  ],
+  "properties": {
+    "schema": {
+      "const": "pos.asset/1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+    },
+    "project": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+    },
+    "kind": {
+      "enum": [
+        "source",
+        "knowledge",
+        "evidence",
+        "dataset",
+        "method",
+        "skill",
+        "tool",
+        "workflow",
+        "design",
+        "decision",
+        "experiment",
+        "experience",
+        "question",
+        "hypothesis"
+      ]
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "\\S"
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "\\S"
+    },
+    "location": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "\\S"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "conditions": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "\\S"
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}@[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+      },
+      "uniqueItems": true
+    },
+    "sharing": {
+      "const": "local-only"
+    },
+    "verification": {
+      "enum": [
+        "candidate",
+        "reviewed",
+        "verified",
+        "rejected",
+        "deprecated"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

@@ -22,3 +22,4 @@
 - [0019 — Web 验证范围](0019-web-validation-only.md)
 - [0020 — 按用户意图选择能力，分开记录和推理](0020-intent-and-agent-boundaries.md) 收窄 Web 自动触发条件
 - [B2-02 — 受控本地来源入口](B2-02-controlled-source-entry.md)
+- [0021 — 以离线证据复用验证公共层](0021-ecosystem.md)

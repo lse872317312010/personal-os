@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "capability",
+    "node",
+    "version",
+    "attempt",
+    "execution",
+    "verification",
+    "scope",
+    "result",
+    "artifacts",
+    "failure",
+    "unknowns"
+  ],
+  "properties": {
+    "schema": {
+      "const": "pos.receipt/1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+    },
+    "capability": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+    },
+    "node": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "\\S"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "\\S"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "execution": {
+      "enum": [
+        "completed",
+        "failed",
+        "unknown"
+      ]
+    },
+    "verification": {
+      "enum": [
+        "passed",
+        "failed",
+        "pending",
+        "unknown"
+      ]
+    },
+    "scope": {
+      "enum": [
+        "simulation",
+        "device",
+        "sample",
+        "full",
+        "demo",
+        "unknown"
+      ]
+    },
+    "result": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "\\S"
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}@[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+      },
+      "uniqueItems": true
+    },
+    "failure": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "\\S"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "unknowns": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024,
+        "pattern": "\\S"
+      },
+      "uniqueItems": true
+    }
+  },
+  "additionalProperties": false
+}

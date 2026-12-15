@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "goal",
+    "input",
+    "capability",
+    "acceptance",
+    "budget",
+    "priority",
+    "environment",
+    "permissions",
+    "migration",
+    "preemption"
+  ],
+  "properties": {
+    "schema": {
+      "const": "pos.task/1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+    },
+    "goal": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "\\S"
+    },
+    "input": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}@[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+    },
+    "capability": {
+      "const": "pulse.verify"
+    },
+    "acceptance": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "\\S"
+    },
+    "budget": {
+      "type": "object",
+      "required": [
+        "seconds",
+        "paid"
+      ],
+      "properties": {
+        "seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        },
+        "paid": {
+          "const": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "priority": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9
+    },
+    "environment": {
+      "const": "local"
+    },
+    "permissions": {
+      "const": "local-read"
+    },
+    "migration": {
+      "const": "Pinned"
+    },
+    "preemption": {
+      "const": "between-attempts"
+    }
+  },
+  "additionalProperties": false
+}

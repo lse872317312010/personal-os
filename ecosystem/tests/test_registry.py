@@ -1,0 +1,111 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from ecosystem.core import Error, Registry, decode, encode, validator
+from integrations.pipeline_demo import ORDER, register
+
+
+def candidate(name="note", **changes):
+    original = dict(schema="pos.asset/1", id=name, version="1", kind="hypothesis", title="温升",
+                    source="lab:1", location="manual:note", sha256="1" * 64, conditions="sample",
+                    dependencies=[], sharing="local-only", verification="candidate",
+                    project="personal-os")
+    return {**original, **changes}
+
+
+class Local(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.reg = Registry(self.home)
+        self.addCleanup(self.reg.db.close)
+
+    def cli(self, *args, code=0):
+        result = subprocess.run([sys.executable, "pos", *args], capture_output=True,
+                                env={**os.environ, "POS_HOME": str(self.home)})
+        self.assertEqual(result.returncode, code, result)
+        response = json.loads(result.stdout)
+        self.assertEqual(response["schema"], "pos.cli/1")
+        self.assertEqual(response["ok"], code == 0)
+        return response.get("data", response)
+
+
+class TestRegistry(Local):
+    def test_contracts_and_catalog(self):
+        for kind in ("asset", "receipt", "project", "capability", "task"):
+            validator(kind)
+        self.assertIn("oeal.pulse", self.reg.caps)
+        self.assertFalse(self.reg.intent["unattended_research"])
+
+    def test_duplicate_json_and_nonfinite(self):
+        for raw in ['{"k":2,"k":3}', '{"k":NaN}', '[1e777]']:
+            with self.assertRaises(Error):
+                decode(raw)
+
+    def test_reject_downgrade_and_claims(self):
+        for changes in [dict(version="../0"), dict(sharing="public"), dict(kind="none"),
+                        dict(project="missing"), dict(verification="verified"), dict(extra=True),
+                        dict(location="pos:note@1"), dict(dependencies=["other@1"]),
+                        dict(dependencies=["note@1"]), dict(schema="pos.asset/2")]:
+            with self.assertRaises(Error):
+                self.reg.asset(candidate(**changes))
+        self.assertFalse(self.reg.status()["records"])
+
+    def test_immutable_graph(self):
+        self.reg.asset(candidate())
+        self.reg.asset(candidate(version="2", dependencies=["note@1"]))
+        self.assertEqual([d["version"] for d in self.reg.trace("note@2")], ["2", "1"])
+        with self.assertRaises(Error):
+            self.reg.asset(candidate(title="changed"))
+        self.assertEqual(self.reg.find("asset", "温升", 1, 1)[0]["version"], "2")
+
+    def test_atomic_rollback(self):
+        def conflict():
+            self.reg.asset(candidate())
+            self.reg.asset(candidate(conditions="other"))
+        with self.assertRaises(Error):
+            self.reg.transaction("key", [], conflict)
+        self.assertEqual(self.reg.find("asset", "", 10, 0), [])
+        self.assertEqual(self.reg.transaction("key", [1], lambda: "ok"), "ok")
+
+    def test_external_receipt_cannot_pass(self):
+        doc = dict(schema="pos.receipt/1", id="check", capability="pulse.verify", node="local",
+                   version="1", attempt=1, execution="completed", verification="passed",
+                   scope="device", result="reported", failure=None, artifacts=[], unknowns=[])
+        with self.assertRaises(Error):
+            self.reg.receipt(doc)
+        with self.assertRaises(Error):
+            self.reg.receipt({**doc, "execution": "unknown", "verification": "pending"})
+        self.reg.receipt({**doc, "verification": "pending"})
+
+    def test_cli_idempotency_reopen_and_read_only(self):
+        path = self.home / "input"
+        path.write_bytes(encode(candidate()))
+        argv = ("register", "asset", str(path), "--key", "my-key")
+        self.assertEqual(self.cli(*argv), self.cli(*argv))
+        path.write_bytes(encode(candidate("changed")))
+        self.cli(*argv, code=4)
+        self.cli("--read-only", *argv, code=4)
+        self.assertEqual(len(self.cli("--read-only", "assets")), 1)
+        self.cli("assets", "--limit", "0", code=2)
+        self.cli("show", "unknown", code=3)
+
+    def test_private_overlay_cannot_override(self):
+        (self.home / "private.json").write_bytes(encode([self.reg.projects["personal-os"]]))
+        with self.assertRaises(Error):
+            Registry(self.home)
+
+    def test_pipeline_only_demo(self):
+        plan = dict(stage="quote_review", order_sha256=ORDER, estimate=dict(hours=[14, 24],
+                                                                            cny=[2420, 4020]))
+        review = dict(plan, stage="demo_review", revision="d"*40)
+        info = register(self.reg, plan, review, "sample")
+        self.assertEqual(self.reg.get("receipt", info["receipt"])["verification"], "pending")
+        with self.assertRaises(Error):
+            register(self.reg, plan, dict(review, stage="delivery_review"), "real")

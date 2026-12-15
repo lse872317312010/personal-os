@@ -1,0 +1,62 @@
+[
+  {
+    "schema": "pos.capability/1",
+    "id": "offline.frames",
+    "project": "personal-os",
+    "invoke": "./pos study",
+    "inputs": "本地 Git 归档、样本 ID、项目 ID",
+    "outputs": "定时帧、OCR 与文件摘要",
+    "environment": "Git, Python 3.10+",
+    "permissions": "local-read",
+    "resources": "本地 CPU，零模型调用",
+    "acceptance": "两条证据唯一，时刻、周期和占空比与 OCR 一致，媒体哈希匹配"
+  },
+  {
+    "schema": "pos.capability/1",
+    "id": "oeal.pulse",
+    "project": "open-engineering-agent-lab",
+    "invoke": "oeal.models.pmsm.simulate via ./pos study",
+    "inputs": "帧定时、固定参数与 1 V 假设",
+    "outputs": "分段 d 轴轨迹",
+    "environment": "Python 3.10+, NumPy >=1.26,<3",
+    "permissions": "local-simulation",
+    "resources": "单进程，最多两组各 10000 步",
+    "acceptance": "独立解析解逐点核验，仅仿真"
+  },
+  {
+    "schema": "pos.capability/1",
+    "id": "pulse.verify",
+    "project": "personal-os",
+    "invoke": "./pos verify REF",
+    "inputs": "固定版本仿真和证据",
+    "outputs": "最大绝对误差",
+    "environment": "Python 3.10+",
+    "permissions": "local-read",
+    "resources": "CPU，零模型调用",
+    "acceptance": "全部采样和零轴条件符合契约"
+  },
+  {
+    "schema": "pos.capability/1",
+    "id": "pipeline.review",
+    "project": "embedded-project-pipeline",
+    "invoke": "python3 -m pipeline verify ORDER EVIDENCE --json",
+    "inputs": "本地订单与证据",
+    "outputs": "评估与待复核状态",
+    "environment": "Python 3.10+",
+    "permissions": "project-local",
+    "resources": "CPU",
+    "acceptance": "demo_review 只接受为演示，交付由人决定"
+  },
+  {
+    "schema": "pos.capability/1",
+    "id": "strategy.history",
+    "project": "personal-os",
+    "invoke": "services/agent_gateway/history-export.mjs",
+    "inputs": "网关已授权历史",
+    "outputs": "带版本的事件归档",
+    "environment": "Node 22+，使用原应用",
+    "permissions": "application-only",
+    "resources": "本地磁盘",
+    "acceptance": "仅应用内预览和恢复到空白网关，禁止自动导入 POS"
+  }
+]

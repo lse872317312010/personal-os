@@ -1,0 +1,116 @@
+"""Versioned machine interface. No prompts or automatic provider selection."""
+import argparse
+import os
+import sqlite3
+import subprocess
+from pathlib import Path
+
+from . import jobs
+from .core import Error, Registry, decode, directory, encode, require
+from .study import study
+from .verification import replay
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Error(message)
+
+
+def parser():
+    p = Parser(prog="pos")
+    p.add_argument("--timeout", type=int, default=10, help="seconds per DB lock or subprocess")
+    p.add_argument("--read-only", action="store_true")
+    p.add_argument("--version", action="version", version="pos/1")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for name in ("intent", "status", "worker"):
+        sub.add_parser(name)
+    for name in ("projects", "capabilities", "assets", "receipts", "tasks"):
+        q = sub.add_parser(name)
+        q.add_argument("--query", default="")
+        q.add_argument("--limit", type=int, default=50)
+        q.add_argument("--offset", type=int, default=0)
+    for name in ("show", "trace", "payload", "receipt", "verify", "task"):
+        sub.add_parser(name).add_argument("ref")
+    reg = sub.add_parser("register")
+    reg.add_argument("kind", choices=("asset", "receipt"))
+    reg.add_argument("file", type=Path)
+    run = sub.add_parser("study")
+    run.add_argument("--source", type=Path, required=True)
+    run.add_argument("--project", required=True)
+    run.add_argument("--sample", required=True)
+    run.add_argument("--oeal", type=Path, required=True)
+    submit = sub.add_parser("submit")
+    submit.add_argument("ref")
+    submit.add_argument("--priority", type=int, default=0)
+    submit.add_argument("--seconds", type=int, default=10)
+    ctl = sub.add_parser("control")
+    ctl.add_argument("action", choices=jobs.TRANSITIONS)
+    ctl.add_argument("ref")
+    for q in (reg, run, submit, ctl):
+        q.add_argument("--key", required=True)
+    return p
+
+
+def dispatch(reg, a):
+    cmd = a.cmd
+    if hasattr(a, "limit"):
+        require(1 <= a.limit <= 100 and 0 <= a.offset <= 2147483647, "invalid page")
+        if cmd in ("assets", "receipts"):
+            return reg.find(cmd[:-1], a.query, a.limit, a.offset)
+        if cmd == "tasks":
+            rows = (jobs.get(reg, r[0]) for r in reg.db.execute("SELECT id FROM jobs ORDER BY id"))
+        else:
+            rows = getattr(reg, cmd if cmd == "projects" else "caps").values()
+        from itertools import islice
+        hits = (r for r in rows if a.query.casefold() in encode(r).decode().casefold())
+        return list(islice(hits, a.offset, a.offset + a.limit))
+    if cmd == "intent":
+        return reg.intent
+    if cmd == "status":
+        return reg.status()
+    if cmd in ("show", "receipt"):
+        return reg.get("asset" if cmd == "show" else cmd, a.ref)
+    if cmd in ("trace", "payload"):
+        return getattr(reg, cmd)(a.ref)
+    if cmd == "verify":
+        return replay(reg, a.ref)
+    if cmd == "task":
+        return jobs.get(reg, a.ref)
+    require(not a.read_only, "read-only request", 4)
+    if cmd == "register":
+        require(a.file.is_file() and a.file.stat().st_size <= 65536, "expected a small manifest")
+        doc = decode(a.file.read_bytes())
+        return reg.transaction(a.key, [a.kind, doc], lambda: {"ref": getattr(reg, a.kind)(doc)})
+    if cmd == "study":
+        return study(reg, a)
+    if cmd == "submit":
+        return jobs.submit(reg, a.ref, a.key, a.priority, a.seconds)
+    if cmd == "control":
+        return jobs.control(reg, a.ref, a.action, a.key)
+    if cmd == "worker":
+        return jobs.work(reg)
+    raise Error("unsupported operation")
+
+
+def main():
+    os.umask(0o077)
+    try:
+        a = parser().parse_args()
+        require(1 <= a.timeout <= 300, "timeout must be 1..300 seconds")
+        reg = Registry(directory(a.read_only), a.timeout, a.read_only)
+        try:
+            result = dispatch(reg, a)
+        finally:
+            reg.db.close()
+        print(encode(dict(schema="pos.cli/1", ok=True, data=result)).decode())
+        return 0
+    except Error as exc:
+        code, message = exc.code, str(exc)
+    except subprocess.TimeoutExpired:
+        code, message = 5, "tool timed out"
+    except (subprocess.CalledProcessError, OSError, sqlite3.Error):
+        code, message = 5, "local tool, file or database unavailable"
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        code, message = 2, "invalid input data"
+    print(encode(dict(schema="pos.cli/1", ok=False, code=code, error=message)).decode())
+    return code
