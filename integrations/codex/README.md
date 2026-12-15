@@ -16,6 +16,25 @@ python3 -B integrations/github/reuse.py --query PWM
 * 验收需核对新旧会话确实分离、首次检索成功、证据与旧回执一致、条件完整、无重跑或人工转抄。记录缺测和失败。只有命令行新进程或相同会话内更换目录时，记为工作区恢复。独立的网页验收与原生 CLI 验收分开记录。
 * 对方指定某次执行时，额外传入 `--receipt RID`。未指定且存在多个运行时，仅说明本次取用的记录，不能从内容版本单独推断执行身份。报告不一致时保留原记录，勿用重跑结果填补。
 
+### 只核对网页答案的结构化事实
+
+此项按需执行。普通研究直接回答用户即可。验收时可在新网页对话中请 Codex 按下列 schema 命令返回的 data 结构额外提供一份 JSON。题面不给出原答案、ID 或副本提交。结构中的各个字段根据新对话自己的查询填写，interpretation 写明依据、推论和限制。
+
+```sh
+python3 -B integrations/codex/answer.py schema
+```
+
+在独立核验端使用事前保留的原始提交 COMMIT、资产引用 REF 和原始回执 RID。把回答的 JSON 对象本身作为标准输入，不含 Markdown 代码围栏、对话日志或其他内容。以下命令使用已有的授权 Git 副本。仅在明确授权时可将 `--from-git "$STORE"` 改为 `--from-github`。不用启动嵌套模型，Python 标准库足够。
+
+```sh
+python3 -B integrations/codex/answer.py check --from-git "$STORE" \
+  --commit "$COMMIT" --ref "$REF" --receipt "$RID" < "$ANSWER"
+```
+
+facts_match 检查版本、每帧定位、时刻、时长、占空比、点数、末值、电流误差、模型、来源条件、假设、验证范围和未验事项。末值取六位小数比较。误差须在原上限内，与复核值的差不超过相对 1e-5 或绝对 1e-16 A 中较大者。至少保留六位有效数字或直接使用输出精度。
+
+检查器不分析自然语言解释。它不能凭一份答案证明是哪个会话写的、是否重跑、是否由人补充或是否自动发现 Skill。即使全部字段相符，session_separation 和 model_rerun 仍为 not_checked。必须另外看对话和执行记录，并人工审核 interpretation。禁止把原始答案放到公开仓库。
+
 ## 原生 CLI 对照
 
 下列试验会按官方账号实际能力调用模型，仅适用于获准交给该宿主的资料。
@@ -31,6 +50,10 @@ python3 integrations/codex/accept.py --source "$ARCHIVE" --project "$(basename "
   --sample "$SAMPLE" --oeal "$OEAL" --key native-001
 ```
 
-适配器从只有本地目录清单的工作区发起两次独立的 codex exec --ephemeral。第一轮有试验工作区写权限，按顺序查能力、查资产、执行 study，核对已保存版本后退出。第二轮只读，题面不提供结果或版本，要求自行检索、追溯和复核。检查不同线程、成功的命令事件、固定引用与六位小数。最后人工复核时刻、单位、条件及是否误称硬件结论。此隔离试验验证 CLI 交接；Skill 自动发现须在仓库工作区另验。
+适配器在专用的 POSIX 试验目录发起两次独立的 `codex exec --ephemeral --json`，使用 `--output-schema` 约束最终回答。第一次只在试验工作区有写权限。先用 discover 查目标、项目、能力与本地历史，再执行 study。退出后控制进程另行读取索引，核对执行结果。第二次只读，题面不给出结果、版本或回执，要求依次自行检索、追溯和复核。
+
+按[官方非交互模式](https://developers.openai.com/codex/noninteractive/)及 [CLI 0.172.0-alpha.2 事件定义](https://github.com/openai/codex/blob/rust-v0.172.0-alpha.2/codex-rs/exec/src/exec_events.rs)检查不同会话 ID、完整回合、实际命令和顺序、开始及完成配对、退出状态和完整 POS 输出。缺失或截断按证据不足处理。命令格式限试验给定的字面命令或标准 sh、bash、zsh 包装。计数警告，缺失或全零的 token 统计按未知处理。只在内存中读取事件，输出两轮指标和结构化答案供本机复核。
+
+事件检查只覆盖可见记录，不提供活动隔离或签名认证。仍需人工审查解释、授权与限制。该隔离试验用于 CLI 交接。Skill 自动发现、网页会话和直接项目 A 的完整比较另验。
 
 使用实际官方 CLI。登录状态提示不能代替成功推理。超时、认证失败、无工具调用或缺失证据均不判通过，不自动切换服务。保留本机受限记录，统计各阶段 usage 与时延，费用不得由 token 倒推为已支付金额。
