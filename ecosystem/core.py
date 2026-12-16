@@ -358,6 +358,12 @@ class Registry(Catalog):
         return records
 
     def status(self):
-        return {"projects": len(self.projects), "capabilities": len(self.caps),
-                "records": dict(self.db.execute("SELECT kind,count(*) FROM records GROUP BY kind")),
-                "tasks": dict(self.db.execute("SELECT state,count(*) FROM jobs GROUP BY state"))}
+        # One SQLite statement sees both sides of a worker commit at the same instant.
+        counts = {"records": {}, "tasks": {}}
+        for section, name, total in self.db.execute("""
+            SELECT 'records', kind, count(*) FROM records GROUP BY kind
+            UNION ALL
+            SELECT 'tasks', state, count(*) FROM jobs GROUP BY state
+        """):
+            counts[section][name] = total
+        return {"projects": len(self.projects), "capabilities": len(self.caps), **counts}

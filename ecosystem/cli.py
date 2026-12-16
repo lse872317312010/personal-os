@@ -174,12 +174,23 @@ def validate_page(a):
 
 def dispatch(reg, a):
     cmd = a.cmd
-    if hasattr(a, "limit"):
+    paged = hasattr(a, "limit")
+    if paged:
         validate_page(a)
+    if cmd == "task" and a.control_key is not None:
+        return jobs.control_status(reg, a.ref, a.control_key)
+    if cmd in ("task", "tasks", "attempts"):
+        # Task rows and their progress journals must describe the same snapshot.
+        with reg.db:
+            reg.db.execute("BEGIN")
+            if cmd == "task":
+                return jobs.get(reg, a.ref)
+            if cmd == "attempts":
+                return jobs.history(reg, a.ref, a.limit, a.offset)
+            return page(reg, cmd, a.query, a.limit, a.offset)
+    if paged:
         if cmd == "node" and a.action == "plan":
             return scheduling.plan(reg, a.limit, a.offset)
-        if cmd == "attempts":
-            return jobs.history(reg, a.ref, a.limit, a.offset)
         if cmd == "discover":
             if a.project is not None:
                 return discover(reg, a.project, a.limit, a.offset, by_project=True)
@@ -200,10 +211,6 @@ def dispatch(reg, a):
         return reuse(reg, ref=a.ref, query=a.query, receipt_id=a.receipt)
     if cmd == "handoff":
         return handoff.prepare(reg, a.ref, receipt_id=a.receipt)
-    if cmd == "task":
-        if a.control_key is not None:
-            return jobs.control_status(reg, a.ref, a.control_key)
-        return jobs.get(reg, a.ref)
     if cmd == "outcome":
         return jobs.outcome(reg, a.key, recorded_cases=a.recorded_cases, admission_key=a.admission_key)
     if cmd == "node" and a.action == "status":

@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ecosystem import jobs, node, resources, snapshot, verification
+from ecosystem import cli, jobs, node, resources, snapshot, verification
 from ecosystem.core import Error, Registry, encode
 from ecosystem.study import study
 from ecosystem.tests.test_registry import Local
@@ -178,6 +178,67 @@ class NodeWork(Local):
 
     def submit(self, key):
         return jobs.submit(self.reg, self.ref, key, 1, 60)["id"]
+
+    def test_status_keeps_receipt_counts_and_completed_work_at_the_same_instant(self):
+        job = self.submit("finishing")
+        self.assertEqual(self.reg.db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        reader = Registry(self.home, readonly=True)
+        self.addCleanup(reader.db.close)
+        before = reader.status()
+        original = reader.db.row_factory
+
+        def finish_after_first_row(cursor, row):
+            # WAL allows a different connection to commit during the read.
+            cursor.row_factory = reader.db.row_factory = original
+            self.assertEqual(jobs.work(self.reg, expect=job)["state"], "completed")
+            return original(cursor, row)
+
+        reader.db.row_factory = finish_after_first_row
+        during = reader.status()
+        after = reader.status()
+        self.assertEqual(before["tasks"], {"queued": 1})
+        self.assertEqual(after["tasks"], {"completed": 1})
+        self.assertEqual(after["records"]["receipt"], before["records"]["receipt"] + 1)
+        self.assertEqual(during, before)
+
+    def test_task_reads_do_not_mix_a_pause_or_new_checkpoints_into_old_rows(self):
+        first = self.submit("first")
+        second = self.submit("second")
+        self.assertEqual(self.reg.db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        reader = Registry(self.home, readonly=True)
+        self.addCleanup(reader.db.close)
+
+        def read(*args):
+            options = cli.parser().parse_args(["--read-only", *args])
+            result = cli.dispatch(reader, options)
+            self.assertFalse(reader.db.in_transaction)
+            return result
+
+        original = jobs.get
+
+        def pause_between_jobs(reg, job):
+            if job == max(first, second):
+                node.control(self.reg, "pause", "pause-both")
+            return original(reg, job)
+
+        before = read("tasks")
+        with patch.object(jobs, "get", pause_between_jobs):
+            self.assertEqual(read("tasks"), before)
+        self.assertEqual([r["state"] for r in read("tasks")], ["node_held"] * 2)
+
+        node.control(self.reg, "resume", "continue")
+        claimed = jobs.claim(self.reg, expect=first)
+        active = read("task", first)
+        current = jobs.attempts.current
+
+        def finish_before_progress(reg, row, now):
+            if reg is reader:
+                jobs._run(self.reg, claimed, 2, False)
+            return current(reg, row, now)
+
+        with patch.object(jobs.attempts, "current", finish_before_progress):
+            self.assertEqual(read("task", first), active)
+        self.assertEqual(read("attempts", first)[0]["state"], "completed")
 
     @unittest.skipIf(resources.psutil is None, "requires process observation")
     def test_worker_stuck_after_commit_counts_until_pipe_timeout(self):
