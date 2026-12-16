@@ -77,6 +77,7 @@ class PortableStudy(unittest.TestCase):
                     home.mkdir(mode=0o700)
                 check(["worker", "--from-submit"], 3)
                 check(["--read-only", "outcome", "--from-submit"], 3)
+                check(["tasks", "--open", "--query", "PWM"], 3)
                 self.assertEqual(home.exists(), create)
             self.assertEqual(list(home.iterdir()), [])
             # No shortcut around validation for a private overlay or an existing DB.

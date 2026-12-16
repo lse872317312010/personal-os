@@ -25,7 +25,7 @@ description: Discover project capabilities, check evidence before research, and 
 
 收到[原节点的断点许可](../../../integrations/codex/README.md#凭许可号续办)时，用 `./pos --read-only checkpoint status --grant "$GRANT"`。获准看进程和数值时加 `--evidence`。核对顶层 state、输入、原仿真回执与暂停进度。若获明确授权、状态为 granted、paused_worker.present 为 false 且断点与授权相符，才可前台运行一次 `./pos checkpoint run "$GRANT"`。执行后或失联时重复带证据的只读查询。核实 claimed_attempt.id 与 claimed_worker.attempt、claimed_receipt.id 指向本次，按 recorded.cases 报告已验证的摘要。不要用更新的成功尝试替代原结果。不要自行补签许可、解暂停、换单或重跑。
 
-原会话结束且许可号遗失时，确认有权查看本机断点后，用 `./pos --read-only checkpoint find --query PWM` 或指定的引用查找。检查 total、more 和同一输入下的各张原仿真回执。不要根据单号、排序、最近一条或仅一张暂停单推断许可。无法区分多个候选时列出区别并停止。
+原会话结束后只记得主题，获准查本机未结单时，先用 `./pos --read-only tasks --open --query PWM`。按[只记得主题时找未结单](../../../ecosystem/README.md#只记得主题时找未结单)检查分页、记录完整性和最近尝试。结果不等于领取许可。另获准查看本机断点许可时，用 `./pos --read-only checkpoint find --query PWM` 或指定的引用查找。检查 total、more 和同一输入下的各张原仿真回执。不要根据单号、排序、最近一条或仅一张暂停单推断许可。无法区分多个候选时列出区别并停止。
 
 本机已开放的混合队列先用 `./pos --read-only node plan` 检查节点限制和下一张可领的单。只获准执行指定任务时，必须确认 selected 与它相同。仅有单号时用 `./pos worker --expect "$JOB"`。发起宿主退出后有完整提交回复时，先按[接手条件](../../../integrations/codex/README.md#发起宿主关闭后只有提交回复)查回，仅明确获准的从未领取排队单才用 `./pos worker --from-submit < "$TICKET"`。拒绝后重新核对，不尝试其他单或用旧凭证重试。
 

@@ -35,6 +35,14 @@
 
 ### 只记得研究主题
 
+用户在问上次研究还有哪些未结核验，且已授权查原本机任务时，先运行以下只读查询。
+
+```sh
+./pos --read-only tasks --open --query PWM
+```
+
+查看 [matched、states、total、more 和 evidence](../../ecosystem/README.md#只记得主题时找未结单)。分别报告当前状态和最近一次尝试。核对进程时按每个非空 attempt.id 查询 `node status --attempt`。确认队列条件用 `node plan`。需要数值或有记录冲突时按单号查 outcome。没有核对所有已完成单的专业结果时，只报已标完成数。保留多张工作单间的区别，不能据此挑选或启动。
+
 明确获准查接续许可、唯一权威 POS_HOME 仍在时，新会话可以直接查本机记录。普通研究查询无需查看操作许可。
 
 ```sh

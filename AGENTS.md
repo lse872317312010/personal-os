@@ -8,7 +8,7 @@
 
 只收到断点许可号时，获准核对执行证据后用 `./pos --read-only checkpoint status --grant "$GRANT" --evidence`。核对原输入、回执、进度和 paused_worker。只有状态为 granted、已确认旧进程退出且所有者已允许本次前台续办时，才按[断点接手步骤](integrations/codex/README.md#凭许可号续办)执行这一张。不要解暂停整队。领取后或失联时重复同一只读查询，核对 claimed_attempt、claimed_worker、claimed_receipt 和 recorded。不要重发。
 
-接续已有核验，原会话已结束且许可号也丢失时，获准查原索引的许可后，可用 `./pos --read-only checkpoint find --query PWM` 查找。核对 total、more、状态和原仿真回执，再按许可号查详情。多个候选无法区分时保留歧义。仅凭主题或搜索结果不得执行。
+原会话已结束，只记得主题且获准查询本机未结单时，先用 `./pos --read-only tasks --open --query PWM`。[核对全部匹配和待查项](integrations/codex/README.md#只记得研究主题)，查看 matched、states、total、more 和 evidence。区分当前状态与最近一次尝试。另获准查断点许可时用 `./pos --read-only checkpoint find --query PWM`，核对 total、more、状态和原仿真回执，再按许可号查详情。没有许可不代表没有工作单。多个候选无法区分时保留歧义。仅凭主题或搜索结果不得执行。
 
 从同机快照恢复后，原排队单为 node_held 时，先查原提交回复和 node status。须核对独立保留的 PIN、唯一权威恢复目录和 initial_hold.first_job。仅有本次明确授权且[首次领取条件](docs/LOCAL_RECOVERY.md#仅首次领取原排队单)都满足时才能点名一张。不要恢复整队。失联后用原凭证和 PIN 查回，不能重发。
 
