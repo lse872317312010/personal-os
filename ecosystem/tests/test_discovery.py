@@ -22,6 +22,9 @@ class Discovery(Local):
             matches = {c["id"]: c for c in report["capabilities"]}
             self.assertIn("原权威索引", matches["pulse.verify"]["acceptance"])
             self.assertIn("合成", matches["pulse.portable"]["inputs"])
+        historical = discover(catalog, "历史摘要", 10, 0)
+        self.assertIn("离线核对历史进度", next(row["acceptance"] for row in historical["capabilities"]
+                                        if row["id"] == "pulse.verify"))
 
     def test_public_catalog_pin_matches_fully_validated_manifests(self):
         # Local constructs a regular Registry without a private overlay. Validate

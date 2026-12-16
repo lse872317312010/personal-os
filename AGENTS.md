@@ -6,6 +6,8 @@
 
 接手已有工作单，先确认原权威 `POS_HOME`。若只有 submit 的完整成功回复，运行 `./pos --read-only outcome --from-submit < "$TICKET"`。仅有工作单号时用 `./pos --read-only outcome --job "$JOB"`，仅报告当前索引的证据。不要猜提交键或重新提交。凭证只证明已提交，不授予执行权。见[独立接手](integrations/codex/README.md#独立接手工作单)。
 
+原索引不可用，只有获准读取的[单张历史摘要和独立校验值](ecosystem/README.md#离线核对历史进度)时，用 `python3 -B -S pos --read-only outcome --from-brief "$SHA256" < "$BRIEF"`。若另有原提交回复的校验值，追加 `--expect-submit "$SUBMIT_SHA"`。只报告观测时段的状态和最近尝试，当前进度及进程仍未知。不要从摘要恢复、领取或重发。
+
 只收到断点许可号时，获准核对执行证据后用 `./pos --read-only checkpoint status --grant "$GRANT" --evidence`。核对原输入、回执、进度和 paused_worker。只有状态为 granted、已确认旧进程退出且所有者已允许本次前台续办时，才按[断点接手步骤](integrations/codex/README.md#凭许可号续办)执行这一张。不要解暂停整队。领取后或失联时重复同一只读查询，核对 claimed_attempt、claimed_worker、claimed_receipt 和 recorded。不要重发。
 
 原会话已结束，只记得主题且获准查询本机未结单时，先用 `./pos --read-only tasks --open --query PWM`。[核对全部匹配和待查项](integrations/codex/README.md#只记得研究主题)，查看 matched、states、total、more 和 evidence。区分当前状态与最近一次尝试。另获准查断点许可时用 `./pos --read-only checkpoint find --query PWM`，核对 total、more、状态和原仿真回执，再按许可号查详情。没有许可不代表没有工作单。多个候选无法区分时保留歧义。仅凭主题或搜索结果不得执行。
