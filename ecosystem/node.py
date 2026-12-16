@@ -5,7 +5,7 @@ import time
 from itertools import combinations
 from re import fullmatch
 
-from . import attempts, resources
+from . import attempts, resources, snapshot_exits
 from .core import decode, digest, encode, require, validate_key
 
 DEFAULTS = dict(max_workers=1, reserve_memory_mib=0, reserve_disk_mib=0, require_ac=False)
@@ -259,8 +259,10 @@ def status(reg, *, key=None, attempt=None):
             if latest:
                 hold = reg.get("snapshot.restore", latest["ref"])
                 if hold.get("held_generation") == current["generation"]:
+                    require(hold.get("sha256") == latest["ref"], "snapshot hold identity mismatch", 4)
                     initial = dict(snapshot=latest["ref"], source_paused=hold.get("source_paused"))
                     recovery = _observe_workers(reg, hold["unconfirmed"])
+                    snapshot_exits.annotate(reg, hold, [*workers, *recovery])
     reasons = blocked(reg, current, active, sample, workers)
     released = None
     if watched:
@@ -285,14 +287,20 @@ def status(reg, *, key=None, attempt=None):
     return result
 
 
-def require_resume(reg, current, *, ack_unobserved=False, additional=()):
+def require_resume(reg, current, *, ack_unobserved=False, recovery=None):
     """Common owner gate. Call only within the write transaction granting admission."""
     require(current["paused"], "node is not paused", 4)
     require(not _active(reg), "wait for workers or reconcile lost attempts", 4)
+    require(not ack_unobserved or recovery is None, "cannot acknowledge a single recovery", 4)
+    additional = recovery["unconfirmed"] if recovery else ()
     checked = _observe_workers(reg, [*current["watched"], *additional])
     require(not any(w["present"] is True for w in checked),
             "a watched process is still running", 4)
-    require(ack_unobserved or all(w["present"] is False for w in checked),
+    if recovery:
+        snapshot_exits.annotate(reg, recovery, checked)
+    require(ack_unobserved or all(w["present"] is False or
+                                  (recovery is not None and w.get("exited_before_backup") is True)
+                                  for w in checked),
             "worker exit unobserved: independent confirmation required for general resume", 4)
 
 

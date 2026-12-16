@@ -40,6 +40,9 @@ def parser():
     for action in ("save", "check", "restore"):
         operation = options.add_parser(action)
         operation.add_argument("folder", type=Path)
+        if action == "save":
+            operation.add_argument("--record-exits", action="store_true",
+                                   help="verify prior Linux workers for a single held recovery across PID namespaces")
         if action != "save":
             operation.add_argument("--sha256", required=True, help="Digest returned by snapshot save")
         if action == "restore":

@@ -406,7 +406,7 @@ def resume_one(reg, job, pin, key):
         require(restored and restored["sha256"] == pin and
                 restored.get("held_generation") == current["generation"],
                 "need the unchanged hold of this restored snapshot", 4)
-        node.require_resume(reg, current, additional=restored["unconfirmed"])
+        node.require_resume(reg, current, recovery=restored)
         row = get(reg, job)
         require(restored["paused_versions"].get(job) == paused_version(reg, row),
                 "expected an unchanged pinned pause from this snapshot", 4)

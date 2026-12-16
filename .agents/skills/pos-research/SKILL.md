@@ -29,7 +29,7 @@ description: Discover project capabilities, check evidence before research, and 
 
 本机已开放的混合队列先用 `./pos --read-only node plan` 检查节点限制和下一张可领的单。只获准执行指定任务时，必须确认 selected 与它相同，使用 `./pos worker --expect "$JOB"`。拒绝后重新核对，不省略 ID 尝试其他单。
 
-刚从快照恢复且只获准续办一张单时，不执行整队 `node resume`。按[单次续办条件](../../../docs/LOCAL_RECOVERY.md#仅续办一个断点)核对唯一目录、原提交键、回执、暂停来源和所有旧进程。前提都满足且所有者明确授权时，才可用 `node resume-one` 在前台续办指定断点。普通暂停、无断点或结果未知时保持现状。
+刚从快照恢复且只获准续办一张单时，不执行整队 `node resume`。按[单次续办条件](../../../docs/LOCAL_RECOVERY.md#仅续办一个断点)核对唯一目录、原提交凭证、回执、暂停来源和所有旧进程。同机跨 Linux 沙箱时，exited_before_backup 仅能补证该次尝试在备份前退出。未获补证的未知项保持暂停。前提都满足且所有者明确授权时，才可用 `node resume-one` 在前台续办指定断点。普通暂停、无断点或结果未知时保持现状。
 
 该次续办回复丢失时，用 `./pos --read-only outcome --key "$SUBMIT_KEY" --admission-key "$ONE_KEY"` 核对原许可的单号、快照摘要和 admitted_attempt。attempt 和 receipt 属于最近尝试。缺少匹配记录时单查工作单，保留许可未知，不重发续办。
 

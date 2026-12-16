@@ -19,6 +19,18 @@
 
 保留的 index.sqlite3 包含**整个索引**，例如资产正文投影、工作单、请求键、回执、进程和节点历史。catalog.json 是可选的本地项目清单，可能含私有项目名称及路径。原始目录中的其他文件不随快照复制。快照不使用运行中的数据库文件名。其他设备、其他 POS_HOME 和执行后新增的结果不会自动合并。
 
+### 同机换 Linux 沙箱前保留退出证据
+
+若原索引日后可能不可用，且需在同机另一 PID 命名空间[续办一个断点](#仅续办一个断点)，可在原目录完好时用以下命令替代上面的 save。仍要独立保存 PIN 并检查。仅在已有合格断点、节点本来开放、能停止其他写入和派发并确认无人执行时选用。不要为此打开已暂停的节点。
+
+```sh
+./pos --timeout 60 snapshot save "$BACKUP" --record-exits
+```
+
+* 所有读写端先统一升级。原工作单需绑定仿真回执。每次尝试都须有完整起止记录、可核对的 Linux 命令身份，且[原锁](../ecosystem/README.md#跨沙箱核对旧进程)确定已释放、进程核对为已退出。包括已不在观察名单里的尝试。旧命令还在送回复、观测不足或历史缺漏时拒绝附证。普通备份仍按原检查执行。
+* 只在暂存的索引中增加 snapshot.exits，记录当时的策略摘要以及每次尝试起止记录的摘要。不复制锁，不给旧快照补证。恢复时将记录与所校验的 PIN 绑定。PIN、原提交凭证和许可应分别按原授权管理。
+* 这是备份前的历史证据。备份后原目录仍可变化。谁有权继续、是否还有新的进程、是否已在别处执行，须由所有者独立核实。它不能授权执行、证明设备空闲或解除整队暂停。
+
 ## 恢复到独立目录
 
 ```sh
@@ -58,7 +70,8 @@ POS_HOME="$FRESH" ./pos --read-only node status
 
 * node status 中 initial_hold.snapshot 等于独立保留的 PIN，initial_hold.source_paused 为 false，表示备份时节点没有暂停。缺字段或值未知时停止。工作单已绑定原执行回执 input_receipt。当前 task.id 与 submission.id 相同，输入和回执相符，状态 paused，最近一次尝试干净暂停在 1/2。未开始的单、按内容提交的单和结果未知的单不适用。
 * 恢复时使用支持本命令的代码。节点仍处在这次恢复建立的保护暂停。其后没有开放、重新暂停或调整节点设置，目标单也没有被重新暂停。
-* 核对 active、workers 和可选的 recovery_workers。后者列出恢复时发现但不在常规观察名单的旧进程。watched_processes_exited 只描述原观察名单。两张表里有任何 present 为 true 或 null 的记录都不能继续，也不能用 --ack-unobserved 代替。
+* active 为空。核对 workers 和可选的 recovery_workers。后者列出恢复时仍需核对且不在常规观察名单的旧进程。每项 present 须为 false。唯一例外是按[上面的附证方式](#同机换-linux-沙箱前保留退出证据)保存，同机跨视图恢复时该项 present 为 null 且 exited_before_backup 为 true。现存进程、其他未知项、锁文件异常均不能靠历史证明放行。不能用 --ack-unobserved 代替。
+* 历史证明仅供本次初始暂停下的点名续办使用。watched_processes_exited 仍只描述原观察名单的实时结果，可以为 null。blocked_by 仍可能显示名额受限。不要据此改节点策略或删锁。
 
 把刚核对的 ID 赋给 PAUSED_JOB，为这次许可选择新键 ONE_KEY。以下命令在同一事务内只领取点名的一张单，前台复用第一组并核验剩余一组。队列保持关闭。不要另行执行 `control resume` 或 `worker`。
 

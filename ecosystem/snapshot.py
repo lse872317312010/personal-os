@@ -9,7 +9,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from . import attempts, checkpoint, jobs, node, resources, scheduling
+from . import attempts, checkpoint, jobs, node, resources, scheduling, snapshot_exits
 from .core import Error, Registry, decode, digest, directory, encode, require, validate
 
 SCHEMA = "pos.local-snapshot/1"
@@ -149,7 +149,7 @@ def _audit(home, timeout, deadline):
                     requests=db.execute("SELECT count(*) FROM requests").fetchone()[0])
 
 
-def save(home, destination, timeout):
+def save(home, destination, timeout, *, record_exits=False):
     """Use the SQLite backup API, including committed WAL pages, with no source writes."""
     deadline = time.monotonic() + timeout
     _owner(home)
@@ -167,6 +167,12 @@ def save(home, destination, timeout):
             # The snapshot must stand alone even if the source uses WAL.
             require(target.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete",
                     "cannot seal index", 4)
+        if record_exits:
+            copy = Registry(stage, timeout, existing_only=True)
+            with closing(copy.db), copy.db:
+                require(not node._active(copy) and jobs.paused_versions(copy),
+                        "need an idle node with a pinned paused task", 4)
+                snapshot_exits.capture(copy, home, node.policy(copy), lambda: _tick(deadline))
         current = _file(overlay, deadline) if overlay.exists() or overlay.is_symlink() else None
         require(current == original, "project overlay changed during backup", 4)
         counts = _audit(stage, timeout, deadline)
@@ -227,7 +233,9 @@ def restore(folder, pin, destination, timeout):
         with closing(reg.db) as db:
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                source_paused = node.policy(reg)["paused"]
+                source = node.policy(reg)
+                source_paused = source["paused"]
+                binding = snapshot_exits.bind(reg, source, pin)
                 active = [r[0] for r in db.execute(
                     "SELECT id FROM jobs WHERE state IN (?,?,?) ORDER BY id", attempts.ACTIVE)]
                 for job in active:
@@ -235,6 +243,8 @@ def restore(folder, pin, destination, timeout):
                     jobs.finish(reg, jobs.get(reg, job), "unknown",
                                 "snapshot of active work: check the original outcome before rechecking")
                 versions = jobs.paused_versions(reg)
+                if binding:
+                    require(not active and versions, "ineligible exit evidence", 4)
                 unconfirmed = _unconfirmed(reg, deadline) if versions else []
             held = node.control(reg, "pause", "hold-copy-" + pin)["policy"]
             require(held["paused"] and held == node.policy(reg), "restored node is not paused", 4)
@@ -243,7 +253,7 @@ def restore(folder, pin, destination, timeout):
                            dict(sha256=pin, at_ms=jobs.now_ms(), reconciled=active,
                                 source_paused=source_paused,
                                 held_generation=held["generation"], paused_versions=versions,
-                                unconfirmed=unconfirmed))
+                                unconfirmed=unconfirmed, **({"exit_binding": binding} if binding else {})))
         counts = _audit(stage, timeout, deadline)
         require(not any(counts["tasks"].get(state) for state in (*attempts.ACTIVE, "queued")),
                 "active work in restored copy", 4)
@@ -258,5 +268,5 @@ def execute(args):
         return check(args.folder, args.sha256, time.monotonic() + args.timeout)
     require(not args.read_only, "read-only request", 4)
     if args.action == "save":
-        return save(directory(True), args.folder, args.timeout)
+        return save(directory(True), args.folder, args.timeout, record_exits=args.record_exits)
     return restore(args.folder, args.sha256, args.to, args.timeout)
