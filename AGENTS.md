@@ -4,6 +4,8 @@
 
 在新的 Codex 网页工作区，若用户明确要求读取自己的私有 PWM 实验，直接运行 `python3 -B integrations/github/reuse.py --query PWM`。只需 Python 3.10+ 和已有 GitHub 只读访问。无需安装依赖、创建空索引或嵌套启动 Codex。遇到多版本，先用 `--list`，按用户指定的条件选择固定引用；无法区分时保留分歧。按[复核规则](integrations/codex/README.md)报告来源、假设、两组结果及未知项。一般项目查询不触发私有访问。
 
+接手已有工作单，先确认原权威 `POS_HOME`。若只有 submit 的完整成功回复，运行 `./pos --read-only outcome --from-submit < "$TICKET"`。仅有工作单号时用 `./pos --read-only outcome --job "$JOB"`，仅报告当前索引的证据。不要猜提交键或重新提交。凭证只证明已提交，不授予执行权。见[独立接手](integrations/codex/README.md#独立接手工作单)。
+
 ## 交付与合并
 
 项目所有者已授权 Agent 负责自己交付的常规 PR。完成开发、审查和验证后，直接合入 `main` 并核实结果，无需让用户手动点击合并或再次批准常规合并。
