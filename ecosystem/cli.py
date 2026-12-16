@@ -30,14 +30,19 @@ def portable_commands(group):
         ("submit", "Create a new public-sample job for the planned ID"),
         ("status", "Inspect committed progress without claiming"),
         ("step", "Claim and verify exactly one group in the foreground"),
-        ("cancel", "Cancel a queued or paused job"),
+        ("reconcile", "Owner: close a stopped attempt as unknown without rechecking"),
+        ("recheck", "Separately authorized check of one group after reconciliation"),
+        ("cancel", "Cancel a queued, paused or reconciled job"),
     ):
         command = actions.add_parser(action, help=description)
         command.add_argument("job", metavar="ID")
         if action == "status":
             command.add_argument("--contains", help="require a prior submission or checkpoint head in this history")
-        if action in ("step", "cancel"):
+        if action in ("step", "cancel", "reconcile", "recheck"):
             command.add_argument("--expect", required=True, help="full head from reviewed status")
+        if action == "reconcile":
+            command.add_argument("--confirm-stopped", action="store_true", required=True,
+                                 help="owner independently confirmed this executor has stopped")
 
 
 def portable_command(a, open_store):
@@ -57,6 +62,10 @@ def portable_command(a, open_store):
         return portable.submit(open_store(), a.job)
     if a.action == "step":
         return portable.step(open_store(), a.job, a.expect)
+    if a.action == "reconcile":
+        return portable.reconcile(open_store(), a.job, a.expect, confirm_stopped=a.confirm_stopped)
+    if a.action == "recheck":
+        return portable.recheck(open_store(), a.job, a.expect)
     if a.action == "cancel":
         return portable.cancel(open_store(), a.job, a.expect)
     raise Error("unsupported portable operation")
@@ -460,7 +469,8 @@ def respond(operation, *, options=None):
     raw += b"\n"
     try:
         single = (getattr(options, "cmd", None) == "worker" or
-                  getattr(options, "action", None) == "step" or
+                  (getattr(options, "cmd", None) == "portable" and
+                   getattr(options, "action", None) in ("step", "recheck")) or
                   (getattr(options, "cmd", None) == "checkpoint" and
                    getattr(options, "action", None) == "run") or
                   getattr(options, "action", None) == "resume-one")

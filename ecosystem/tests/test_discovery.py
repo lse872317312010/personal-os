@@ -25,6 +25,9 @@ class Discovery(Local):
         historical = discover(catalog, "历史摘要", 10, 0)
         self.assertIn("离线核对历史进度", next(row["acceptance"] for row in historical["capabilities"]
                                         if row["id"] == "pulse.verify"))
+        interrupted = discover(catalog, "断电", 10, 0)
+        self.assertIn("另获授权", next(row["acceptance"] for row in interrupted["capabilities"]
+                                   if row["id"] == "pulse.portable"))
 
     def test_public_catalog_pin_matches_fully_validated_manifests(self):
         # Local constructs a regular Registry without a private overlay. Validate
