@@ -71,6 +71,8 @@ python3 -m pip install -r ecosystem/requirements.txt 'numpy>=1.26,<3'
 
 上例的 assets、status 与 receipts、tasks 一样，未加 `--read-only` 时可初始化本机索引。只想知道是否已有历史时，先用 discover。按引用查询单条记录、查看 attempts、提交核验单或控制已有任务都不会创建索引。缺少索引时核实 POS_HOME 和备份，不能据此认定原任务未执行。参见[空工作区验收](../docs/ACCEPTANCE.md#缺索引时保持历史未知)。
 
+在已有索引上，`./pos --read-only status` 一次读取各类记录数和各状态工作单数。记录数包含其他工作和历史尝试，不能用回执总数代替已完成单数。项目数和能力数来自加载的目录。查本机是否接单、工作进程是否退出，用 `./pos --read-only node status`。查具体结果用[原提交键](#命令断开后查询)。这些查询只覆盖当前 POS_HOME。
+
 默认索引在仓库根的 `.pos/`，已忽略。长期使用可在启动前将 POS_HOME 指向自己管理的本地专用目录。POSIX 要求所有者独占目录，Windows 需本地用户 ACL。单用户边界，不加密，不开放网络服务。不要存入凭据、私信、公司或客户数据，也不要把该目录同步到其他授权域。已有公开目录不依赖私有项目。
 
 ## 从离线材料建立一次可追溯仿真

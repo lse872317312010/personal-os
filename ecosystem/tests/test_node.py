@@ -179,6 +179,28 @@ class NodeWork(Local):
     def submit(self, key):
         return jobs.submit(self.reg, self.ref, key, 1, 60)["id"]
 
+    def test_status_keeps_receipt_counts_and_completed_work_at_the_same_instant(self):
+        job = self.submit("finishing")
+        self.assertEqual(self.reg.db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        reader = Registry(self.home, readonly=True)
+        self.addCleanup(reader.db.close)
+        before = reader.status()
+        original = reader.db.row_factory
+
+        def finish_after_first_row(cursor, row):
+            # WAL allows a different connection to commit during the read.
+            cursor.row_factory = reader.db.row_factory = original
+            self.assertEqual(jobs.work(self.reg, expect=job)["state"], "completed")
+            return original(cursor, row)
+
+        reader.db.row_factory = finish_after_first_row
+        during = reader.status()
+        after = reader.status()
+        self.assertEqual(before["tasks"], {"queued": 1})
+        self.assertEqual(after["tasks"], {"completed": 1})
+        self.assertEqual(after["records"]["receipt"], before["records"]["receipt"] + 1)
+        self.assertEqual(during, before)
+
     @unittest.skipIf(resources.psutil is None, "requires process observation")
     def test_worker_stuck_after_commit_counts_until_pipe_timeout(self):
         first, later = self.submit("blocked"), self.submit("other")
