@@ -53,6 +53,17 @@ class PortableStudy(unittest.TestCase):
             self.assertTrue(result["capabilities"])
             self.assertEqual(result["index"], "missing")
             self.assertIsNone(result["assets"])
+            # The current work can be discovered without inheriting a queue or execution rights.
+            direct = subprocess.run([sys.executable, "-B", "-S", "pos", "--read-only", "intent"],
+                                    env=env, timeout=20, check=True, capture_output=True)
+            intent = json.loads(direct.stdout)["data"]
+            self.assertEqual(result["intent"], intent)
+            self.assertEqual(intent["schema"], "pos.intent/1")
+            self.assertEqual(intent["priority"], "E3")
+            self.assertTrue(intent["goal"].strip())
+            self.assertIs(intent["unattended_research"], False)
+            self.assertEqual(intent["paid_budget"], 0)
+            self.assertIn("按次运行", intent["constraints"])
             self.assertFalse(empty.exists())
 
     def test_a_new_workspace_reports_the_missing_queue_without_registry_packages(self):
