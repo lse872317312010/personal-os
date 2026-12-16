@@ -21,6 +21,8 @@ description: Discover project capabilities, check evidence before research, and 
 
 明确指定[公开合成试验](../../../docs/PORTABLE_PWM.md)时，可在新节点先用 `python3 -E -B -S pos --read-only portable check` 核对样本和可读的状态版本。已有唯一任务目录且获准读取时，用 `python3 -B -S pos --read-only portable --store "$STORE" list` 和 status 查询。只在本次明确授权且版本未变化时按状态处理。claimed 先保留未知，确有独立停机证据且所有者授权方可登记未知。重验缺失组另需授权。不要把该流程用于原节点工作单。
 
+只剩公开试验的[完整状态回复与独立校验值](../../../docs/PORTABLE_PWM.md#只有以前的状态回复)时，用 portable inspect 核对历史。原提交回复的文件摘要对应 --expect-submit，已知历史版本的 head 对应 --contains。不从旧文件推断当前状态或领取。
+
 接手原节点工作单时，先确认原权威索引。保留了 submit 完整成功回复时用 `./pos --read-only outcome --from-submit < "$TICKET"`。丢失回复可用 `./pos --read-only outcome --key 原提交键`。只知道工作单号时用 `./pos --read-only outcome --job "$JOB"`，无法据此识别其他索引。区分提交凭证、当前任务、最近一次尝试和回执。无索引但保留历史摘要及独立校验值时，仅可[离线核对当时进度](../../../ecosystem/README.md#离线核对历史进度)。查询不授予执行权。无索引或证据不符时不可执行，不猜测、不重提。
 
 单张工作单的控制回复丢失时，用 `./pos --read-only task "$JOB" --control-key "$CONTROL_KEY"` 查[原控制与当前状态](../../../ecosystem/README.md#单张工作单的控制回复丢失)。旧记录的历史状态可能无法确定。缺记录或键冲突时先核对原索引，重发可能改变后来者的决定。

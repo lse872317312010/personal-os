@@ -112,18 +112,25 @@ def _worker(value):
 def _parse(job, sample, rows):
     """One submission, at most two attempts per group and an optional cancellation."""
     require(1 <= len(rows) <= 10, "invalid portable history length", 4)
-    state, head, worker, receipt = None, None, None, None
+    raw = rows[0]
+    require(type(raw) is bytes and 0 < len(raw) <= 4096, "bad portable submission length", 4)
+    first = dict(action="submit", task=_task(job), instance=_worker(decode(raw)["instance"]))
+    require(raw == encode(first) + b"\n", "inconsistent portable submission", 4)
+    return _after_submit(job, sample, digest(raw), rows[1:])
+
+
+def _after_submit(job, sample, submitted_head, rows):
+    """Validate the exact suffix. Only the authority can inspect the original instance."""
+    require(len(rows) <= 9, "invalid portable history length", 4)
+    state, head, worker, receipt = "queued", submitted_head, None, None
     cases, workers, receipts = [], [], []
     losses, rechecked = [], set()
-    for slot, raw in enumerate(rows):
+    for raw in rows:
         require(type(raw) is bytes and 0 < len(raw) <= 4096, "bad portable record length", 4)
         record = decode(raw)
         require(type(record) is dict, "invalid portable record", 4)
         group = len(cases) + 1
-        if slot == 0:
-            expected = dict(action="submit", task=_task(job), instance=_worker(record["instance"]))
-            state = "queued"
-        elif state in ("queued", "paused", "unknown"):
+        if state in ("queued", "paused", "unknown"):
             if record.get("action") == "cancel":
                 expected = dict(action="cancel", previous=head)
                 state = "cancelled"
@@ -161,8 +168,8 @@ def _parse(job, sample, rows):
         require(raw == encode(expected) + b"\n", "inconsistent portable history", 4)
         head = digest(raw)
     result = dict(schema=STATUS, id=job, head=head, state=state, task=_task(job),
-                  submitted_head=digest(rows[0]),
-                  revision=len(rows) - 1, persisted=True, progress=dict(completed=len(cases), total=2),
+                  submitted_head=submitted_head,
+                  revision=len(rows), persisted=True, progress=dict(completed=len(cases), total=2),
                   attempts=len(workers), worker=worker, worker_present=None, cases=cases, receipts=receipts,
                   receipt=None if state in ("claimed", "cancelled") else receipt,
                   result_unknown=state in ("claimed", "unknown"),

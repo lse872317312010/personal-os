@@ -31,6 +31,9 @@ class Discovery(Local):
         lean = discover(catalog, "ARM64", 10, 0)
         self.assertIn("portable check", next(row["environment"] for row in lean["capabilities"]
                                              if row["id"] == "pulse.portable"))
+        saved = discover(catalog, "状态回复", 10, 0)
+        self.assertIn("portable inspect", next(row["outputs"] for row in saved["capabilities"]
+                                               if row["id"] == "pulse.portable"))
 
     def test_public_catalog_pin_matches_fully_validated_manifests(self):
         # Local constructs a regular Registry without a private overlay. Validate
