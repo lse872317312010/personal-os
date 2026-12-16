@@ -137,6 +137,28 @@ python3 integrations/quantos_call.py status --key demo-001
 * 未找到回执时，可能还在运行，也可能已写出文件但事务未完成，均显示 unknown。遇到超时、发布冲突或对账失败，保留未知回执，不登记候选。先检查原进程和独立报告，不能用旧文件补发成功或直接换键重跑。索引遗失或回滚后不能保证去重。
 * 前台调用不进入后台 worker 的并发计数。节点暂停阻止新调用，不负责终止已经启动的前台进程。强制结束可能留下临时文件。需要终止时在发起端操作并核实退出。可随时退回原生 CLI，仍可用 register 或 review。
 
+## 换会话后没有调用键
+
+保留了原索引、知道报告原输出位置且获准查看时，先查本机预约。只知道调用号时也可直接用完整的 `qrun-` 编号。知道原键则沿用 `status --key`。下面的状态查询任选一条，不启动 QuantOs，不读取报告内容。
+
+```sh
+python3 integrations/quantos_call.py status --output "$REPORT"
+python3 integrations/quantos_call.py status --call "$CALL"
+```
+
+* REPORT 对应发起时指定的路径。父目录先解析为绝对路径，再按本机路径规则计算摘要。报告移走后仍可以原位置查历史。另一份同名或内容相同的文件不能据此认定属于本次。输出不返回调用键或原路径。
+* 确认 call.version、call.profile、call.id。核对 execution、native_exit、verification、receipt 和 failure。没有提交回执时保持 unknown，即使下方的报告核对成功。执行 completed 且验收 pending 仍只是候选。失败回放也可能留下有效的对账证据。
+* 旧索引若在同一位置有多条预约，按路径查询会拒绝选择。只有手头另有确定的调用号或键时才逐项查。找不到记录时退出 3，不据此推断从未执行。匹配冲突或回执与终态缺一时退出 4。保留原索引核对，不换键重跑。
+
+有报告且获准检查时，取上一步 call.id 的完整值作为 CALL，用同一 REPORT 对照发布前证据。
+
+```sh
+python3 integrations/quantos_call.py inspect --call "$CALL" \
+  --quantos "$QUANTOS" --output "$REPORT"
+```
+
+这两项查询都只覆盖指定索引的读取时点。快照里的预约和状态不能证明此后有无新回执。报告仍须另行保留。无法访问索引时，若有原资产引用，按[文件与引用](#只有报告和原引用)核对内容，不能确认调用归属。
+
 ## 已有报告但没收到结果
 
 先查 `status --key KEY`。若报告仍在当初指定的路径，可以从同一个索引或其可信的本机恢复副本运行以下只读命令。需要 POS 依赖、Git 及原项目固定提交中的演示 CSV，无需回放引擎。

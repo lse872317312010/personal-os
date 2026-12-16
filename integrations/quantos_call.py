@@ -1,5 +1,6 @@
 """Submit a fixed local QuantOs demo or inspect its evidence without running it again."""
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ MODULES = ("__init__", "contracts", "interfaces", "time", "decision/__init__", "
 SOURCE = "19114656e9a287fb82d8a9f82a41216ebad33b1d23ef5ee0344dddc391f5b89f"
 CAP = "quantos.call"
 CHECKED = "quantos.checked"
+CALL_SCHEMA = "pos.quantos-call/1"
 
 
 def prepare(root, stage):
@@ -82,7 +84,7 @@ def execute(stage, raw, profile, destination, *, before_publish):
 
 def request(key, profile, target):
     require(profile in PROFILES, "unknown demo profile")
-    return dict(schema="pos.quantos-call/1", version=REV, profile=profile, target_sha256=target,
+    return dict(schema=CALL_SCHEMA, version=REV, profile=profile, target_sha256=target,
                 id="qrun-" + digest(encode([key, profile, target, REV])))
 
 
@@ -91,36 +93,61 @@ def reserved(reg, key):
     if not row:
         return None
     call = decode(row["response"])
-    require(isinstance(call, dict) and call.get("schema") == "pos.quantos-call/1" and
-            digest(row["response"]) == row["hash"] and
+    require(isinstance(call, dict) and call.get("schema") == CALL_SCHEMA and
+            isinstance(call.get("target_sha256"), str) and re.fullmatch("[0-9a-f]{64}", call["target_sha256"]) and
+            isinstance(call.get("profile"), str) and call["profile"] in PROFILES and
+            row["response"] == encode(call) and digest(row["response"]) == row["hash"] and
             call == request(key, call["profile"], call["target_sha256"]), "different or invalid request", 4)
     return call
 
 
-def target_reserved(reg, call):
-    """Check existing v1 reservations, including launches lost before the receipt."""
-    target = call["target_sha256"]
-    # Responses are canonical JSON bytes. Decode only matches, not all task history.
-    rows = reg.db.execute("SELECT response FROM requests WHERE instr(response, ?)",
-                          (encode(target),))
+def _matching_keys(reg, field, value):
+    """Search canonical v1 reservations, including launches lost before the receipt."""
+    rows = reg.db.execute("SELECT key,response FROM requests WHERE instr(response, ?)", (encode(value),))
     for row in rows:
         other = decode(row["response"])
-        if (isinstance(other, dict) and other.get("schema") == call["schema"]
-                and other.get("target_sha256") == target):
-            return True
-    return False
+        if (isinstance(other, dict) and other.get("schema") == CALL_SCHEMA
+                and other.get(field) == value):
+            key = row["key"]
+            require(isinstance(key, str) and key.strip() and len(key) <= 128, "invalid reservation key", 4)
+            yield key
 
 
-def status(reg, key):
+def target_reserved(reg, call):
+    return any(_matching_keys(reg, "target_sha256", call["target_sha256"]))
+
+
+def _lookup(reg, key, call_id, target):
+    require(sum(x is not None for x in (key, call_id, target)) == 1, "need one call selector")
+    if key is None:
+        if call_id is not None:
+            require(isinstance(call_id, str) and re.fullmatch("qrun-[0-9a-f]{64}", call_id),
+                    "expected a complete QuantOs call ID")
+            keys = _matching_keys(reg, "id", call_id)
+        else:
+            keys = _matching_keys(reg, "target_sha256", target)
+        key = next(keys, None)
+        if key is None and call_id is not None:
+            require(not reg.db.execute("SELECT 1 FROM records WHERE kind IN (?,?,?) AND ref=?",
+                                       (CAP, CHECKED, "receipt", call_id)).fetchone(), "lost reservation", 4)
+        require(key is not None, "unknown call", 3)
+        require(next(keys, None) is None, "ambiguous call reservation", 4)
     call = reserved(reg, key)
     require(call, "unknown call", 3)
+    return call
+
+
+def _status(reg, key, *, call_id=None, target=None):
+    call = _lookup(reg, key, call_id, target)
     rid = call["id"]
-    row = reg.db.execute("SELECT 1 FROM records WHERE kind=? AND ref=?", (CAP, rid)).fetchone()
-    if not row:
+    rows = reg.db.execute("SELECT kind FROM records WHERE kind IN (?,?) AND ref=?",
+                          (CAP, "receipt", rid)).fetchall()
+    if not rows:
         # Still running, or lost before the final transaction. No automatic resubmission.
         return dict(call=call, execution="unknown", verification="unknown", native_exit=None,
                     asset=None, receipt=None, report_sha256=None, check=None,
                     failure="no committed receipt")
+    require(len(rows) == 2, "incomplete call receipt", 4)
     end = reg.get(CAP, rid)
     receipt = reg.get("receipt", rid)
     require(end["id"] == rid and end["receipt_sha256"] == digest(encode(receipt)) and
@@ -133,6 +160,16 @@ def status(reg, key):
                 failure=receipt["failure"])
 
 
+def status(reg, key=None, *, call_id=None, output=None):
+    """A report path selects a reservation only. Never read or adopt the report here."""
+    target = _destination(output)[1] if output is not None else None
+    if reg.db.in_transaction:
+        return _status(reg, key, call_id=call_id, target=target)
+    with reg.db:
+        reg.db.execute("BEGIN")
+        return _status(reg, key, call_id=call_id, target=target)
+
+
 def _evidence(call, code, data, file_sha256):
     return dict(schema="pos.quantos-checked/1", call_sha256=digest(encode(call)),
                 native_exit=code, file_sha256=file_sha256, projection_sha256=digest(encode(data)))
@@ -143,12 +180,12 @@ def _destination(output):
     return path, digest(encode(os.path.normcase(str(path))))
 
 
-def inspect_report(reg, key, root, output):
+def inspect_report(reg, key, root, output, *, call_id=None):
     """Recheck bytes and arithmetic. Never infer publication, adopt a file or repair a receipt."""
     destination, target = _destination(output)
     with reg.db:
         reg.db.execute("BEGIN")
-        previous = status(reg, key)
+        previous = _status(reg, key, call_id=call_id)
         call = previous["call"]
         require(call["target_sha256"] == target, "not the reserved destination", 4)
         require(not previous["receipt"] or previous["asset"], "publication was not confirmed", 4)
@@ -246,16 +283,22 @@ def main():
     for action in (submit, inspect):
         action.add_argument("--quantos", required=True, type=Path)
         action.add_argument("--output", type=Path, required=True)
-    for action in (submit, inspect, sub.add_parser("status")):
-        action.add_argument("--key", required=True)
+    submit.add_argument("--key", required=True)
+    lookup = sub.add_parser("status", help="Check a reservation without opening the report or running the demo")
+    for action in (inspect, lookup):
+        by = action.add_mutually_exclusive_group(required=True)
+        by.add_argument("--key", help="original submission key")
+        by.add_argument("--call", help="full qrun- call ID")
+        if action is lookup:
+            by.add_argument("--output", type=Path, help="original report destination, even if the file is missing")
     args = parser.parse_args()
     read = args.command != "run"
     reg = Registry(directory(read), readonly=read)
     with closing(reg.db):
         if args.command == "status":
-            return status(reg, args.key)
+            return status(reg, args.key, call_id=args.call, output=args.output)
         if args.command == "inspect":
-            return inspect_report(reg, args.key, args.quantos, args.output)
+            return inspect_report(reg, args.key, args.quantos, args.output, call_id=args.call)
         return run(reg, args.key, args.quantos, args.profile, args.output)
 
 
