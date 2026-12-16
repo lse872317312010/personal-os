@@ -58,19 +58,152 @@ class Recovery(Local):
         self.model_args = self._model_args()
         self.job = jobs.submit(self.reg, self.ref, "task-A", 7, 10)["id"]
 
-    def _paused_copy(self, *, owner_paused=False):
+    def _paused_copy(self, *, owner_paused=False, record_exits=False):
         job = jobs.submit(self.reg, self.ref, "part", 9, 20, receipt_id=self.original)["id"]
         first = self.cli("worker", "--max-steps", "1", "--expect", job)
         self.assertEqual(first["state"], "paused")
         if owner_paused:
             node.control(self.reg, "pause", "stay-closed")
         folder = self.home / "held"
-        pin = snapshot.save(self.home, folder, 20)["sha256"]
+        pin = snapshot.save(self.home, folder, 20, record_exits=record_exits)["sha256"]
         home = self.home / "restored"
         snapshot.restore(folder, pin, home, 20)
         copy = Registry(home)
         self.addCleanup(copy.db.close)
         return copy, job, pin
+
+    def _linux_pause(self, key="sealed"):
+        if sys.platform != "linux" or resources.psutil is None:
+            self.skipTest("Linux CLI exit evidence")
+        job = jobs.submit(self.reg, self.ref, key, 9, 20, receipt_id=self.original)["id"]
+        first = self.cli("worker", "--max-steps", "1", "--expect", job)
+        self.assertEqual(first["state"], "paused")
+        return job
+
+    def test_sealed_exits_are_historical_and_only_allow_one_held_attempt(self):
+        earlier = self._linux_pause()
+        job = self._linux_pause("second")
+        raw = (self.home / "registry.db").read_bytes()
+        saved = self.cli("snapshot", "save", self.home / "bundle", "--record-exits")
+        pin = saved["sha256"]
+        self.assertEqual((self.home / "registry.db").read_bytes(), raw)
+        self.assertEqual(saved["counts"]["records"]["snapshot.exits"], 1)
+        self.assertFalse((self.home / "bundle" / "worker.lock").exists())
+        home = self.home / "new"
+        with patch("ecosystem.worker_lifetime.scope", return_value=[1, 1]):
+            snapshot.restore(self.home / "bundle", pin, home, 20)
+            self.assertFalse((home / "worker.lock").exists())
+            copy = Registry(home)
+            self.addCleanup(copy.db.close)
+            status = node.status(copy)
+            self.assertIsNone(status["watched_processes_exited"])
+            self.assertEqual(status["workers"][0]["attempt"], job + ".1")
+            self.assertEqual(status["recovery_workers"][0]["attempt"], earlier + ".1")
+            for worker in status["workers"] + status["recovery_workers"]:
+                self.assertIsNone(worker["present"])
+                self.assertIs(worker["exited_before_backup"], True)
+            with self.assertRaisesRegex(Error, "unobserved"):
+                node.control(copy, "resume", "queue")
+            with patch.object(resources, "process_sample", return_value=dict(present=True)), \
+                    self.assertRaisesRegex(Error, "still running"):
+                jobs.resume_one(copy, job, pin, "single")
+            with patch.object(resources, "psutil", None), self.assertRaisesRegex(Error, "unobserved"):
+                jobs.resume_one(copy, job, pin, "single")
+            with patch("ecosystem.worker_lifetime.scope", return_value=None), \
+                    self.assertRaisesRegex(Error, "unobserved"):
+                jobs.resume_one(copy, job, pin, "single")
+            (home / "worker.lock").touch(mode=0o600)
+            with self.assertRaisesRegex(Error, "unobserved"):
+                jobs.resume_one(copy, job, pin, "single")
+            (home / "worker.lock").rename(home / "unexpected-file")
+            with patch.object(node, "resource_reasons", return_value=["memory_below_reserve"]), \
+                    self.assertRaises(Error):
+                jobs.resume_one(copy, job, pin, "single")
+            self.assertEqual(jobs.get(copy, job)["attempt"], 1)
+            result = jobs.resume_one(copy, job, pin, "single")
+            self.assertEqual(result["task"]["progress"], dict(completed=2, reused=1, total=2))
+            self.assertTrue(jobs.resume_one(copy, job, pin, "single")["replayed"])
+            with self.assertRaises(Error):
+                jobs.resume_one(copy, earlier, pin, "other")
+            self.assertEqual(jobs.get(copy, earlier)["state"], "paused")
+            self.assertEqual(jobs.get(copy, self.job)["state"], "node_held")
+            self.assertTrue(node.policy(copy)["paused"])
+
+    def test_source_requires_both_lock_and_process_evidence_without_changing_default_backups(self):
+        self._linux_pause()
+        folder = self.home / "no"
+        for occupied in (True, None):
+            with patch("ecosystem.worker_lifetime.occupied", return_value=occupied), \
+                    patch.object(resources, "process_sample", return_value=dict(present=False)), \
+                    self.assertRaisesRegex(Error, "not confirmed"):
+                snapshot.save(self.home, folder, 20, record_exits=True)
+        for present in (True, None):
+            with patch.object(resources, "process_sample", return_value=dict(present=present)), \
+                    self.assertRaisesRegex(Error, "not confirmed"):
+                snapshot.save(self.home, folder, 20, record_exits=True)
+        with patch("ecosystem.worker_lifetime.scope", return_value=None), self.assertRaises(Error):
+            snapshot.save(self.home, folder, 20, record_exits=True)
+        (self.home / "worker.lock").rename(self.home / "old")
+        with self.assertRaisesRegex(Error, "not confirmed"):
+            snapshot.save(self.home, folder, 20, record_exits=True)
+        self.assertFalse(folder.exists())
+        self.assertFalse((self.home / "worker.lock").exists())
+        normal = snapshot.save(self.home, folder, 20)
+        self.assertNotIn("snapshot.exits", normal["counts"]["records"])
+
+    def test_missing_unwatched_legacy_attempt_cannot_earn_an_exit_record(self):
+        previous = self._linux_pause()
+        jobs.control(self.reg, previous, "resume", "return")
+        self.cli("worker", "--expect", previous)
+        self._linux_pause("other")
+        self.assertNotIn(previous + ".1", node.policy(self.reg)["watched"])
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM records WHERE ref=? AND kind IN ('work.start','work.end')",
+                                (previous + ".1",))
+        with self.assertRaisesRegex(Error, "incomplete source observations"):
+            snapshot.save(self.home, self.home / "no", 20, record_exits=True)
+
+    @unittest.skipUnless(sys.platform == "linux" and resources.psutil, "Linux CLI exit evidence")
+    def test_exit_proof_does_not_cover_a_changed_worker_or_a_new_hold(self):
+        copy, job, pin = self._paused_copy(record_exits=True)
+        ref = job + ".1"
+        with patch("ecosystem.worker_lifetime.scope", return_value=[1, 1]):
+            hold = copy.get("snapshot.restore", pin)
+            with copy.db:
+                raw = encode(dict(hold, sha256="0" * 64))
+                copy.db.execute("UPDATE records SET body=?,digest=? WHERE kind='snapshot.restore' AND ref=?",
+                                (raw, digest(raw), pin))
+            with self.assertRaisesRegex(Error, "hold identity mismatch"):
+                node.status(copy)
+            with self.assertRaises(Error):
+                jobs.resume_one(copy, job, pin, "changed")
+            with copy.db:
+                raw = encode(hold)
+                copy.db.execute("UPDATE records SET body=?,digest=? WHERE kind='snapshot.restore' AND ref=?",
+                                (raw, digest(raw), pin))
+            before = copy.get("work.start", ref)
+            with copy.db:
+                raw = encode(dict(before, pid=before["pid"] + 1))
+                copy.db.execute("UPDATE records SET body=?,digest=? WHERE kind='work.start' AND ref=?",
+                                (raw, digest(raw), ref))
+            with self.assertRaisesRegex(Error, "differs from exit evidence"):
+                jobs.resume_one(copy, job, pin, "changed")
+            with copy.db:
+                copy.db.execute("UPDATE records SET body=?,digest=? WHERE kind='work.start' AND ref=?",
+                                (encode(before), digest(encode(before)), ref))
+            node.control(copy, "pause", "stop-again")
+            self.assertNotIn("initial_hold", node.status(copy))
+            with self.assertRaises(Error):
+                jobs.resume_one(copy, job, pin, "later")
+            folder, real = self.home / "second", self.home / "second-copy"
+            with self.assertRaises(Error):
+                snapshot.save(copy.home, folder, 20, record_exits=True)
+            second = snapshot.save(copy.home, folder, 20)["sha256"]
+            snapshot.restore(folder, second, real, 20)
+            with closing(Registry(real, readonly=True).db) as db:
+                saved, = db.execute("SELECT body FROM records WHERE kind='snapshot.restore' AND ref=?",
+                                    (second,)).fetchone()
+                self.assertNotIn("exit_binding", json.loads(saved))
 
     @unittest.skipIf(resources.psutil is None, "requires process observation")
     def test_resume_one_never_opens_the_queue_and_replay_does_not_work_again(self):
