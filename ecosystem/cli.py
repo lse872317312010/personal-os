@@ -68,6 +68,8 @@ def parser():
     by = status.add_mutually_exclusive_group(required=True)
     by.add_argument("--grant", help="grant ID")
     by.add_argument("--key", help="original grant key")
+    status.add_argument("--evidence", action="store_true",
+                        help="observe the paused or claimed worker and include only this grant's completed cases")
     for action in ("run", "revoke"):
         operation = commands.add_parser(action)
         operation.add_argument("grant", metavar="GRANT")
@@ -253,7 +255,7 @@ def dispatch(reg, a):
     if cmd == "node" and a.action == "status":
         return node.status(reg, key=a.key, attempt=a.attempt)
     if cmd == "checkpoint" and a.action == "status":
-        return checkpoint.status(reg, a.grant, key=a.key)
+        return checkpoint.status(reg, a.grant, key=a.key, evidence=a.evidence)
     if cmd == "checkpoint" and a.action == "preview":
         return checkpoint.preview(reg, read_submission(sys.stdin.buffer, a.timeout))
     require(not a.read_only, "read-only request", 4)

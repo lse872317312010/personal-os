@@ -12,6 +12,8 @@
 
 **执行中断**时，有原提交键就先[查回工作单](ecosystem/README.md#命令断开后查询)。QuantOs 前台回放单独用 [status 和 inspect](docs/QUANTOS.md#已有报告但没收到结果)核对原报告。若索引损坏，按[本机恢复说明](docs/LOCAL_RECOVERY.md)检查已有快照。结果仍未知时保留现场，避免重复执行。
 
+**原 Codex 已退出，仍有原索引**时，若只记得 PWM 且获准查询本机断点许可，运行 `./pos --read-only checkpoint find --query PWM`。获准核对该次进程和仿真结果时，用 `./pos --read-only checkpoint status --grant "$GRANT" --evidence`。按[独立接手步骤](integrations/codex/README.md#独立接手工作单)区分待办、已领取与核验通过。查到记录不授予执行权。所有读写端先升级，保留原 POS_HOME 和锁文件。
+
 已在使用本机索引，或明确需要初始化一个新索引时，运行以下命令。仅查询已有记录时加 `--read-only`。
 
 ```sh

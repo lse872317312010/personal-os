@@ -223,7 +223,7 @@ def _recorded_control(reg, key, current):
                 same_generation=number == current["generation"], settings_match=matches)
 
 
-def _requested_worker(reg, ref, workers):
+def requested_worker(reg, ref, workers=()):
     """A completed process can leave the watch list before its owner checks it."""
     require(isinstance(ref, str) and fullmatch(r"job-[0-9a-f]{64}\.[1-9][0-9]{0,18}", ref),
             "expected a job attempt ID")
@@ -250,7 +250,7 @@ def status(reg, *, key=None, attempt=None):
         counts = dict(reg.db.execute("SELECT state,count(*) FROM jobs GROUP BY state"))
         watched = current["watched"]
         workers = _observe_workers(reg, sorted(set(watched) | set(active)))
-        requested = _requested_worker(reg, attempt, workers) if attempt is not None else None
+        requested = requested_worker(reg, attempt, workers) if attempt is not None else None
         initial = None
         recovery = []
         if current["paused"]:

@@ -58,6 +58,80 @@ class Checkpoint(Local):
         checked = checkpoint.preview(self.reg, ticket)
         return checkpoint.grant(self.reg, ticket, checked["expected"], key)
 
+    def test_evidence_follows_one_attempt_including_its_worker_and_existing_cases(self):
+        permit = self.issue("permit")["id"]
+        old = node.status(self.reg, attempt=self.job + ".1")["requested_worker"]
+        plain = checkpoint.status(self.reg, permit)
+        for field in ("paused_worker", "claimed_worker", "recorded"):
+            self.assertNotIn(field, plain)
+        index = self.home / "registry.db"
+        before = index.read_bytes()
+        paused = self.cli("--read-only", "checkpoint", "status", "--grant", permit, "--evidence")
+        self.assertEqual(paused, dict(plain, paused_worker=old, claimed_worker=None, recorded=None))
+        self.assertIs(paused["paused_worker"]["present"], False)
+        self.assertEqual(index.read_bytes(), before)
+        self.cli("checkpoint", "run", permit)
+        current = checkpoint.status(self.reg, permit)
+        saved = jobs.outcome(self.reg, "target", recorded_cases=True)
+        worker = node.status(self.reg, attempt=saved["attempt"]["id"])["requested_worker"]
+        before = index.read_bytes()
+        result = self.cli("--read-only", "checkpoint", "status", "--key", "permit", "--evidence")
+        self.assertEqual(result, dict(current, paused_worker=None, claimed_worker=worker,
+                                      recorded=saved["recorded"]))
+        self.assertIs(result["claimed_worker"]["present"], False)
+        self.assertFalse(result["recorded"]["recomputed"])
+        self.assertEqual(result["claimed_worker"]["recorded_pid"], result["claimed_attempt"]["pid"])
+        self.assertEqual(result["claimed_worker"]["attempt"], result["claimed_receipt"]["id"])
+        self.assertEqual(index.read_bytes(), before)
+        with patch.object(Registry, "payload", side_effect=AssertionError), \
+                patch.object(verification, "verify_case", side_effect=AssertionError):
+            self.assertEqual(checkpoint.status(self.reg, permit, evidence=True), result)
+        # A stale in-memory catalog must not authorize the saved numbers.
+        (self.home / "private.json").write_bytes(b"[]")
+        with self.assertRaisesRegex(Error, "source unavailable"):
+            checkpoint.status(self.reg, permit, evidence=True)
+        self.assertEqual(checkpoint.status(self.reg, permit), current)
+
+    def test_evidence_neither_switches_to_a_new_grant_nor_hides_an_unknown_process(self):
+        withdrawn = self.issue("withdrawn")["id"]
+        checkpoint.revoke(self.reg, withdrawn)
+        live = self.issue("live")["id"]
+        with patch.object(resources, "psutil", None):
+            result = checkpoint.status(self.reg, live, evidence=True)
+            self.assertIsNone(result["paused_worker"]["present"])
+        node.control(self.reg, "pause", "stop")
+        with patch.object(node, "requested_worker", side_effect=AssertionError):
+            for grant, state in ((withdrawn, "revoked"), (live, "stale")):
+                result = checkpoint.status(self.reg, grant, evidence=True)
+                self.assertEqual(result["state"], state)
+                for field in ("paused_worker", "claimed_worker", "recorded"):
+                    self.assertIsNone(result[field])
+        self.assertEqual(jobs.outcome(self.reg, "target"), self.before)
+
+    def test_evidence_does_not_mix_a_pause_and_a_concurrent_claim(self):
+        permit = self.issue("permit")["id"]
+        self.reg.db.execute("PRAGMA journal_mode=WAL")
+        reader = Registry(self.home, readonly=True)
+        self.addCleanup(reader.db.close)
+        original = node.requested_worker
+
+        def interleave(reg, ref):
+            self.assertEqual(checkpoint.run(self.reg, permit)["state"], "claimed")
+            return original(reg, ref)
+
+        with patch.object(node, "requested_worker", interleave):
+            paused = checkpoint.status(reader, permit, evidence=True)
+        self.assertEqual(paused["state"], "granted")
+        self.assertEqual(paused["paused_worker"]["attempt"], self.job + ".1")
+        self.assertIsNone(paused["claimed_worker"])
+        self.assertIsNone(paused["recorded"])
+        later = checkpoint.status(reader, permit, evidence=True)
+        self.assertEqual(later["state"], "claimed")
+        self.assertEqual(later["claimed_worker"]["attempt"], self.job + ".2")
+        self.assertIs(later["claimed_worker"]["present"], True)
+        self.assertIsNone(later["paused_worker"])
+        self.assertEqual(len(later["recorded"]["cases"]), 2)
+
     def test_find_pages_all_grants_for_one_job_in_issue_order_without_writes(self):
         # Neither sorting the random IDs nor grouping by job preserves issue order.
         with patch.object(checkpoint.secrets, "token_hex", side_effect=[c * 64 for c in "f1c"]):
@@ -518,6 +592,9 @@ checkpoint.run(Registry(directory()), sys.argv[1])
         self.assertTrue(replay["replayed"])
         self.assertEqual(replay["claimed_attempt"]["state"], "running")
         self.assertIsNone(replay["claimed_receipt"])
+        pending = checkpoint.status(self.reg, permit, evidence=True)
+        self.assertIsNone(pending["recorded"])
+        self.assertIs(pending["claimed_worker"]["present"], False)
         jobs.control(self.reg, self.job, "reconcile", "lost")
         unknown = jobs.outcome(self.reg, "target")
         self.assertEqual(unknown["receipt"]["execution"], "unknown")
@@ -527,4 +604,8 @@ checkpoint.run(Registry(directory()), sys.argv[1])
         self.assertEqual(read["task"]["receipt"], self.job + ".3")
         self.assertEqual(read["claimed_attempt"], unknown["attempt"])
         self.assertEqual(read["claimed_receipt"], unknown["receipt"])
+        evidence = checkpoint.status(self.reg, permit, evidence=True)
+        self.assertEqual(evidence["claimed_worker"]["attempt"], self.job + ".2")
+        self.assertIsNone(evidence["recorded"])
+        self.assertIsNone(evidence["paused_worker"])
         self.assertEqual(checkpoint.run(self.reg, permit), dict(read, replayed=True))

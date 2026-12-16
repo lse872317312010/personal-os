@@ -30,27 +30,27 @@
 
 > 本机保留了唯一权威 POS_HOME。请核对指定许可和绑定的断点，只授权在前台接续这一张一次，报告复用了几步、实际验证结果和进程是否退出。状态无法核实时停止。不要改变其他任务。
 
-先查看许可。核对 grant.job、grant.attempt、input、input_receipt 和对应的 task。granted 表示许可尚有效，能否领取还要现场检查来源、旧进程与资源。若仅获准查询，到这里停止。
+先查看许可。若只获准查基本状态，省略 `--evidence` 并停在查询。获准核对断点、进程和已存结果时，使用以下命令。按顶层 state 判断许可。grant.attempt 是原暂停尝试的序号，paused_worker.attempt 才是完整尝试号。
 
 ```sh
-./pos --read-only checkpoint status --grant "$GRANT"
+./pos --read-only checkpoint status --grant "$GRANT" --evidence
 ```
 
-仅在 granted 且操作范围相符时执行下一条。原任务已暂停，无需先运行 control resume。执行端不会领取队列里的其他单。
+仅在 state 为 granted、paused_worker.present 为 false、grant 的 job、attempt、input、input_receipt 与 1/2 暂停的 task 及授权范围相符时执行下一条。领取还要现场重查全部旧尝试、来源和节点资源。无需先运行 control resume。执行端不会领取队列里的其他单。
 
 ```sh
 ./pos checkpoint run "$GRANT"
 ```
 
-成功、拒绝或失联后均可再次只读查询。撤销或失效后保持原状。claimed 只证明已领取，看 claimed_attempt 的 state、completed、reused 与 claimed_receipt 的 execution、verification、scope。与当前 task 的尝试号一致且核验通过时，可用 JOB 取两组已记录的摘要。
+成功、拒绝或失联后均重复原只读查询，不重发执行命令。即使命令退出 5 且没收到回复，索引内也可能已经有结果。撤销或失效后保持原状。
 
 ```sh
-./pos --read-only checkpoint status --grant "$GRANT"
-./pos --read-only outcome --job "$JOB" --recorded-cases
-./pos --read-only node status --attempt "$ATTEMPT_ID"
+./pos --read-only checkpoint status --grant "$GRANT" --evidence
 ```
 
-报告核验覆盖的仿真点数和真机未知项。若当前工作单已有后续尝试，不能挪用其回执或结果。ATTEMPT_ID 取 claimed_attempt.id 的完整值。核对 requested_worker.attempt、recorded_pid 和 present。缺测、没有对应行或结果未知时保留未知。不自动签新许可或重试。网页切换后如已无权威索引，实验投影不能找回工作单。
+* claimed 只证明已领取。看 claimed_attempt 的 state、completed、reused 与 claimed_receipt 的 execution、verification、scope。核对 claimed_worker.attempt 等于 claimed_attempt.id，recorded_pid 和 present 属于本次。没有回执或进程读数时分别保留未知。
+* 仅按[该次核验的已存摘要](../../ecosystem/README.md#按许可核对进程和已存结果)报告仿真点数、条件、误差与真机未知项。后续重查成功不能替代原许可的未知或失败结果。若来源已不可用，去掉 `--evidence` 查基本状态，不能补发许可、换索引或重试。
+* 网页切换后如已无权威索引，实验投影不能找回工作单。
 
 ## 换到新网页工作区
 
