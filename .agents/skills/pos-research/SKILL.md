@@ -19,7 +19,7 @@ description: Discover project capabilities, check evidence before research, and 
 
 查询已有研究时，先看匹配能力的 acceptance 中是否有公开验收章节。按问题核对原文中的条件、版本、反例和限制。项目名的字面匹配可能无关，例如“空仓”也会命中空仓库。公开说明不能证明本机有工作单、原回执或访问权。
 
-明确指定[公开合成试验](../../../docs/PORTABLE_PWM.md)及唯一任务目录时，用 `python3 -B -S pos --read-only portable --store "$STORE" list` 和 status 查询。未获准不执行。只在本次明确授权且版本未变化时按状态处理。claimed 先保留未知，确有独立停机证据且所有者授权方可登记未知。重验缺失组另需授权。不要把该流程用于原节点工作单。
+明确指定[公开合成试验](../../../docs/PORTABLE_PWM.md)时，可在新节点先用 `python3 -E -B -S pos --read-only portable check` 核对样本和可读的状态版本。已有唯一任务目录且获准读取时，用 `python3 -B -S pos --read-only portable --store "$STORE" list` 和 status 查询。只在本次明确授权且版本未变化时按状态处理。claimed 先保留未知，确有独立停机证据且所有者授权方可登记未知。重验缺失组另需授权。不要把该流程用于原节点工作单。
 
 接手原节点工作单时，先确认原权威索引。保留了 submit 完整成功回复时用 `./pos --read-only outcome --from-submit < "$TICKET"`。丢失回复可用 `./pos --read-only outcome --key 原提交键`。只知道工作单号时用 `./pos --read-only outcome --job "$JOB"`，无法据此识别其他索引。区分提交凭证、当前任务、最近一次尝试和回执。无索引但保留历史摘要及独立校验值时，仅可[离线核对当时进度](../../../ecosystem/README.md#离线核对历史进度)。查询不授予执行权。无索引或证据不符时不可执行，不猜测、不重提。
 

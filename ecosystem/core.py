@@ -3,16 +3,23 @@ import hashlib
 import json
 import math
 import os
-import sqlite3
 import stat
 from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 
+# Some small CPython builds omit the SQLite extension. Portable verification,
+# projection checks and public discovery have no database dependency.
+try:
+    import sqlite3
+except ImportError:
+    sqlite3 = None
+
+DATABASE_ERRORS = (sqlite3.Error,) if sqlite3 is not None else ()
 ROOT = Path(__file__).resolve().parent
 # Canonical public manifests + their schemas. CI validates the exact set against
 # Draft 2020-12 before release. Only read-only discovery may use this result.
-PUBLIC_CATALOG_SHA256 = "2457e099a425c55d94756c1870233c34c33fbb836be980beba8ed94d648130cf"
+PUBLIC_CATALOG_SHA256 = "2a9391a47afe6bdd6e3efbe57cc36faa682e25879441e61cbcc762d0989bc708"
 
 
 class Error(Exception):
@@ -81,6 +88,10 @@ def validate_key(key):
     require(isinstance(key, str) and key.strip() and len(key) <= 128, "invalid key")
 
 
+def require_sqlite():
+    require(sqlite3 is not None, "Python SQLite support required for index and snapshot commands", 5)
+
+
 def directory(readonly=False, *, catalog_only=False):
     path = Path(os.environ.get("POS_HOME", ROOT.parent / ".pos"))
     if readonly and not path.exists() and not path.is_symlink():
@@ -88,6 +99,7 @@ def directory(readonly=False, *, catalog_only=False):
             return path
         raise Error("no index", 3)
     if not readonly:
+        require_sqlite()
         path.mkdir(exist_ok=True, mode=0o700, parents=True)
     require(not path.is_symlink() and path.is_dir(), "invalid local directory", 4)
     if os.name == "posix":
@@ -142,6 +154,7 @@ class Catalog:
 
 class Registry(Catalog):
     def __init__(self, home, timeout=10, readonly=False, *, existing_only=False):
+        require_sqlite()
         path = home / "registry.db"
         if readonly or existing_only:
             try:

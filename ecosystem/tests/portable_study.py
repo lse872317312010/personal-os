@@ -14,6 +14,35 @@ from ecosystem.tests.test_handoff import git
 
 
 class PortableStudy(unittest.TestCase):
+    def test_public_trial_starts_when_cpython_omits_the_sqlite_extension(self):
+        # Keep the CLI process independent of the test runner's loaded modules.
+        entry = ("import runpy,sys;sys.modules['_sqlite3']=None;"
+                 "sys.argv[0]='pos';runpy.run_path('pos',run_name='__main__')")
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root) / "untouched"
+            env = {**os.environ, "POS_HOME": str(home), "PYTHONUTF8": "1"}
+
+            def run(*args, code=0):
+                result = subprocess.run([sys.executable, "-B", "-S", "-c", entry, *args],
+                                        env=env, input=b"", timeout=20, capture_output=True)
+                self.assertEqual(result.returncode, code, result)
+                self.assertFalse(result.stderr)
+                self.assertFalse(home.exists())
+                reply = json.loads(result.stdout)
+                self.assertIs(reply["ok"], code == 0)
+                return reply.get("data", reply)
+
+            info = run("--read-only", "portable", "check")
+            self.assertEqual(info["status_schemas"], ["pos.portable-status/1", "pos.portable-status/2"])
+            self.assertEqual(info["reconcile_schema"], "pos.portable-reconcile/1")
+            self.assertEqual(info["points"], [501, 501])
+            self.assertFalse(info["sqlite_required"])
+            self.assertFalse(info["store_checked"])
+            self.assertFalse(info["recomputed"])
+            self.assertFalse(info["permits_execution"])
+            self.assertIn("SQLite", run("status", code=5)["error"])
+            self.assertIn("SQLite", run("snapshot", "save", home, code=5)["error"])
+
     def test_stalled_input_never_uses_a_partial_study_or_answer(self):
         ref = "pwm.pulse@" + "a" * 64
         with tempfile.TemporaryDirectory() as scratch:

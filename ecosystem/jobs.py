@@ -1,5 +1,4 @@
 """Local single-purpose workers. Never infer completion or automatically retry."""
-import sqlite3
 import time
 from collections import Counter
 from functools import lru_cache
@@ -7,7 +6,7 @@ from re import fullmatch
 from types import SimpleNamespace
 
 from . import attempts, node, scheduling, verification
-from .core import Error, decode, digest, encode, require, validate, validate_key
+from .core import DATABASE_ERRORS, Error, decode, digest, encode, require, validate, validate_key
 from .reuse import origin
 
 
@@ -781,7 +780,7 @@ def _run(reg, row, max_steps, pause_on_pressure):
         state, reason = "completed", None
     except Error as exc:
         state, reason = "failed", str(exc)
-    except (ValueError, KeyError, TypeError, IndexError, OverflowError, OSError, sqlite3.Error):
+    except (ValueError, KeyError, TypeError, IndexError, OverflowError, OSError, *DATABASE_ERRORS):
         state, reason = "failed", "input, verification or time budget failed"
     with reg.db:
         reg.db.execute("BEGIN IMMEDIATE")

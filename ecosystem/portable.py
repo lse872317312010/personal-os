@@ -6,6 +6,7 @@ No Registry, network, Codex, model process or caller-supplied code is involved.
 """
 import re
 import secrets
+import sys
 import time
 
 from . import verification
@@ -16,6 +17,10 @@ SAMPLE_SHA = "19c0806fed7a6c9abafcd5381f1df8c4552c18c7e885eebcfb13b09348789822"
 ASSET = "pwm.pulse@d65310667aeec89f1eecb883097b80db02f3d9eb367b5783a4475f48fd9dcffe"
 ORIGINAL = "sim-66b81991bbcbd5d66335c6c8d32954cc89d8f4775420d29959670e2ae3dbd23b"
 VERSION = "pulse.portable/1"
+TASK = "pos.portable-pwm/1"
+STATUS = "pos.portable-status/1"
+RECOVERED_STATUS = "pos.portable-status/2"
+RECONCILE = "pos.portable-reconcile/1"
 SECONDS = 30
 
 
@@ -25,7 +30,7 @@ def _job(job):
 
 def _task(job):
     _job(job)
-    return dict(schema="pos.portable-pwm/1", id=job, migration="Portable", capability="pulse.portable",
+    return dict(schema=TASK, id=job, migration="Portable", capability="pulse.portable",
                 version=VERSION, input=ASSET, input_receipt=ORIGINAL, fixture_sha256=SAMPLE_SHA,
                 goal="复核公开合成 PWM 样本", acceptance="两组各 501 点逐点解析核对",
                 tolerance_a=verification.TOLERANCE_A, budget=dict(paid=0, seconds=SECONDS), priority=0,
@@ -41,6 +46,17 @@ def _sample():
     raw = SAMPLE.read_bytes().replace(b"\r\n", b"\n")
     require(digest(raw) == SAMPLE_SHA, "public sample changed", 4)
     return decode(raw)
+
+
+def check():
+    """Identify this offline reader and the actual pinned sample before moving any disk."""
+    sample = _sample()
+    return dict(schema="pos.portable-check/1", task_schema=TASK, version=VERSION,
+                status_schemas=[STATUS, RECOVERED_STATUS], reconcile_schema=RECONCILE,
+                input=ASSET, input_receipt=ORIGINAL, fixture_sha256=SAMPLE_SHA,
+                points=[len(case) for case in sample["traces"]],
+                python=".".join(map(str, sys.version_info[:3])), platform=sys.platform,
+                sqlite_required=False, store_checked=False, recomputed=False, permits_execution=False)
 
 
 def _run(sample, index):
@@ -84,7 +100,7 @@ def _lost(job, head, attempt, worker, group):
                    version=VERSION, node=worker, attempt=attempt, execution="unknown",
                    verification="unknown", scope="simulation", artifacts=[], failure=None,
                    result="缺少本次核验回执", unknowns=["本次计算是否完成及结果"])
-    return dict(action="reconcile", schema="pos.portable-reconcile/1", previous=head,
+    return dict(action="reconcile", schema=RECONCILE, previous=head,
                 group=group, stopped_confirmed_by_owner=True, receipt=receipt)
 
 
@@ -144,7 +160,7 @@ def _parse(job, sample, rows):
                 state = "completed" if len(cases) == 2 else "paused"
         require(raw == encode(expected) + b"\n", "inconsistent portable history", 4)
         head = digest(raw)
-    result = dict(schema="pos.portable-status/1", id=job, head=head, state=state, task=_task(job),
+    result = dict(schema=STATUS, id=job, head=head, state=state, task=_task(job),
                   submitted_head=digest(rows[0]),
                   revision=len(rows) - 1, persisted=True, progress=dict(completed=len(cases), total=2),
                   attempts=len(workers), worker=worker, worker_present=None, cases=cases, receipts=receipts,
@@ -152,7 +168,7 @@ def _parse(job, sample, rows):
                   result_unknown=state in ("claimed", "unknown"),
                   scope="simulation", evidence="recorded", origin_authenticated=False)
     if losses:
-        result.update(schema="pos.portable-status/2", lost_attempts=losses,
+        result.update(schema=RECOVERED_STATUS, lost_attempts=losses,
                       recheck_available=state == "unknown" and len(cases) + 1 not in rechecked)
     return result
 
