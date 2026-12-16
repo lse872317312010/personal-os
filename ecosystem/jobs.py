@@ -301,10 +301,14 @@ def past_outcome(reg, task, number):
 
 
 def outcome(reg, key=None, *, job=None, ticket=None, recorded_cases=False,
-            admission_key=None, admission_snapshot=None):
+            admission_key=None, admission_snapshot=None, timeline=False):
     """One read transaction. Never repeat a submission or grant a new lease."""
     require(sum(x is not None for x in (key, job, ticket)) == 1, "need one submission selector")
     require(admission_key is None or admission_snapshot is None, "use only one admission selector")
+    if timeline:
+        require(not recorded_cases and admission_key is None and admission_snapshot is None,
+                "timeline excludes cases and admission details")
+        observed_from = now_ms()
     with reg.db:
         reg.db.execute("BEGIN")
         if key is not None:
@@ -322,6 +326,9 @@ def outcome(reg, key=None, *, job=None, ticket=None, recorded_cases=False,
         latest, receipt = latest_outcome(reg, task)
         answer = dict(schema="pos.outcome/1", submission=saved, task=task, attempt=latest,
                       receipt=receipt)
+        if timeline:
+            from .timeline import project
+            return project(reg, answer, observed_from)
         if admission_snapshot is not None:
             admission_key = _admission_key(reg, task["id"], admission_snapshot)
         if admission_key is not None:
