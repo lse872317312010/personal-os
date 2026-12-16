@@ -27,11 +27,13 @@ description: Discover project capabilities, check evidence before research, and 
 
 原会话结束且许可号遗失时，确认有权查看本机断点后，用 `./pos --read-only checkpoint find --query PWM` 或指定的引用查找。检查 total、more 和同一输入下的各张原仿真回执。不要根据单号、排序、最近一条或仅一张暂停单推断许可。无法区分多个候选时列出区别并停止。
 
-本机已开放的混合队列先用 `./pos --read-only node plan` 检查节点限制和下一张可领的单。只获准执行指定任务时，必须确认 selected 与它相同，使用 `./pos worker --expect "$JOB"`。拒绝后重新核对，不省略 ID 尝试其他单。
+本机已开放的混合队列先用 `./pos --read-only node plan` 检查节点限制和下一张可领的单。只获准执行指定任务时，必须确认 selected 与它相同。仅有单号时用 `./pos worker --expect "$JOB"`。发起宿主退出后有完整提交回复时，先按[接手条件](../../../integrations/codex/README.md#发起宿主关闭后只有提交回复)查回，仅明确获准的从未领取排队单才用 `./pos worker --from-submit < "$TICKET"`。拒绝后重新核对，不尝试其他单或用旧凭证重试。
 
 刚从快照恢复且只获准续办一张单时，不执行整队 `node resume`。按[单次续办条件](../../../docs/LOCAL_RECOVERY.md#仅续办一个断点)核对唯一目录、原提交凭证、回执、暂停来源和所有旧进程。同机跨 Linux 沙箱时，exited_before_backup 仅能补证该次尝试在备份前退出。未获补证的未知项保持暂停。前提都满足且所有者明确授权时，才可用 `node resume-one` 在前台续办指定断点。普通暂停、无断点或结果未知时保持现状。
 
 该次续办回复丢失时，在实际续办的恢复目录用 `./pos --read-only outcome --key "$SUBMIT_KEY" --admission-key "$ONE_KEY"`。仅有单号和快照清单摘要时用 `./pos --read-only outcome --job "$JOB" --admission-snapshot "$PIN"`。核对 admission 的单号和快照摘要以及 admitted_attempt。顶层 attempt 和 receipt 属于最近尝试。缺少匹配记录时单查工作单，保留许可未知，不重发或另起恢复副本。
+
+报告已存 PWM 数值时，recorded.cases 的 frame_s 是归档视频的**取帧时刻（秒）**。每组仿真各从零初态开始、只覆盖一个 period_ms（毫秒）。分开写取帧时刻、周期和占空比。高电平持续时间可由周期乘以占空比算出，注明为推算。不要把录像时间当仿真时长。
 
 若运行期间也须在内存或磁盘低于预留、供电不满足条件时让出资源，在本次 worker 上加 `--pause-on-pressure`，沿用节点现有门槛。核对进程退出与尝试中的 pause_reasons。未获恢复指令时保留暂停。
 

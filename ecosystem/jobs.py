@@ -356,14 +356,21 @@ def recover(reg, key):
     return reg.transaction(key, ["recover/1"], expire)
 
 
-def claim(reg, *, expect=None, one_shot=False, pause_on_pressure=False):
+def claim(reg, *, expect=None, ticket=None, one_shot=False, pause_on_pressure=False):
+    require(expect is None or ticket is None, "use only one worker selector")
     with reg.db:
         reg.db.execute("BEGIN IMMEDIATE")
         job = scheduling.next_job(reg) if node.admitted(reg) else None
         if job is None or not node.admitted(reg):
-            require(expect is None, "expected work is not available on this node", 4)
+            require(expect is None and ticket is None, "expected work is not available on this node", 4)
             return None
         require(expect is None or job == expect, "another job is next: preview again", 4)
+        if ticket is not None:
+            # Only a new submission, never a later requeue after work started.
+            # Check the input and optional execution even when the ID matches.
+            row, _ = submitted_job(reg, job, ticket)
+            require(row["attempt"] == 0 and row["receipt"] is None,
+                    "already attempted: check the recorded outcome", 4)
         return _start(reg, job, one_shot, pause_on_pressure)
 
 
@@ -599,9 +606,9 @@ def _save(reg, row, index, result, yield_after, started):
     return False
 
 
-def work(reg, max_steps=attempts.STEPS, *, expect=None, one_shot=False, pause_on_pressure=False):
+def work(reg, max_steps=attempts.STEPS, *, expect=None, ticket=None, one_shot=False, pause_on_pressure=False):
     require(1 <= max_steps <= attempts.STEPS, "invalid step limit")
-    row = claim(reg, expect=expect, one_shot=one_shot, pause_on_pressure=pause_on_pressure)
+    row = claim(reg, expect=expect, ticket=ticket, one_shot=one_shot, pause_on_pressure=pause_on_pressure)
     if row is None:
         return {"state": "idle"}
     return _run(reg, row, max_steps, pause_on_pressure)

@@ -740,6 +740,65 @@ jobs.resume_one(Registry(directory()), sys.argv[1], sys.argv[2], "once")
         self.assertEqual(result["attempt"]["reused"], 1)
         self.assertEqual(result["recorded"]["cases"], self.reg.payload(self.ref)["check"]["cases"])
 
+    def test_first_claim_by_submit_reply_keeps_the_queue_order_and_identity(self):
+        early = jobs.outcome(self.reg, "task-A")["submission"]
+        exact = jobs.submit(self.reg, self.ref, "only-this", 9, 20, receipt_id=self.original)
+        job = exact["id"]
+        raw = encode(dict(schema="pos.cli/1", ok=True, data=exact))
+        args = ("worker", "--from-submit")
+        missing = self.home / "missing"
+        self.cli(*args, home=missing, stdin=raw, code=3)
+        self.assertFalse(missing.exists())
+        index = self.home / "registry.db"
+        before = index.read_bytes()
+        self.cli("--read-only", *args, stdin=raw, code=4)
+        self.cli(*args, "--expect", job, stdin=raw, code=2)
+        self.cli(*args, stdin=raw[:-1], code=2)
+        for wrong in (early, dict(exact, input="pwm.pulse@" + "a" * 64),
+                      dict(exact, input_receipt="sim-" + "b" * 64),
+                      {k: v for k, v in exact.items() if k != "input_receipt"},
+                      dict(exact, extra="untrusted")):
+            with self.assertRaisesRegex(Error, "differs"):
+                jobs.work(self.reg, ticket=wrong)
+        with self.assertRaises(Error):
+            jobs.work(self.reg, ticket=exact, expect=job)
+        self.assertEqual(index.read_bytes(), before)
+        self.assertFalse((self.home / "worker.lock").exists())
+        result = self.cli(*args, "--pause-on-pressure", "--max-steps", "1", stdin=raw)
+        self.assertEqual(result["id"], job)
+        self.assertEqual(result["state"], "paused")
+        self.assertTrue(jobs.outcome(self.reg, ticket=exact)["attempt"]["pause_on_pressure"])
+        jobs.control(self.reg, job, "resume", "again")
+        self.assertEqual(scheduling.plan(self.reg, 10, 0)["selected"], job)
+        with self.assertRaisesRegex(Error, "already attempted"):
+            jobs.work(self.reg, ticket=exact)
+        self.assertEqual(jobs.get(self.reg, job)["attempt"], 1)
+        self.assertEqual(jobs.get(self.reg, self.job)["attempt"], 0)
+
+    def test_only_one_first_claim_can_use_the_same_submit_reply(self):
+        ticket = jobs.outcome(self.reg, "task-A")["submission"]
+        raw = encode(dict(schema="pos.cli/1", ok=True, data=ticket))
+        node.control(self.reg, "pause", "stop")
+        with self.assertRaisesRegex(Error, "not available"):
+            jobs.work(self.reg, ticket=ticket)
+        node.control(self.reg, "resume", "start")
+        # Explicit file redirection, as on a cold handoff. Each reader starts at byte zero.
+        request = self.home / "ticket.json"
+        request.write_bytes(raw)
+        processes = []
+        for _ in range(3):
+            with request.open("rb") as stream:
+                processes.append(subprocess.Popen([sys.executable, "pos", "worker", "--from-submit"],
+                                                  stdin=stream, stdout=subprocess.PIPE,
+                                                  stderr=subprocess.PIPE, env=self.env))
+        replies = [p.communicate(timeout=40) for p in processes]
+        self.assertEqual(sorted(p.returncode for p in processes), [0, 4, 4], replies)
+        self.assertTrue(all(not stderr for _, stderr in replies))
+        final = jobs.outcome(self.reg, ticket=ticket)
+        self.assertEqual(final["attempt"]["id"], self.job + ".1")
+        self.assertEqual(final["receipt"]["verification"], "passed")
+        self.assertEqual(request.read_bytes(), raw)
+
     def test_lookup_by_id_requires_the_original_unambiguous_binding(self):
         ticket = jobs.outcome(self.reg, "task-A")["submission"]
         self.assertEqual(jobs.outcome(self.reg, ticket=ticket), jobs.outcome(self.reg, "task-A"))

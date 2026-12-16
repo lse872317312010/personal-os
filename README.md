@@ -14,6 +14,8 @@
 
 **原 Codex 已退出，仍有原索引**时，若只记得 PWM 且获准查询本机断点许可，运行 `./pos --read-only checkpoint find --query PWM`。获准核对该次进程和仿真结果时，用 `./pos --read-only checkpoint status --grant "$GRANT" --evidence`。按[独立接手步骤](integrations/codex/README.md#独立接手工作单)区分待办、已领取与核验通过。查到记录不授予执行权。所有读写端先升级，保留原 POS_HOME 和锁文件。
 
+**原宿主关闭后有完整提交回复**，在原权威索引先用 `./pos --read-only outcome --from-submit < "$TICKET"` 查是否已经领取。按[交接步骤](integrations/codex/README.md#发起宿主关闭后只有提交回复)核对尝试、回执和进程。仅获准首次执行的未领取排队单可按完整凭证领取。沙箱内后台进程可能随宿主退出，回执和已提交进度仍可在保留的索引中查回。
+
 已在使用本机索引，或明确需要初始化一个新索引时，运行以下命令。仅查询已有记录时加 `--read-only`。
 
 ```sh

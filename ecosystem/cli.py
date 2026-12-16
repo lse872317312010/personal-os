@@ -31,7 +31,10 @@ def parser():
         sub.add_parser(name)
     run_worker = sub.add_parser("worker")
     run_worker.add_argument("--max-steps", type=int, choices=(1, 2), default=2)
-    run_worker.add_argument("--expect", help="claim only if this ID is still next on this node")
+    target = run_worker.add_mutually_exclusive_group()
+    target.add_argument("--expect", help="claim only if this ID is still next on this node")
+    target.add_argument("--from-submit", action="store_true",
+                        help="first attempt only, if next and matching the full submit reply on stdin")
     run_worker.add_argument("--pause-on-pressure", action="store_true",
                             help="pause this attempt if configured resource reserves no longer hold")
     recover = sub.add_parser("recover", help="Mark expired local attempts unknown without retrying")
@@ -59,7 +62,7 @@ def parser():
     admission.add_argument("--admission-snapshot", metavar="SHA256",
                            help="check that job's resume-one grant by the original snapshot digest")
     outcome.add_argument("--recorded-cases", action="store_true",
-                         help="include the two saved case summaries of a completed verification")
+                         help="include both saved cases (frame_s is video time, period_ms is one simulated cycle)")
     continuation = sub.add_parser("checkpoint", help="One local continuation of a pinned paused check")
     commands = continuation.add_subparsers(dest="action", required=True)
     find = commands.add_parser("find", help="Look up local grants by topic or reference, without execution")
@@ -290,7 +293,8 @@ def dispatch(reg, a):
     if cmd == "control":
         return jobs.control(reg, a.ref, a.action, a.key)
     if cmd == "worker":
-        return jobs.work(reg, a.max_steps, expect=a.expect, one_shot=True,
+        ticket = read_submission(sys.stdin.buffer, a.timeout) if a.from_submit else None
+        return jobs.work(reg, a.max_steps, expect=a.expect, ticket=ticket, one_shot=True,
                          pause_on_pressure=a.pause_on_pressure)
     if cmd == "recover":
         return jobs.recover(reg, a.key)
@@ -306,7 +310,7 @@ def _open_registry(a):
     # Only commands targeting an existing record opt out of normal initialization.
     lookup = a.cmd in ("show", "trace", "payload", "receipt", "verify", "task", "attempts")
     once = a.cmd == "node" and a.action == "resume-one"
-    targeted = a.cmd == "checkpoint" or (a.cmd == "worker" and a.expect is not None)
+    targeted = a.cmd == "checkpoint" or (a.cmd == "worker" and (a.expect is not None or a.from_submit))
     if not lookup and a.cmd not in ("submit", "control") and not once and not targeted:
         return Registry(directory(), a.timeout)
     home = directory(True, catalog_only=True)

@@ -291,11 +291,31 @@ preview 不写库。签发时重查同一断点和控制记录。预览后即使
 
 这里的任务均固定在原本机索引，不能据此选择外部设备、复制资产或迁移任务。
 
+### 凭完整提交回复首次领取
+
+发起会话已退出，保留了原权威索引和完整的 submit 成功输出 TICKET。确认获准读取凭证和本机任务，先按原件查回并预览。若另一执行端仍在等待，应先核实其状态，不重复派发。
+
+```sh
+./pos --read-only outcome --from-submit < "$TICKET"
+./pos --read-only node plan
+```
+
+仅在 submission.persisted 为 true、单号和输入符合本次授权、task.state 为 queued、task.attempt 为 0、attempt 和 receipt 均为 null、selected 正是该单且本机准入通过时，才可按明确授权执行一次。
+
+```sh
+./pos worker --from-submit < "$TICKET"
+./pos --read-only outcome --from-submit < "$TICKET"
+```
+
+* 本机多个索引可以有相同的单号，甚至相同的仿真回执编号。领取的写事务内重查队首、原提交、输入版本和可选的 input_receipt，要求与整份凭证一致。仅匹配单号的 `--expect` 保留原语义。两种参数互斥。
+* 仅首次领取。节点拒绝、另有任务在前、凭证不符、尝试次数非零时拒绝，不改领其他单。可搭配 --max-steps 1 或 --pause-on-pressure。已经尝试过的任务即使重新排队也要另行核对与授权。回复丢失时只查回，不用领取命令探测结果。
+* 读取沿用[完整提交回复的限制](#命令断开后查询)。命令不建立新索引。凭证本身不授予权限，不包含预算和优先级，不能区分完全相同的两份副本。核实权威目录、当前任务规格和执行范围仍是必要步骤。
+
 ### Linux 终端关闭后执行一次
 
 若已有独立于发起宿主的本机终端，可从该终端检查 `./pos --read-only node plan`，仅在已授权且 selected 符合原提交凭证时，直接前台执行一次 `./pos worker --expect "$JOB"`。独立终端和原索引都要保留。见[发起宿主退出后才领取](../docs/ACCEPTANCE.md#发起宿主退出后才领取)。暂停中的单次许可走[断点流程](#原节点的一次断点许可)，不要对同一任务启动两名执行者。
 
-确认已收到 persisted=true 的提交凭证，保留提交键。需要在本机终端断开后继续这一次核验，且工作区允许独立子进程时，先核对节点准入与 selected，使用系统已有的 setsid。JOB 取自提交凭证，必须与计划一致。
+**原生宿主沙箱内启动的 setsid 也可能随宿主退出。** [三组对照和接手续办](../docs/ACCEPTANCE.md#从原生宿主内部启动一次性进程)验证了这一限制。仅在支持独立进程的本机终端使用下面的方式。确认已收到 persisted=true 的提交凭证，保留提交键。先核对节点准入与 selected。JOB 取自提交凭证，必须与计划一致。
 
 ```sh
 ./pos --read-only node plan
@@ -340,6 +360,8 @@ setsid --fork --wait ./pos worker --expect "$JOB" </dev/null >/dev/null 2>&1
 点名续办时丢失回复，用 `./pos --read-only outcome --key "$SUBMIT_KEY" --admission-key "$ONE_KEY"` 查询。另看 admission 是否对应原工作单和快照，admitted_attempt 是否与最近一次尝试相同。不要用后一次成功填补前一次未知。见[点名续办的核对步骤](../docs/LOCAL_RECOVERY.md#点名续办没有收到回复)。
 
 需要汇报已完成核验的分组结果时，在同一命令上加 `--recorded-cases`。来源仍获准且有完整尝试日志时，recorded.cases 给出两组时序、点数、末值与最大误差。recomputed 为 false。此查询核对历史步骤和结束记录，不重新加载原始轨迹。需要重新逐点复核时按[已有实验的只读复用](#已有实验的只读复用)办理。
+
+**录像时间和仿真时长分开报告。** frame_s 指归档视频的取帧时刻，单位为秒。每组只核验一个 PWM 周期，时长为 period_ms 毫秒。两帧对应各自从零初态开始的独立算例。duty_pct 为百分数，高电平持续毫秒数可按 `period_ms × duty_pct / 100` 推算。不得把两帧之间的时间当作模型运行时间。
 
 例如重新排队后，task.state 可以为 queued，而最近的 attempt.state 和 receipt.execution 仍是 unknown。先看这三项分别描述哪次工作。已完成时核对任务 ID、回执和输入版本。此查询只核对已存记录，没有重跑数值验证。查不到时先核实索引、备份时间和提交键。副本缺少记录无法证明原目录没有执行。检测到记录冲突时保留原件再核对。
 
