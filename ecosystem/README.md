@@ -396,7 +396,7 @@ seconds 限制每次核验预算。保存步骤和签发成功回执时，在写
 
 `./pos snapshot save DIR` 在新目录保存本机完整索引和可选项目清单，单独保留返回的 sha256。按[同机恢复说明](../docs/LOCAL_RECOVERY.md)执行 snapshot check 与 snapshot restore，核对后才能显式接单。快照包括私有元数据和请求记录，未加密。不得放进实验副本库。恢复副本不能自动阻止原设备继续工作。
 
-若只获准[续办一个断点](../docs/LOCAL_RECOVERY.md#仅续办一个断点)，先核实新恢复目录、原提交键和执行回执。仅在本版恢复产生的初始保护暂停下，所有者才可点名一次 `node resume-one`。不执行整队 `node resume`。普通 `worker --expect` 不能解除暂停。
+若只获准[续办一个断点](../docs/LOCAL_RECOVERY.md#仅续办一个断点)或[首次领取原排队单](../docs/LOCAL_RECOVERY.md#仅首次领取原排队单)，先核实唯一恢复目录、提交凭证和原仿真回执。仅在本版恢复产生的初始保护暂停下，所有者才可点名一次 `node resume-one`。两种用途共用一次许可。不执行整队 `node resume`。普通 `worker --expect` 不能解除暂停。
 
 同机换 Linux 沙箱恢复时，原目录中的锁不会进入备份。若需要这种单次续办，且能停止其他写入和派发，可事先按[保留退出证据](../docs/LOCAL_RECOVERY.md#同机换-linux-沙箱前保留退出证据)选用 `snapshot save DIR --record-exits`。只补充备份前的已退出记录，不能沿用未领取的原许可。普通备份不采集这项证据。
 

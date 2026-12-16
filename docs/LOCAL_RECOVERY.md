@@ -21,7 +21,7 @@
 
 ### 同机换 Linux 沙箱前保留退出证据
 
-若原索引日后可能不可用，且需在同机另一 PID 命名空间[续办一个断点](#仅续办一个断点)，可在原目录完好时用以下命令替代上面的 save。仍要独立保存 PIN 并检查。仅在已有合格断点、节点本来开放、能停止其他写入和派发并确认无人执行时选用。不要为此打开已暂停的节点。
+若原索引日后可能不可用，且需在同机另一 PID 命名空间[续办一个断点](#仅续办一个断点)或[首次领取原排队单](#仅首次领取原排队单)，可在原目录完好时用以下命令替代上面的 save。仍要独立保存 PIN 并检查。仅在已有合格断点或绑定仿真回执的未领取队首、节点本来开放、能停止其他写入和派发并确认无人执行时选用。没有任何历史尝试时用普通 save 即可，此时没有可附证的历史进程。不要为此打开已暂停的节点。
 
 ```sh
 ./pos --timeout 60 snapshot save "$BACKUP" --record-exits
@@ -55,7 +55,35 @@ POS_HOME="$FRESH" ./pos --read-only attempts "$JOB"
 
 Linux 的 worker.lock 属于原目录，不进入快照。若换到不同 PID 命名空间恢复，副本可能无法确认原进程退出，旧版本缺少观测证据也会保持未知。不要复制锁文件或手改历史。仅获单次续办权限时，不能凭原沙箱消失、进程号查不到或快照完整就解除保护。见[跨沙箱核对](../ecosystem/README.md#跨沙箱核对旧进程)。
 
-下面两种操作的授权范围不同。根据实际授权选择一项。只想查旧结果时，两项都不用做。原提交键不在手边时，下文查询中的 `outcome --key "$SUBMIT_KEY"` 可以改为 `outcome --from-submit` 并在命令末尾加 `< "$TICKET"`，使用单独保存的[完整提交回复](../ecosystem/README.md#命令断开后查询)。凭证不能替代快照摘要、独立的目录确认或执行许可。
+根据实际授权选择点名或整队恢复。只想查旧结果时，不执行任何领取命令。原提交键不在手边时，下文查询中的 `outcome --key "$SUBMIT_KEY"` 可以改为 `outcome --from-submit` 并在命令末尾加 `< "$TICKET"`，使用单独保存的[完整提交回复](../ecosystem/README.md#命令断开后查询)。凭证不能替代快照摘要、独立的目录确认或执行许可。
+
+### 仅首次领取原排队单
+
+适用于已获准首次执行指定核验，原提交成功后、尚未领取时保存的可信同机快照。TICKET 是该次提交的完整成功输出，PIN 是另行保管的快照清单 SHA-256。确认原目录已停用、备份后没有发生过领取、写入或其他接管，FRESH 是唯一获准执行的恢复目录。无法确认时只查询。
+
+```sh
+POS_HOME="$FRESH" ./pos --read-only outcome --from-submit < "$TICKET"
+POS_HOME="$FRESH" ./pos --read-only node status
+```
+
+* 核对提交凭证、输入及 input_receipt。task.state 须为 node_held，task.attempt 为 0，attempt 与 receipt 为空。initial_hold.snapshot 等于独立留存的 PIN，source_paused 为 false，initial_hold.first_job 等于凭证中的完整单号。
+* first_job 只记录恢复时按快照队列和可用来源选出的第一张合格单。快照里有活动尝试、原节点已暂停、起止记录缺失、队首未绑定原回执或曾经执行过时，不提供这条路径。普通暂停或旧版已恢复的目录不能事后补证。
+* active 为空。核对 workers 和可选的 recovery_workers。每项 present 须为 false，或满足[同机退出附证](#同机换-linux-沙箱前保留退出证据)条件且 present 为 null、exited_before_backup 为 true。两种点名方式都拒绝缺失历史的接管。所有读写端先升级到支持所选方式的版本。
+* 初始保护暂停及目标单必须没有被改动。领取时重新按优先级、同级入队顺序和当前资格核对所有挂起单。后来到达的高优先级合格单会挡住原单，本次不改领其他单。普通 node plan 在保护暂停下仍显示 selected 为空。
+
+只有获得本次点名授权、以上条件全部满足时，选择新键 ONE_KEY 并执行一次。不附加单号。此操作和下面的断点续办**共用同一个快照的一次许可**。不释放节点暂停。
+
+```sh
+POS_HOME="$FRESH" ./pos node resume-one --from-submit --from-snapshot "$PIN" --key "$ONE_KEY" < "$TICKET"
+```
+
+领取后或没收到回复时，回到同一恢复目录查证，**不要重发**。
+
+```sh
+POS_HOME="$FRESH" ./pos --read-only outcome --from-submit --admission-snapshot "$PIN" < "$TICKET"
+```
+
+核对 admission.attempt 为 1，admitted_attempt.id 对应原单第 1 次尝试。完成时须有匹配的通过回执，复用步数为 0。若要查两组结果，在同一查询加 `--recorded-cases`。用 `node status --attempt "$ATTEMPT_ID"` 核对该尝试进程已退出、整队仍暂停。中断、未知或查不到许可时按[丢回复核对](#点名续办没有收到回复)处理。不要改用整队恢复或另起副本。
 
 ### 仅续办一个断点
 

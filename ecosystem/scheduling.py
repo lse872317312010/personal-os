@@ -54,7 +54,7 @@ def require_checkpoint_input(reg, row):
     require_pin(reg, spec, asset=asset)
 
 
-def _candidates(reg):
+def _candidates(reg, *, include_held=False):
     """Screen unavailable sources cheaply, then check every potentially eligible task."""
     rows = reg.db.execute("""SELECT id,state,spec,checkpoint FROM jobs
         WHERE state IN ('queued','node_held')
@@ -68,7 +68,7 @@ def _candidates(reg):
 
     def reason(row, spec):
         nonlocal submissions
-        if row["state"] == "node_held":
+        if row["state"] == "node_held" and not include_held:
             return "node_held"
         if not available:
             return "capability_unavailable"
@@ -122,9 +122,10 @@ def _candidates(reg):
         yield item
 
 
-def next_job(reg):
+def next_job(reg, *, include_held=False):
     """Called by the worker under the write lock, independent of previous previews."""
-    return next((item["id"] for item in _candidates(reg) if not item["reason"]), None)
+    candidates = _candidates(reg, include_held=include_held)
+    return next((item["id"] for item in candidates if not item["reason"]), None)
 
 
 def plan(reg, limit, offset):

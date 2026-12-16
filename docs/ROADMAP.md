@@ -22,5 +22,5 @@
 | 保留本机索引和提交回复 | 先[查本单](../ecosystem/README.md#命令断开后查询)。[沙箱随宿主关闭](ACCEPTANCE.md#从原生宿主内部启动一次性进程)后，未领取时可按授权[首次领取](../ecosystem/README.md#凭完整提交回复首次领取)。[已经领取](ACCEPTANCE.md#已经领取后关闭宿主)则先核对进程与结果。另可用合成输入[复验双宿主接手](../integrations/codex/README.md#复验两个原生宿主的接手) |
 | 执行进程与发起端相互独立 | 已实测[原生宿主退出后才领取](ACCEPTANCE.md#发起宿主退出后才领取)、[终端断开](ACCEPTANCE.md#真实-linux-终端断开)、[发起任务结束后的领取](ACCEPTANCE.md#发起任务结束后谁来领取)和[按键继续](ACCEPTANCE.md#提交任务结束后按键继续) |
 | 有暂停断点与许可 | 可[只凭主题找回许可](ACCEPTANCE.md#没有许可号如何接手)、[跨沙箱核对旧进程](ACCEPTANCE.md#跨沙箱看不到旧进程)、[凭许可续办](ACCEPTANCE.md#发起者退出后凭许可续办)、[失联后按许可核对](ACCEPTANCE.md#接手时没收到执行回复) |
-| 只剩同机可信备份 | [本机恢复](LOCAL_RECOVERY.md)后按授权[点名一次](ACCEPTANCE.md#只允许一张单继续)。另测[跨沙箱恢复](ACCEPTANCE.md#原目录不可用后跨沙箱续办)与[丢键后按快照核对](ACCEPTANCE.md#没有续办键时区分结果与许可) |
+| 只剩同机可信备份 | [本机恢复](LOCAL_RECOVERY.md)后按授权[首次领取原队首](ACCEPTANCE.md#只有备份和提交回复时首次领取)或[点名续办一个断点](ACCEPTANCE.md#只允许一张单继续)。另测[跨沙箱恢复](ACCEPTANCE.md#原目录不可用后跨沙箱续办)与[丢键后按快照核对](ACCEPTANCE.md#没有续办键时区分结果与许可) |
 | 环境变化与成本 | 实测[三次独立启动原生宿主](ACCEPTANCE.md#三次独立启动原生宿主)、[更换 Python](ACCEPTANCE.md#同一节点更换-python-环境)与[跨日恢复](ACCEPTANCE.md#保留工作区后的跨日恢复)。按[成本对照](ACCEPTANCE.md#直接复核与持久交接的成本)只在需要持久交接时排队，短查询直接复核 |

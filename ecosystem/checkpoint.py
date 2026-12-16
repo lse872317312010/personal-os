@@ -24,11 +24,9 @@ def _proof(key, data):
 def _version(reg, row, policy):
     # A resume followed by a pause can reuse an attempt number. Bind both
     # actions, so losing the last pause alone cannot undo invalidation.
-    toggles = [digest(encode([action, row["id"]])) for action in ("resume", "pause")]
-    changes = reg.db.execute("SELECT key,hash FROM requests WHERE hash IN (?,?) ORDER BY key", toggles)
     control = policy.get("last_control_generation", policy["generation"])
     return digest(encode([attempts.key(row), attempts.snapshot(row),
-                          reg.get("work.end", attempts.key(row)), control, [tuple(r) for r in changes]]))
+                          reg.get("work.end", attempts.key(row)), control, jobs.pause_history(reg, row["id"])]))
 
 
 def _load(reg, grant_id=None, *, key=None):

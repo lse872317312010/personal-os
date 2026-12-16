@@ -261,6 +261,8 @@ def status(reg, *, key=None, attempt=None):
                 if hold.get("held_generation") == current["generation"]:
                     require(hold.get("sha256") == latest["ref"], "snapshot hold identity mismatch", 4)
                     initial = dict(snapshot=latest["ref"], source_paused=hold.get("source_paused"))
+                    if "first_job" in hold:
+                        initial["first_job"] = hold["first_job"]
                     recovery = _observe_workers(reg, hold["unconfirmed"])
                     snapshot_exits.annotate(reg, hold, [*workers, *recovery])
     reasons = blocked(reg, current, active, sample, workers)
@@ -297,6 +299,7 @@ def require_resume(reg, current, *, ack_unobserved=False, recovery=None):
     require(not any(w["present"] is True for w in checked),
             "a watched process is still running", 4)
     if recovery:
+        require(snapshot_exits.complete_history(reg), "incomplete worker history for single recovery", 4)
         snapshot_exits.annotate(reg, recovery, checked)
     require(ack_unobserved or all(w["present"] is False or
                                   (recovery is not None and w.get("exited_before_backup") is True)
