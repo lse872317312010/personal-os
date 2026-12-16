@@ -142,10 +142,18 @@ class Catalog:
 
 class Registry(Catalog):
     def __init__(self, home, timeout=10, readonly=False, *, existing_only=False):
+        path = home / "registry.db"
+        if readonly or existing_only:
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                # Check the pinned public catalog even on a stock interpreter.
+                # Never open a DB which appeared while checking a missing one.
+                super().__init__(home, lookup_only=True)
+                raise Error("no index", 3) from None
         super().__init__(home)
         self.timeout = timeout
         self.readonly = readonly
-        path = home / "registry.db"
         require(not path.is_symlink(), "unsafe index", 4)
         if readonly or existing_only:
             if not path.is_file():
