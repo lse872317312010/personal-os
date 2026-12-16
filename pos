@@ -2,4 +2,7 @@
 from ecosystem.cli import main
 
 if __name__ == "__main__":
+    from ecosystem import worker_lifetime
+
+    worker_lifetime.enter_cli()
     raise SystemExit(main())

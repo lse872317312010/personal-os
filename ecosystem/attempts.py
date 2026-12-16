@@ -1,6 +1,7 @@
 """Local attempt journal in the existing immutable records table."""
 import os
 
+from . import worker_lifetime
 from .core import Error, digest, encode, require
 from .resources import process_birth
 
@@ -76,7 +77,8 @@ def start_attempt(reg, row, now, *, pause_on_pressure=False, grant_id=None):
     record = dict(schema="pos.attempt/1", id=key(row), snapshot=stamp, verifier=VERSION,
                   pid=os.getpid(), process_birth=process_birth(), started_ms=now,
                   restored=restored, checkpoint_valid=valid,
-                  deadline_ms=now + row["spec"]["budget"]["seconds"] * 1000)
+                  deadline_ms=now + row["spec"]["budget"]["seconds"] * 1000,
+                  **worker_lifetime.record(reg.home))
     if pause_on_pressure:
         record["pause_on_pressure"] = True
     if grant_id is not None:

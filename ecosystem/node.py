@@ -109,7 +109,7 @@ def _observe_workers(reg, ids):
     for ref in ids:
         start = attempts.optional(reg, "work.start", ref)
         workers.append(dict(attempt=ref, recorded_pid=start["pid"] if start else None,
-                            **resources.process_sample(start)))
+                            **resources.process_sample(start, home=reg.home)))
     return workers
 
 
@@ -144,7 +144,8 @@ def require_prior_exit(reg, job, number):
     for epoch in range(number, 0, -1):
         ref = f"{job}.{epoch}"
         start = attempts.optional(reg, "work.start", ref)
-        require(start and start["id"] == ref and resources.process_sample(start)["present"] is False,
+        require(start and start["id"] == ref
+                and resources.process_sample(start, home=reg.home)["present"] is False,
                 "previous worker exit unconfirmed", 4)
 
 
@@ -235,7 +236,7 @@ def _requested_worker(reg, ref, workers):
     for worker in workers:
         if worker["attempt"] == ref:
             return worker
-    return dict(attempt=ref, recorded_pid=start["pid"], **resources.process_sample(start))
+    return dict(attempt=ref, recorded_pid=start["pid"], **resources.process_sample(start, home=reg.home))
 
 
 def status(reg, *, key=None, attempt=None):

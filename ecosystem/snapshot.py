@@ -211,7 +211,7 @@ def _unconfirmed(reg, deadline):
     watched = set(node.policy(reg)["watched"])
     for ref, start in reg.records("work.start", ""):
         _tick(deadline)
-        if ref not in watched and resources.process_sample(start)["present"] is not False:
+        if ref not in watched and resources.process_sample(start, home=reg.home)["present"] is not False:
             waiting.append(ref)
     return waiting
 
