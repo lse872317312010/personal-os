@@ -19,6 +19,8 @@ python3 -B -S -m unittest -v ecosystem.tests.portable_study
 
 ## 独立接手工作单
 
+优先查清任务类型和哪台机器保留了原记录。计划新建公开合成试验且原工作区可能消失时，按[固定执行端接单](../../docs/PORTABLE_PWM.md#固定执行端接单)使用独立节点。只交接单号和独立核实的计划摘要即可核对完整计划。正式提交、核验某一组与传送回执各自遵守当次获准范围。网页里的持续执行或临时进程不能保证执行端独立。
+
 若所有者指定的是独立任务目录中的公开 PWM 接续试验，按[专用步骤](../../docs/PORTABLE_PWM.md#只负责接手)查询。接手端也可用[核对过的离线包](../../docs/PORTABLE_PWM.md#精简节点离线交接)先检查样本和状态版本，无需 Git、SQLite 或原生宿主。只有该试验使用 `pwm-…` 单号与 portable 命令。失联先查原版本。已写入回执就核对已有结果。只有确实丢失回执且旧执行端已停止时，才可按[本次授权](../../docs/PORTABLE_PWM.md#已领取后失联)单独登记未知。以下原节点规则仍适用于所有 `job-…` 工作单。
 
 只有 `pwm-…` 单的[已保存状态回复和独立文件校验值](../../docs/PORTABLE_PWM.md#只有以前的状态回复)时，用 `python3 -E -B -S pos --read-only portable inspect "$SHA256" < "$SAVED"`。若另有原提交回复的文件摘要或历史 head，加上 --expect-submit 或 --contains 核对。只报告 observed，不能根据文件领取、登记失联或重验。

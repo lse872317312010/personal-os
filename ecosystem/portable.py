@@ -37,9 +37,14 @@ def _task(job):
                 environment="python3.10+", permissions="public-fixture-only", preemption="between-steps")
 
 
+def proposal(job):
+    """The complete pre-submission data is reproducible from the ID and this version."""
+    return dict(task=_task(job), persisted=False)
+
+
 def plan():
     """The prospective ID is public. Keep it before submitting to handle lost replies."""
-    return dict(task=_task("pwm-" + secrets.token_hex(16)), persisted=False)
+    return proposal("pwm-" + secrets.token_hex(16))
 
 
 def _sample():
@@ -244,20 +249,22 @@ def reconcile(store, job, expected, *, confirm_stopped=False):
     return _publish(store, job, sample, rows, event)
 
 
-def step(store, job, expected):
-    return _execute(store, job, expected, again=False)
+def step(store, job, expected, *, group=None):
+    return _execute(store, job, expected, again=False, requested=group)
 
 
-def recheck(store, job, expected):
-    return _execute(store, job, expected, again=True)
+def recheck(store, job, expected, *, group=None):
+    return _execute(store, job, expected, again=True, requested=group)
 
 
-def _execute(store, job, expected, *, again):
+def _execute(store, job, expected, *, again, requested):
     states = ("unknown",) if again else ("queued", "paused")
     sample, rows, current = _ready(store, job, expected, states)
     require(not again or current["recheck_available"], "group already rechecked", 4)
     attempt = current["attempts"] + 1
     group = len(current["cases"]) + 1
+    require(requested is None or (type(requested) is int and requested == group),
+            "reviewed group is not the next group", 4)
     worker = secrets.token_hex(16)
     event = dict(action="recheck" if again else "claim", previous=expected, attempt=attempt, worker=worker)
     claim = _publish(store, job, sample, rows, event)

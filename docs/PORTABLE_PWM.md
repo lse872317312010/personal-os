@@ -14,6 +14,55 @@ python3 -E -B -S pos --read-only portable check
 
 确认返回 pos.portable-check/1、points 为 [501, 501]、status_schemas 包含 pos.portable-status/1 和 pos.portable-status/2，reconcile_schema 为 pos.portable-reconcile/1。核对固定样本的 fixture_sha256、input 和 input_receipt。命令读取随代码分发的合成样本并校验其摘要，不重算、不预留单号，不检查存储的真实性、可写性或剩余空间。store_checked、recomputed、permits_execution 均为 false。若缺少此命令、样本错误或不支持现有记录版本，保留原盘，先换用受信任的兼容版本。不能从 `pos --version` 或生成计划推断支持失联记录。
 
+## 固定执行端接单
+
+当工作区可能随 Codex 消失时，可以把唯一任务目录留在另一台获准使用、能独立执行的节点。下面的命令分两端执行。两端都用上述预检核对样本与记录版本。还须确认支持 --expect-plan 和 --group。各用自己的可信代码目录，任务盘始终只接在执行端。没有远程调用、自动同步或定时重领。详见[固定端接单验证](ACCEPTANCE.md#隔离两端的单号与计划核对)。
+
+```sh
+python3 -E -B -S pos portable submit --help
+python3 -E -B -S pos portable step --help
+python3 -E -B -S pos portable recheck --help
+```
+
+**发起端。** 选择本人私有目录下未使用的文件名 PLAN。只生成一次计划，记录输出文件摘要 PLAN_SHA。
+
+```sh
+(
+  set -euC
+  umask 077
+  python3 -E -B -S pos --read-only portable plan > "$PLAN"
+  sha256sum "$PLAN"
+  cat "$PLAN"
+)
+```
+
+核对成功、persisted=false、task.id、输入、原回执、预算及核验范围。留存 task.id 为 JOB，PLAN_SHA 是完整输出文件（含末尾换行）的 SHA-256。两端已有同一计划的其余固定字段，只需向获准的执行端提供单号和独立核实的计划摘要。传递方式与提交和单步核验的许可需由所有者确定。计划不占用单号，不授予权限。
+
+没有 sha256sum 时，将上例的摘要命令替换为下面一行。计算其他已保存回复的摘要时将 PLAN 换成对应的文件路径。不要将 JSON 放入会去掉末尾换行的 shell 变量再计算。
+
+```sh
+python3 -I -B -S -c 'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$PLAN"
+```
+
+**执行端。** 仅在获准新建这张单时执行一次。STORE 按[新建要求](#仅新建合成试验)设置。命令从本地固定任务和 JOB 还原规范计划，在打开任务目录前比对 PLAN_SHA。它不读标准输入。版本或内容不一致时停止，不能去掉检查改用按单号提交。
+
+```sh
+python3 -E -B -S pos portable --store "$STORE" submit "$JOB" --expect-plan "$PLAN_SHA"
+```
+
+核对提交回复的单号、任务、persisted=true、state=queued 和 submitted_head。发起端须收到持久化成功证据才能认定交接完成。若回复丢失，先用 JOB 按下节在原目录只读查回。执行端拥有独立的进程生命周期，才有条件在发起端退出后继续。仅提交不会启动任何计算。
+
+**限定一组。** 每次先按[接手规则](#只负责接手)从原盘查回该单，核对状态、先前版本及本次授权。这里以只获准第一组为例。查到 queued 和 0/2 后，EXPECTED 取刚查到的 head。
+
+```sh
+python3 -E -B -S pos portable --store "$STORE" step "$JOB" --expect "$EXPECTED" --group 1
+python3 -E -B -S pos --read-only portable --store "$STORE" status "$JOB" --contains "$EXPECTED"
+```
+
+第一组通过后停在 paused、1/2。到此停止。只有另获授权，才可重新只读查回最新 head，核对原有第一组并用 --group 2 单独核验第二组。组号按样本顺序取 1 或 2，与尝试次数无关。--group 也适用于获准的 recheck。不符合当前组或版本时不会领取。没有许可就只查。
+
+**回复断开。** submit、step、reconcile、recheck、cancel 向管道写回复受全局 --timeout 限制，默认 10 秒。断管或堵塞时可退出 5，操作可能已经提交。不要据此推断失败、修改超时后重发或再建一张单。回到原盘查证。此时限不涵盖磁盘访问、普通文件写入、外部传输或进程存活。
+
 ## 只有以前的状态回复
 
 任务盘暂时不可用时，若已获准读取完整的 CLI 成功回复及独立保留的文件 SHA-256，可以离线说明当时记录了什么。只接受此公开试验的 pos.portable-status/1 或 /2，保留外层 pos.cli/1、原始字节和结尾换行。提交、查询或操作后返回上述格式的回复都可核对。不接受截图、重新排版的 JSON、单张回执、历史摘要或计划。
@@ -55,15 +104,28 @@ python3 -E -B -S pos --read-only portable inspect "$SHA256" --expect-submit "$SU
 3. 重新查状态核对回执。命令失联、返回错误或响应不完整时也先只查，不能凭未收到回复重发。若已领取但无结果，报告未知。未经[独立核对和单独授权](#已领取后失联)，不要处置未结领取。禁止覆盖记录或复制目录重跑。
 
 ```sh
-python3 -B -S pos --read-only portable --store "$STORE" list
-python3 -B -S pos --read-only portable --store "$STORE" status "$JOB"
+python3 -E -B -S pos --read-only portable --store "$STORE" list
+python3 -E -B -S pos --read-only portable --store "$STORE" status "$JOB"
 ```
 
 以下两条是获准继续**一步**时的执行和只读复核。
 
 ```sh
-python3 -B -S pos portable --store "$STORE" step "$JOB" --expect "$EXPECTED"
-python3 -B -S pos --read-only portable --store "$STORE" status "$JOB" --contains "$EXPECTED"
+python3 -E -B -S pos portable --store "$STORE" step "$JOB" --expect "$EXPECTED"
+python3 -E -B -S pos --read-only portable --store "$STORE" status "$JOB" --contains "$EXPECTED"
+```
+
+例如只允许从已有版本 PRIOR 核验第二组，先运行以下查询。--contains 只证明该版本在历史中，当前 head 可能已经变化。
+
+```sh
+python3 -E -B -S pos --read-only portable --store "$STORE" status "$JOB" --contains "$PRIOR"
+```
+
+仅当当前 head **等于**获准的 PRIOR、状态仍为 paused、第一组回执和进度 1/2 一致时，执行下面的一步并复核。若先前已达 2/2，只核对结果。不要自动改用更新的 head 执行。
+
+```sh
+python3 -E -B -S pos portable --store "$STORE" step "$JOB" --expect "$PRIOR" --group 2
+python3 -E -B -S pos --read-only portable --store "$STORE" status "$JOB" --contains "$PRIOR"
 ```
 
 | 查到的 state | 已知结果与限制 |
@@ -85,15 +147,15 @@ python3 -B -S pos --read-only portable --store "$STORE" status "$JOB" --contains
 1. 确认旧执行端已经停止、有权处置本次失联、所有接手端都支持这个记录版本，并再次检查 claimed 和 head。将该值记作 CLAIM。**只在获准登记未知时**运行以下两条。第一条与迟到的原结果争用同一个位置，不触发计算。--confirm-stopped 是操作者对独立证据的确认，程序没有能力远程检查关机或认证操作者。
 
 ```sh
-python3 -B -S pos portable --store "$STORE" reconcile "$JOB" --expect "$CLAIM" --confirm-stopped
-python3 -B -S pos --read-only portable --store "$STORE" status "$JOB" --contains "$CLAIM"
+python3 -E -B -S pos portable --store "$STORE" reconcile "$JOB" --expect "$CLAIM" --confirm-stopped
+python3 -E -B -S pos --read-only portable --store "$STORE" status "$JOB" --contains "$CLAIM"
 ```
 
 2. 若原结果先落盘，核对该回执，不重验。若查到 unknown，检查 lost_attempts 的尝试号、组号及原进度。**只有另一次授权允许这组纯计算可能重复**，且 recheck_available 为 true，才把刚查到的 head 记作 UNKNOWN，执行以下两条。两次授权可以由所有者一次明确给出各自的条件和范围。
 
 ```sh
-python3 -B -S pos portable --store "$STORE" recheck "$JOB" --expect "$UNKNOWN"
-python3 -B -S pos --read-only portable --store "$STORE" status "$JOB" --contains "$UNKNOWN"
+python3 -E -B -S pos portable --store "$STORE" recheck "$JOB" --expect "$UNKNOWN"
+python3 -E -B -S pos --read-only portable --store "$STORE" status "$JOB" --contains "$UNKNOWN"
 ```
 
 3. 每组最多追加一次重验，仍限一次前台调用和 30 秒计算。若第一次重验也失联，按相同规则先独立确认停机、获准后登记未知。该组不能继续重验。unknown 状态可获准取消。无论何时丢失回复，先用对应的旧摘要查询，不得自动重发。核验确实失败或超预算时，原 failed 仍为终态。
@@ -105,11 +167,11 @@ python3 -B -S pos --read-only portable --store "$STORE" status "$JOB" --contains
 先选一个独立于检出的专用空目录。POSIX 由本人独占，权限 0700，须支持本地硬链接。Windows 需所有者确认目录访问权限，使用支持同目录无覆盖重命名的本地文件系统。禁止指向真实工作目录、自动同步盘或会被两个写端各自复制的路径。以下第一条不打开目录，返回拟提交的 task.id 与 persisted=false。先单独留存这个 ID 为 JOB。仅获明确提交授权时才运行第二条。
 
 ```sh
-python3 -B -S pos --read-only portable plan
-python3 -B -S pos portable --store "$STORE" submit "$JOB"
+python3 -E -B -S pos --read-only portable plan
+python3 -E -B -S pos portable --store "$STORE" submit "$JOB"
 ```
 
-成功须收到 persisted=true、task.migration=Portable、state=queued 和完整 submitted_head。若已提交但丢失回复，按留存的单号查询原目录。仅获明确取消授权且尚未领取下一步时，可用已核对的当前版本执行 `python3 -B -S pos portable --store "$STORE" cancel "$JOB" --expect "$EXPECTED"`。取消和领取竞争同一位置。
+成功须收到 persisted=true、task.migration=Portable、state=queued 和完整 submitted_head。若已提交但丢失回复，按留存的单号查询原目录。仅获明确取消授权且尚未领取下一步时，可用已核对的当前版本执行 `python3 -E -B -S pos portable --store "$STORE" cancel "$JOB" --expect "$EXPECTED"`。取消和领取竞争同一位置。
 
 ## 记录与证据
 
