@@ -423,20 +423,108 @@ def control(reg, job, action, key):
     return reply
 
 
+RECOVER_FINGERPRINT = digest(encode(["recover/1"]))
+_EXPIRED = "lease expired without recorded outcome"
+
+
+def recovery_ref(key):
+    return digest(encode(["recover/1", key]))
+
+
+def _recovery_proof(key, reply, numbers):
+    return dict(numbers=numbers, sha256=digest(encode([key, RECOVER_FINGERPRINT, reply, numbers])))
+
+
+def _recovery_record(reg, key):
+    try:
+        record = reg.get("work.recovery", recovery_ref(key))
+    except Error as exc:
+        if exc.code == 3:
+            return None
+        raise
+    require(type(record) is dict, "invalid lease recovery record", 4)
+    return record
+
+
+def check_recovery(reg, key, fingerprint, reply, *, audit_inputs=None):
+    """Validate the original batch against its attempts, even after a later recheck."""
+    require(fingerprint == RECOVER_FINGERPRINT and type(reply) is dict and set(reply) == {"unknown"},
+            "expected a lease recovery request", 4)
+    ids = reply["unknown"]
+    require(type(ids) is list and all(type(job) is str and fullmatch("job-[0-9a-f]{64}", job) for job in ids)
+            and ids == sorted(set(ids)), "invalid recovery list", 4)
+    proof = _recovery_record(reg, key)
+    if proof is None:
+        # Legacy replies share the same fingerprint and contain no attempt numbers.
+        return None
+    numbers = proof.get("numbers")
+    require(type(numbers) is list and len(numbers) == len(ids) and
+            all(type(n) is int and n > 0 for n in numbers) and proof == _recovery_proof(key, reply, numbers),
+            "lease recovery binding mismatch", 4)
+    items = []
+    for job, number in zip(ids, numbers, strict=True):
+        if audit_inputs is None:
+            row, _ = submitted_job(reg, job)
+        else:
+            # The snapshot checks every submission and verifies these hashes in one pass.
+            row = _row(reg, job)
+            audit_inputs.add(digest(encode(row["spec"])))
+        require(number <= row["attempt"], "lease recovery ahead of task", 4)
+        rid = f"{job}.{number}"
+        past = dict(row, state="unknown", attempt=number, receipt=rid)
+        last, receipt = latest_outcome(reg, past, historical=True)
+        require(not last["legacy"] and receipt["failure"] == _EXPIRED,
+                "different recovery evidence", 4)
+        items.append(dict(job=job, attempt=number, receipt=rid, completed=last["completed"],
+                          execution=receipt["execution"], verification=receipt["verification"]))
+    return items
+
+
+def recovery_status(reg, key):
+    """Never call recover to find out whether it committed."""
+    validate_key(key)
+    with reg.db:
+        reg.db.execute("BEGIN")
+        entry = reg.db.execute("SELECT hash,response FROM requests WHERE key=?", (key,)).fetchone()
+        if entry is None:
+            require(_recovery_record(reg, key) is None, "missing lease recovery request", 4)
+            raise Error("unknown lease recovery key", 3)
+        reply = decode(entry["response"])
+        items = check_recovery(reg, key, entry["hash"], reply)
+        return dict(schema="pos.recovery-status/1", scope="historical-only", key_bound=items is not None,
+                    unknown=reply["unknown"] if items is not None else None, attempts=items,
+                    current_state=None, worker_present=None, permits_execution=False)
+
+
 def recover(reg, key):
     """Explicitly retire expired leases. Do not reissue work, including pure reads."""
+    created = False
+
     def expire():
-        unknown = []
+        nonlocal created
+        require(_recovery_record(reg, key) is None, "missing lease recovery request", 4)
+        unknown, numbers = [], []
         ids = reg.db.execute("SELECT id FROM jobs WHERE state IN (?,?,?) ORDER BY id",
                              attempts.ACTIVE).fetchall()
         for item in ids:
             row = get(reg, item["id"])
             if row["lease"] and row["lease"]["expired"]:
-                finish(reg, row, "unknown", "lease expired without recorded outcome")
+                finish(reg, row, "unknown", _EXPIRED)
                 unknown.append(row["id"])
-        return dict(unknown=unknown)
+                numbers.append(row["attempt"])
+        reply = dict(unknown=unknown)
+        reg._store("work.recovery", recovery_ref(key), _recovery_proof(key, reply, numbers))
+        require(check_recovery(reg, key, RECOVER_FINGERPRINT, reply) is not None,
+                "missing lease recovery proof", 4)
+        created = True
+        return reply
 
-    return reg.transaction(key, ["recover/1"], expire)
+    reply = reg.transaction(key, ["recover/1"], expire)
+    if not created:
+        with reg.db:
+            reg.db.execute("BEGIN")
+            check_recovery(reg, key, RECOVER_FINGERPRINT, reply)
+    return reply
 
 
 def claim(reg, *, expect=None, ticket=None, one_shot=False, pause_on_pressure=False):

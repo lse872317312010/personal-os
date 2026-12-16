@@ -1143,6 +1143,171 @@ jobs.resume_one(Registry(directory()), sys.argv[1], sys.argv[2], "once")
             self.assertEqual(observed["recorded_control"]["state"], state)
             self.assertEqual(observed["state"], "cancelled")
 
+    def _expired_claims(self, *jobs_to_claim):
+        # The owner must really exit. Do not pretend the live test runner has stopped.
+        script = """import sys
+from ecosystem import jobs
+from ecosystem.core import Registry, directory
+jobs.now_ms = lambda: 1_700_000_000_000
+reg = Registry(directory(), existing_only=True)
+for job in sys.argv[1:]:
+    jobs.claim(reg, expect=job)
+reg.db.close()
+"""
+        subprocess.run([sys.executable, "-c", script, *jobs_to_claim], check=True, env=self.env,
+                       capture_output=True, timeout=20)
+
+    def test_lost_recovery_reply_is_not_a_request_to_expire_later_attempts(self):
+        self.assertEqual(jobs.recover(self.reg, "initial"), dict(unknown=[]))
+        self.assertEqual(jobs.recovery_status(self.reg, "initial")["attempts"], [])
+        self._expired_claims(self.job)
+        index = self.home / "registry.db"
+        before = index.read_bytes()
+        for key in ("missing", "task-A", "model", " "):
+            with self.assertRaises(Error):
+                jobs.recovery_status(self.reg, key)
+        self.assertEqual(self.cli("recover", "--status", "--key", "initial")["unknown"], [])
+        self.assertEqual(jobs.get(self.reg, self.job)["state"], "running")
+        self.assertEqual(index.read_bytes(), before)
+        first = self.cli("recover", "--key", "close-lost")
+        self.assertEqual(first, dict(unknown=[self.job]))
+        jobs.control(self.reg, self.job, "recheck", "again")
+        second = jobs.work(self.reg, expect=self.job)
+        self.assertEqual(second["state"], "completed")
+        self.assertEqual(second["attempt"], 2)
+        before = index.read_bytes()
+        checked = self.cli("--read-only", "recover", "--status", "--key", "close-lost")
+        self.assertEqual(index.read_bytes(), before)
+        self.assertEqual(checked, dict(schema="pos.recovery-status/1", scope="historical-only",
+                                      unknown=[self.job], key_bound=True, worker_present=None,
+                                      current_state=None, permits_execution=False,
+                                      attempts=[dict(job=self.job, attempt=1, receipt=self.job + ".1",
+                                                     completed=0, execution="unknown", verification="unknown")]))
+        self.assertEqual(jobs.recover(self.reg, "close-lost"), first)
+        dest, target = self.home / "backup", self.home / "held"
+        pin = snapshot.save(self.home, dest, 10)["sha256"]
+        snapshot.restore(dest, pin, target, 10)
+        with closing(Registry(target, readonly=True).db) as db:
+            self.assertEqual(db.execute("SELECT state FROM jobs WHERE id=?", (self.job,)).fetchone()[0],
+                             "completed")
+        self.assertEqual(self.cli("recover", "--status", "--key", "close-lost", home=target), checked)
+
+    def test_batch_with_the_same_ids_at_two_epochs_is_not_interchangeable(self):
+        node.control(self.reg, "configure", "seats", {"max_workers": 2})
+        other = jobs.submit(self.reg, self.ref, "task-B", 6, 20)["id"]
+        for number in (1, 2):
+            key = f"close-{number}"
+            if number == 2:
+                for job in (self.job, other):
+                    jobs.control(self.reg, job, "recheck", "again-" + job)
+            self._expired_claims(self.job, other)
+            self.assertEqual(jobs.recover(self.reg, key)["unknown"], sorted([self.job, other]))
+        for number in (1, 2):
+            checked = jobs.recovery_status(self.operator, f"close-{number}")
+            self.assertEqual([a["attempt"] for a in checked["attempts"]], [number, number])
+        a, b = map(jobs.recovery_ref, ("close-1", "close-2"))
+        with self.reg.db:
+            self.reg.db.execute("""UPDATE records SET (body,digest)=
+                (SELECT body,digest FROM records WHERE kind='work.recovery' AND ref=?)
+                WHERE kind='work.recovery' AND ref=?""", (b, a))
+        with self.assertRaisesRegex(Error, "binding mismatch"):
+            jobs.recovery_status(self.operator, "close-1")
+        with self.assertRaisesRegex(Error, "binding mismatch"):
+            jobs.recover(self.reg, "close-1")
+        with self.assertRaisesRegex(Error, "binding mismatch"):
+            snapshot.save(self.home, self.home / "corrupt", 10)
+
+    def test_bad_submission_rolls_back_the_entire_recovery(self):
+        node.control(self.reg, "configure", "seats", {"max_workers": 2})
+        other = jobs.submit(self.reg, self.ref, "task-B", 6, 20)["id"]
+        self._expired_claims(self.job, other)
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM requests WHERE key='task-B'")
+        before = list(self.reg.db.iterdump())
+        with self.assertRaises(Error):
+            jobs.recover(self.reg, "must-rollback")
+        self.assertEqual([jobs.get(self.reg, job)["state"] for job in (self.job, other)],
+                         ["running", "running"])
+        self.assertEqual(list(self.reg.db.iterdump()), before)
+
+    def test_invalid_proof_is_not_a_legacy_reply(self):
+        jobs.recover(self.reg, "torn")
+        with self.reg.db:
+            self.reg.db.execute("UPDATE records SET body=?,digest=? WHERE kind='work.recovery'",
+                                (b"null", digest(b"null")))
+        with self.assertRaises(Error):
+            jobs.recovery_status(self.reg, "torn")
+        with self.assertRaises(Error):
+            snapshot.save(self.home, self.home / "no", 10)
+
+    def test_old_reply_and_orphaned_proof_are_not_execution_evidence(self):
+        with patch.object(jobs, "now_ms", return_value=1_700_000_000_000):
+            jobs.claim(self.reg, expect=self.job)
+        jobs.recover(self.reg, "old")
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM records WHERE kind='work.recovery'")
+        legacy = jobs.recovery_status(self.reg, "old")
+        self.assertFalse(legacy["key_bound"])
+        self.assertIsNone(legacy["attempts"])
+        self.assertIsNone(legacy["unknown"])
+        self.assertTrue(snapshot.save(self.home, self.home / "legacy", 10)["saved"])
+        jobs.recover(self.reg, "torn")
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM requests WHERE key='torn'")
+        with self.assertRaisesRegex(Error, "missing lease recovery request"):
+            jobs.recovery_status(self.operator, "torn")
+        with self.assertRaisesRegex(Error, "missing lease recovery request"):
+            jobs.recover(self.reg, "torn")
+        with self.assertRaisesRegex(Error, "missing lease recovery request"):
+            snapshot.save(self.home, self.home / "bad", 10)
+
+    def test_batch_checks_the_submission_and_the_specific_lease_receipt(self):
+        self._expired_claims(self.job)
+        jobs.recover(self.reg, "recovered")
+        rid = self.job + ".1"
+        with self.reg.db:
+            self.reg.db.execute("""INSERT INTO requests SELECT 'duplicate', hash, ?
+                FROM requests WHERE key='task-A'""", (b"{}",))
+        with self.assertRaisesRegex(Error, "ambiguous"):
+            jobs.recovery_status(self.operator, "recovered")
+        with self.assertRaisesRegex(Error, "ambiguous"):
+            snapshot.save(self.home, self.home / "duplicate", 10)
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM requests WHERE key='duplicate'")
+        jobs.control(self.reg, self.job, "recheck", "check")
+        self.assertEqual(jobs.work(self.reg, expect=self.job)["state"], "completed")
+        # A manual reconciliation is another valid unknown receipt, not this batch.
+        rec = self.reg.get("receipt", rid)
+        rec["failure"] = "owner requested reconciliation"
+        raw = encode(rec)
+        with self.reg.db:
+            self.reg.db.execute("UPDATE records SET body=?,digest=? WHERE kind='receipt' AND ref=?",
+                                (raw, digest(raw), rid))
+        with self.assertRaisesRegex(Error, "different recovery evidence"):
+            jobs.recovery_status(self.operator, "recovered")
+        with self.assertRaisesRegex(Error, "different recovery evidence"):
+            snapshot.save(self.home, self.home / "wrong-receipt", 10)
+
+    def test_recovery_request_targets_only_an_existing_index(self):
+        missing = self.home / "gone"
+        for options in (["--read-only", "recover", "--status"], ["recover", "--status"], ["recover"]):
+            self.cli(*options, "--key", "unknown", home=missing, code=3)
+            self.assertFalse(missing.exists())
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux pipe behavior")
+    def test_closed_recovery_output_is_not_a_reason_to_repeat_it(self):
+        self._expired_claims(self.job)
+        read, write = os.pipe()
+        os.close(read)
+        try:
+            result = subprocess.run([sys.executable, "pos", "--timeout", "1", "recover", "--key", "lost"],
+                                    input=b"", stdout=write, stderr=subprocess.PIPE, env=self.env, timeout=10)
+        finally:
+            os.close(write)
+        self.assertEqual(result.returncode, 5)
+        self.assertFalse(result.stderr)
+        self.assertEqual(jobs.recovery_status(self.reg, "lost")["unknown"], [self.job])
+
     def test_lease_boundaries_and_explicit_recovery(self):
         start = 1_700_000_000_000
         node.control(self.reg, "configure", "three", {"max_workers": 3})

@@ -35,6 +35,8 @@ python3 -B -S -m unittest -v ecosystem.tests.portable_study
 
 检查 submission、task、attempt 和 receipt。若需要查已完成核验的两组摘要，追加 --recorded-cases。缺少文件时可用[原提交键或单号](../../ecosystem/README.md#命令断开后查询)核对。只拿到单号只能判断当前索引里同号工作单的状态。发现暂停、结果未知、没有回执或历史缺失时，先报告事实和缺口。没有单独授权就不执行、不改变队列、不重新实验。恢复快照另按[本机恢复手册](../../docs/LOCAL_RECOVERY.md)核对旧进程、原目录是否停用和唯一接手权。
 
+若丢的是**批量处理过期租约**的回复，确认原索引和整批读取权限后，用 `./pos --read-only recover --status --key "$RECOVERY_KEY"` [查该次登记](../../ecosystem/README.md#按原键核对过期处理)。不要重发。key_bound 为 false 时不能认定原批次的内容。另查本单的 outcome 和当次进程。新沙箱无法观察旧进程时，present 为空，保留未知。
+
 原目录失效时，先核实备份后的变化，确认已停用旧执行端且有唯一权威恢复目录。仅在同机恢复条件全部满足且另获点名授权时才用 `node resume-one`。恢复时尚未领取的队首按[完整提交回复首次领取](../../docs/LOCAL_RECOVERY.md#仅首次领取原排队单)。已暂停在 1/2 的工作单按[单号续办断点](../../docs/LOCAL_RECOVERY.md#仅续办一个断点)。二者共用一次许可。跨 Linux 沙箱时，exited_before_backup 仅是该次尝试的备份前证据。不能拿它认定此刻资源空闲或领取旧许可。
 
 若无法确认当时是否已经点名续办，回到当时的恢复目录。[按原续办键或原快照 PIN 核对](../../docs/LOCAL_RECOVERY.md#点名续办没有收到回复)。只剩原单号和 PIN 时用 `./pos --read-only outcome --job "$JOB" --admission-snapshot "$PIN"`。看 admission 和 admitted_attempt。任务后来成功不能取代该次尝试的结果。不要重新恢复或发起执行来查询。

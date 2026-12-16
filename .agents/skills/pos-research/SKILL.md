@@ -27,6 +27,8 @@ description: Discover project capabilities, check evidence before research, and 
 
 接手原节点工作单时，先确认原权威索引。保留了 submit 完整成功回复时用 `./pos --read-only outcome --from-submit < "$TICKET"`。丢失回复可用 `./pos --read-only outcome --key 原提交键`。只知道工作单号时用 `./pos --read-only outcome --job "$JOB"`，无法据此识别其他索引。区分提交凭证、当前任务、最近一次尝试和回执。无索引但保留历史摘要及独立校验值时，仅可[离线核对当时进度](../../../ecosystem/README.md#离线核对历史进度)。查询不授予执行权。无索引或证据不符时不可执行，不猜测、不重提。
 
+若在批量处理到期尝试时断开，仅在获准查看整批的原索引上用 `./pos --read-only recover --status --key "$RECOVERY_KEY"` [核对原登记](../../../ecosystem/README.md#按原键核对过期处理)。key_bound 为 false 时保留未知。当前结果和进程另外核对，不重发，不按过期自动重验。
+
 单张工作单的控制回复丢失时，用 `./pos --read-only task "$JOB" --control-key "$CONTROL_KEY"` 查[原控制与当前状态](../../../ecosystem/README.md#单张工作单的控制回复丢失)。旧记录的历史状态可能无法确定。缺记录或键冲突时先核对原索引，重发可能改变后来者的决定。
 
 收到[原节点的断点许可](../../../integrations/codex/README.md#凭许可号续办)时，用 `./pos --read-only checkpoint status --grant "$GRANT"`。获准看进程和数值时加 `--evidence`。核对顶层 state、输入、原仿真回执与暂停进度。若获明确授权、状态为 granted、paused_worker.present 为 false 且断点与授权相符，才可前台运行一次 `./pos checkpoint run "$GRANT"`。执行后或失联时重复带证据的只读查询。核实 claimed_attempt.id 与 claimed_worker.attempt、claimed_receipt.id 指向本次，按 recorded.cases 报告已验证的摘要。不要用更新的成功尝试替代原结果。不要自行补签许可、解暂停、换单或重跑。

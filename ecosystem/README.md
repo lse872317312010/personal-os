@@ -389,12 +389,26 @@ setsid --fork --wait ./pos worker --expect "$JOB" </dev/null >/dev/null 2>&1
 | 尚未开始 | 用 control pause、resume 或 cancel。取消后不重启 |
 | 正在执行 | 另一进程可用 control pause 或 cancel。pause_requested 和 cancel_requested 只是请求。worker 在步骤边界确认后退出。若步骤已检测到失败，则保留失败原因。两种情况都没有专业通过回执。进程退出和资源释放需另外核实 |
 | 验证失败 | 先查 receipt 的 failure。排除问题后 control retry 在新尝试中从头核验 |
-| 进程丢失 | 先看 task 的 lease。确认中断后 control reconcile 可显式登记 unknown。也可用 `./pos recover --key recovery-001` 将**所有**租约已过期的活动尝试转为 unknown。不会自行重排。旧版无租约的工作需逐项核对 |
+| 进程丢失 | 先看 task 的 lease。确认中断后 control reconcile 可显式登记一张单的 unknown。仅获准处理整批时，才用 `./pos recover --key "$RECOVERY_KEY"` 将**所有**租约已过期的活动尝试转为 unknown。事先保留本次唯一的新键。[断开后按原键查](#按原键核对过期处理)。不会自行重排。旧版无租约的工作需逐项核对 |
 | 输出存在但回执缺失 | 即使 progress 已达 2/2 也保留 unknown。查原输入和记录，确认允许纯读取重验后才可 control recheck 或 cancel。普通 retry 被拒绝。重验从头开始，旧尝试继续可查 |
 
 租约只限同一个本地数据库。领取时生成代次，提交步骤时刷新进度时间。连续 15 秒无新进度或超出尝试预算 5 秒时租约到期，以较早者为准。恰好到期、时钟回退至上次进度之前，都拒绝工作进程在该时刻的写入。只读查询不改变状态。时钟恢复后显示的有效性可能变化。确认丢失结果后，使用上表的核对命令持久记录 unknown，旧进程即使恢复也不能再写。
 
 seconds 限制每次核验预算。保存步骤和签发成功回执时，在写锁内同时检查本地时间和进程内的单调计时。宽限期只允许在租约有效时处理失败或停止等结果。详见[时间边界与复测](../docs/ACCEPTANCE.md#不用等待即可验证的时间边界)。这些检查不会强制中止进程，也不提供跨机接替。
+
+### 按原键核对过期处理
+
+在唯一原权威 POS_HOME 里，获准查看整批时，用当时的处理键查原结果。先核实目录和索引，另一份索引也可能有相同的键和单号。需要原索引依赖。
+
+```sh
+./pos --read-only recover --status --key "$RECOVERY_KEY"
+```
+
+* key_bound 为 true 时，unknown 列出该次**新登记**为结果未知的单号。空列表表示那次没有新登记。attempts 逐项给出原尝试编号、回执号、已记录的步数和当时的结果。即使后来重验通过，也只显示当时的 unknown。
+* 旧版缺少批次凭据时，key_bound 为 false，unknown 和 attempts 都为空值。查无该键或记录冲突时命令报错。上述情况均不能据此认定没执行过。不要用写命令试探或换键重发，新键会处理当时到期的所有单。
+* 另获准查某张单时，用 `./pos --read-only outcome --job "$JOB"` 查当前结果。用 `./pos --read-only node status --attempt "$ATTEMPT_ID"` 核对原进程，ATTEMPT_ID 取对应的 receipt。租约到期、unknown 和步骤齐全都不能证明进程已经退出。重验仍需确认旧进程已停并另获授权。
+
+提交、任务控制、过期处理、断点许可、节点控制与核验命令向管道写回复时，读端关闭或写入超时会退出 5。此时操作可能已经生效，按原键、许可号或原单查回。`--timeout` 对管道写回复单独计时，不限制整个命令或普通文件写入的总时长。见[断开试验](../docs/ACCEPTANCE.md#原节点过期处理的回复丢失)。
 
 ### 离线核对历史进度
 

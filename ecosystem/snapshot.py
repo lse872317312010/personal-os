@@ -81,6 +81,7 @@ def _audit(home, timeout, deadline):
                 "index integrity check failed", 4)
         admissions = {}
         grants, decisions, revoked, starts = set(), set(), set(), set()
+        recoveries, recovery_inputs = set(), set()
         for kind, ref in db.execute("SELECT kind,ref FROM records"):
             _tick(deadline)
             doc = reg.get(kind, ref)
@@ -94,6 +95,8 @@ def _audit(home, timeout, deadline):
                     reg.get("asset", asset)
             elif kind == "work.resume":
                 admissions[ref] = doc["sha256"]
+            elif kind == "work.recovery":
+                recoveries.add(ref)
             elif kind == "node.control":
                 require(doc["sha256"] == digest(encode(reg.get("node.policy", ref))),
                         "node control policy mismatch", 4)
@@ -115,6 +118,9 @@ def _audit(home, timeout, deadline):
                 node.check_control_reply(key, fingerprint, reply)
             if isinstance(reply, dict) and "task_control_sha256" in reply:
                 jobs.check_control_reply(key, fingerprint, reply)
+            if fingerprint == jobs.RECOVER_FINGERPRINT:
+                jobs.check_recovery(reg, key, fingerprint, reply, audit_inputs=recovery_inputs)
+                recoveries.discard(jobs.recovery_ref(key))
             if isinstance(reply, dict) and reply.get("schema") == checkpoint.SCHEMA:
                 result = checkpoint.status(reg, key=key)
                 ref = result["grant"]["id"]
@@ -133,6 +139,13 @@ def _audit(home, timeout, deadline):
             if isinstance(reply, dict) and reply.get("schema") == "pos.resume-admission/1":
                 jobs.check_admission(key, fingerprint, reply, admissions.pop(reply["snapshot"], None))
         require(not admissions, "missing resume admission", 4)
+        require(not recoveries, "missing lease recovery request", 4)
+        if recovery_inputs:
+            # Every job is required to have a checked submission below. Also
+            # reject ambiguous matches without rescanning requests once per attempt.
+            for fingerprint, in db.execute("SELECT hash FROM requests GROUP BY hash HAVING count(*)>1"):
+                _tick(deadline)
+                require(fingerprint not in recovery_inputs, "ambiguous recovery submission", 4)
         require(not (grants or decisions or revoked or starts), "orphan checkpoint record", 4)
         for job, in db.execute("SELECT id FROM jobs"):
             _tick(deadline)
