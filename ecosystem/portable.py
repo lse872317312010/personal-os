@@ -200,7 +200,7 @@ def _publish(store, job, sample, rows, event):
     raw = encode(event) + b"\n"
     wanted = [*rows, raw]
     result = _review(job, sample, wanted)
-    store.append(job, len(rows), raw)
+    store.append(job, len(rows), raw, expected=tuple(digest(row) for row in rows))
     actual = store.read(job)
     require(actual[:len(wanted)] == wanted, "write not confirmed: check this task before acting", 4)
     if len(actual) > len(wanted):

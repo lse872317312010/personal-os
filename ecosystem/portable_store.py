@@ -6,7 +6,7 @@ import stat
 import tempfile
 from pathlib import Path
 
-from .core import Error, require
+from .core import Error, digest, require
 
 _JOB = r"pwm-[0-9a-f]{32}"
 _ENTRY = re.compile(rf"({_JOB})\.(.*)\.json", re.DOTALL)
@@ -91,6 +91,9 @@ class Directory:
 
     def read(self, job) -> list[bytes]:
         _check_job(job)
+        return self._records(job)
+
+    def _records(self, job):
         records = []
         for path in self._slots(job).get(job, []):
             with path.open("rb") as source:
@@ -99,11 +102,17 @@ class Directory:
             records.append(raw)
         return records
 
-    def append(self, job, index, raw) -> None:
+    def append(self, job, index, raw, *, expected=()) -> None:
         _check_job(job)
         require(type(index) is int and 0 <= index <= 9, "invalid portable index")
         require(isinstance(raw, bytes) and 0 < len(raw) <= _LIMIT, "invalid portable record")
-        require(len(self._slots(job).get(job, [])) == index, "portable slot changed", 4)
+        # A delayed append can target a different history at the very same slot.
+        # All published entries are immutable. Exclusive creation below arbitrates
+        # other writers that passed this check against the same prefix.
+        # Reopen the destination. A client-facing read may have been cached.
+        rows = self._records(job)
+        require(len(rows) == index and expected == tuple(digest(row) for row in rows),
+                "portable history changed", 4)
         target = self.root / f"{job}.{index}.json"
         temp = tempfile.NamedTemporaryFile(dir=self.root, prefix=".pending-", delete=False)
         try:

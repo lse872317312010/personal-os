@@ -33,13 +33,13 @@ class Store:
             self.interrupt("read", len(self.slots) - 1)
             return self.slots.copy()
 
-    def append(self, job, index, raw):
+    def append(self, job, index, raw, *, expected):
         if job != JOB or type(raw) is not bytes:
             raise AssertionError("unexpected job or slot type")
         if index == self.race_at:
             self.barrier.wait()
         with self.lock:
-            if index != len(self.slots):
+            if index != len(self.slots) or expected != tuple(digest(row) for row in self.slots):
                 raise Error("slot occupied or missing predecessor", 4)
             self.interrupt("before", index)
             self.slots.append(raw)
