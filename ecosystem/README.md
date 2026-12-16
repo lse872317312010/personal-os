@@ -220,6 +220,34 @@ unset JOB
 
 核对返回的 submission.input_receipt 和 task.spec.input_receipt 是否都是指定的 RID。后续核验自身的回执另见 receipt。绑定随任务、检查点与本机快照保存。重复提交只回放原凭证，不能更改绑定或证明回执现在仍可用。老任务没有新增字段，不能事后推断是哪次原实验。使用前将同一索引的所有执行端更新到支持此字段的版本。
 
+### 原节点的一次断点许可
+
+发起者准备结束会话，想让另一位获准操作者在原节点续办一张已经暂停的核验单。保留唯一权威 POS_HOME，所有读写端先升级到本版，安装 ecosystem/requirements.txt。无需常驻服务。工作单须在提交时绑定原仿真回执、有干净的 1/2 检查点且节点开放。普通排队任务仍按[原顺序](#预览并限定下一张单)处理。恢复副本用[快照流程](../docs/LOCAL_RECOVERY.md#仅续办一个断点)。
+
+所有者先用完整 submit 回复查看当前暂停尝试。核对 task.id、task.spec.input、task.spec.input_receipt 和进度。取 attempt.id 的完整值作为 ATTEMPT_ID，取 expected 的完整摘要作为 EXPECTED。生成并私下保存本次唯一的 ISSUE_KEY。只在明确允许接手人单独续办该断点时签发。
+
+```sh
+./pos --read-only checkpoint preview < "$TICKET"
+./pos --read-only node status --attempt "$ATTEMPT_ID"
+./pos checkpoint grant --expect "$EXPECTED" --key "$ISSUE_KEY" < "$TICKET"
+./pos --read-only checkpoint status --key "$ISSUE_KEY"
+```
+
+核对 requested_worker 的尝试号、进程号和 present。只有 false 表示按所记进程号与创建时间确认已退出。其他任务启动后，旧尝试可能已移出 workers。单独查询不会改变观察名单或节点准入。记录缺失、缺进程观测依赖或权限不足时保留未知。
+
+preview 不写库。签发时重查同一断点和控制记录。预览后即使没有新尝试，恢复后再次暂停、节点重配或另一次许可已经签发并撤回，旧摘要也会失效。先重新了解变化并核实授权，不能自动换用新摘要。
+
+签发成功必须有 persisted=true。签发时任务仍暂停，不预约资源、不启动进程。即使丢失回复，也可按原签发键查 grant.id 和状态。旧键重放只返回原凭证。将许可号 GRANT、唯一权威目录和本次操作范围交给[独立接手者](../integrations/codex/README.md#凭许可号续办)。不发送提交键、签发键或数据库。许可号用于查找本机记录，持有它不能证明身份。目录权限及操作授权仍由所有者管理。
+
+| 状态 | 含义与下一步 |
+|---|---|
+| granted | 仍可申请这一次前台执行。接手人获准后运行 `./pos checkpoint run "$GRANT"`。领取时在同一写事务里重查暂停版本、原回执、输入、来源、同单旧进程退出与本机准入。直接从暂停进入指定尝试，不向普通队列开放。资源不足或退出未确认时保留许可 |
+| revoked | 所有者已用 `./pos checkpoint revoke "$GRANT"` 撤回。决定与领取互斥。再次签发要重新确认当前断点并使用新键 |
+| stale | 任务已变动、节点受控或原索引经恢复。即便稍后重新开放，旧许可也不能用于新的暂停。先核对原工作单 |
+| claimed | 至多领取一次。失联后用 `./pos --read-only checkpoint status --grant "$GRANT"` 查该次尝试和回执。重放 run 不再领取。领取后按工作单暂停或取消，资源不足会按已有门槛请求暂停。结果未知先核对，后续新尝试需另作决定 |
+
+未消费的许可不会按时间自动过期。所有者不再需要时应撤回，节点暂停或重配也会使现有许可失效。独立进程出入观察名单不改变所有者的决定。执行仍固定在一个索引，不在复制出的数据库或并行主副本间保证唯一性。若停用此入口，先核对并撤回未用许可，等待已领取进程退出，保留索引和回执，后续可按既有控制流程处理。
+
 ### 预览并限定下一张单
 
 同一工作区有多项待办时，先用 `./pos --read-only node plan` 查看本机可领取的工作。队列依优先级降序，同级按提交顺序。要确保只执行选中的单，取 selected 返回的完整 JOB，运行 `./pos worker --expect "$JOB"`。也可加 `--max-steps 1`。只有该任务仍排在所有可领任务的第一位时才会领取。条件变化导致其无法领取时返回 4，不会转去执行另一张单。普通 worker 仍领取当前首个合格任务。

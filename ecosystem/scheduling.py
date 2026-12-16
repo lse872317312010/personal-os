@@ -44,6 +44,16 @@ def _input(reg, current, ref):
     return None, asset
 
 
+def require_checkpoint_input(reg, row):
+    """One owner-selected paused job, without making it available to queued workers."""
+    spec = row["spec"]
+    current = Catalog(reg.home)
+    require(all("pulse.verify" in c.caps for c in (reg, current)), "capability unavailable", 4)
+    why, asset = _input(reg, current, spec["input"])
+    require(why is None and asset["sha256"] == row["checkpoint"], "checkpoint input unavailable", 4)
+    require_pin(reg, spec, asset=asset)
+
+
 def _candidates(reg):
     """Screen unavailable sources cheaply, then check every potentially eligible task."""
     rows = reg.db.execute("""SELECT id,state,spec,checkpoint FROM jobs

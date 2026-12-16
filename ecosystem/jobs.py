@@ -173,12 +173,18 @@ def _recorded_admission(reg, task, latest, key):
             "resume attempt mismatch", 4)
     if number == task["attempt"]:
         return reply, latest
+    admitted, _ = past_outcome(reg, task, number)
+    return reply, admitted
+
+
+def past_outcome(reg, task, number):
     # A later retry or resume cannot supply the outcome of this grant.
+    require(type(number) is int and 1 <= number < task["attempt"], "invalid attempt number", 4)
+    rid = f"{task['id']}.{number}"
     end = attempts.optional(reg, "work.end", rid)
     require(end and end["state"] in ("paused", "unknown", "failed"), "resume attempt mismatch", 4)
     earlier = dict(task, attempt=number, state=end["state"], receipt=end["receipt"])
-    admitted, _ = latest_outcome(reg, earlier)
-    return reply, admitted
+    return latest_outcome(reg, earlier)
 
 
 def outcome(reg, key=None, *, job=None, ticket=None, recorded_cases=False, admission_key=None):
@@ -324,14 +330,14 @@ def claim(reg, *, expect=None, one_shot=False, pause_on_pressure=False):
         return _start(reg, job, one_shot, pause_on_pressure)
 
 
-def _start(reg, job, one_shot, pause_on_pressure):
+def _start(reg, job, one_shot, pause_on_pressure, *, grant_id=None):
     """The caller checked this job and admission in the same write transaction."""
     reg.db.execute("""UPDATE jobs SET state='running', attempt=attempt+1, receipt=NULL,
                     updated=CURRENT_TIMESTAMP WHERE id=?""", (job,))
     claimed = _row(reg, job)
     validate("task", claimed["spec"])
     require(claimed["spec"]["id"] == job, "task identity mismatch", 4)
-    attempts.start_attempt(reg, claimed, now_ms(), pause_on_pressure=pause_on_pressure)
+    attempts.start_attempt(reg, claimed, now_ms(), pause_on_pressure=pause_on_pressure, grant_id=grant_id)
     if one_shot:
         # A dedicated worker can still hold memory while delivering a committed reply.
         node.watch_exit(reg, attempts.key(claimed))
@@ -343,6 +349,29 @@ def _paused_version(reg, row, pauses):
     # Include the count of committed manual pauses, not a wall clock timestamp.
     end = attempts.optional(reg, "work.end", attempts.key(row))
     return digest(encode([attempts.key(row), attempts.snapshot(row), end, pauses]))
+
+
+def paused_version(reg, row):
+    pauses, = reg.db.execute("SELECT count(*) FROM requests WHERE hash=?",
+                             (digest(encode(["pause", row["id"]])),)).fetchone()
+    return _paused_version(reg, row, pauses)
+
+
+def checked_pause(reg, row):
+    require(row["state"] == "paused" and "input_receipt" in row["spec"],
+            "need a pinned pause", 4)
+    last, _ = latest_outcome(reg, row)
+    require(last and not last["legacy"] and last["state"] == "paused" and
+            0 < last["completed"] < attempts.STEPS, "need a partial checkpoint", 4)
+    return last
+
+
+def start_checkpoint(reg, row, last, *, grant_id=None):
+    claimed = _start(reg, row["id"], one_shot=True, pause_on_pressure=True, grant_id=grant_id)
+    start = reg.get("work.start", attempts.key(claimed))
+    require(start["checkpoint_valid"] and len(start["restored"]) == last["completed"],
+            "cannot reuse this checkpoint", 4)
+    return claimed
 
 
 def paused_versions(reg):
@@ -376,14 +405,9 @@ def resume_one(reg, job, pin, key):
                 "need the unchanged hold of this restored snapshot", 4)
         node.require_resume(reg, current, additional=restored["unconfirmed"])
         row = get(reg, job)
-        pauses, = reg.db.execute("SELECT count(*) FROM requests WHERE hash=?",
-                                 (digest(encode(["pause", job])),)).fetchone()
-        require(row["state"] == "paused" and "input_receipt" in row["spec"] and
-                restored["paused_versions"].get(job) == _paused_version(reg, row, pauses),
+        require(restored["paused_versions"].get(job) == paused_version(reg, row),
                 "expected an unchanged pinned pause from this snapshot", 4)
-        last, _ = latest_outcome(reg, row)
-        require(last and not last["legacy"] and last["state"] == "paused" and
-                0 < last["completed"] < attempts.STEPS, "need a partial checkpoint", 4)
+        last = checked_pause(reg, row)
         # Only this row becomes eligible, inside the transaction. Other
         # processes see the hold before and after, including during execution.
         require(not reg.db.execute("SELECT 1 FROM jobs WHERE state='queued'").fetchone(),
@@ -391,10 +415,7 @@ def resume_one(reg, job, pin, key):
         reg.db.execute("UPDATE jobs SET state='queued' WHERE id=?", (job,))
         require(scheduling.next_job(reg) == job and not node.resource_reasons(reg),
                 "cannot run this checkpoint here", 4)
-        claimed = _start(reg, job, one_shot=True, pause_on_pressure=True)
-        start = reg.get("work.start", attempts.key(claimed))
-        require(start["checkpoint_valid"] and len(start["restored"]) == last["completed"],
-                "cannot reuse this checkpoint", 4)
+        claimed = start_checkpoint(reg, row, last)
         admission = dict(schema="pos.resume-admission/1", persisted=True, job=job, snapshot=pin,
                          attempt=claimed["attempt"], generation=current["generation"])
         # Exactly one use of this restore hold. The request table only hashes

@@ -8,7 +8,7 @@ import sys
 from itertools import islice
 from pathlib import Path
 
-from . import handoff, jobs, node, scheduling
+from . import checkpoint, handoff, jobs, node, scheduling
 from .core import Catalog, Error, Registry, decode, directory, encode, require, validate_key
 from .reuse import reuse
 from .study import study
@@ -54,12 +54,26 @@ def parser():
     outcome.add_argument("--admission-key", help="also check a past resume-one grant without claiming")
     outcome.add_argument("--recorded-cases", action="store_true",
                          help="include the two saved case summaries of a completed verification")
+    continuation = sub.add_parser("checkpoint", help="One local continuation of a pinned paused check")
+    commands = continuation.add_subparsers(dest="action", required=True)
+    commands.add_parser("preview", help="Owner: review a paused checkpoint using submit JSON on stdin")
+    grant = commands.add_parser("grant", help="Owner: authorize one continuation using submit JSON on stdin")
+    grant.add_argument("--expect", required=True, help="expected digest from checkpoint preview")
+    grant.add_argument("--key", required=True)
+    status = commands.add_parser("status", help="Read the grant and its attempt without running it")
+    by = status.add_mutually_exclusive_group(required=True)
+    by.add_argument("--grant", help="grant ID")
+    by.add_argument("--key", help="original grant key")
+    for action in ("run", "revoke"):
+        operation = commands.add_parser(action)
+        operation.add_argument("grant", metavar="GRANT")
     attempts.add_argument("--limit", type=int, default=50)
     attempts.add_argument("--offset", type=int, default=0)
     local = sub.add_parser("node", help="Manage workers sharing this local index")
     actions = local.add_subparsers(dest="action", required=True)
     status = actions.add_parser("status")
     status.add_argument("--key", help="Check a previous node pause, resume or configure without replay")
+    status.add_argument("--attempt", help="Observe the worker recorded for this specific attempt ID")
     once = actions.add_parser("resume-one", help="Owner: continue one pinned checkpoint from a fresh restore")
     once.add_argument("ref", metavar="JOB")
     once.add_argument("--from-snapshot", required=True, metavar="SHA256")
@@ -231,8 +245,20 @@ def dispatch(reg, a):
         return jobs.outcome(reg, a.key, job=a.job, ticket=ticket, recorded_cases=a.recorded_cases,
                             admission_key=a.admission_key)
     if cmd == "node" and a.action == "status":
-        return node.status(reg, key=a.key)
+        return node.status(reg, key=a.key, attempt=a.attempt)
+    if cmd == "checkpoint" and a.action == "status":
+        return checkpoint.status(reg, a.grant, key=a.key)
+    if cmd == "checkpoint" and a.action == "preview":
+        return checkpoint.preview(reg, read_submission(sys.stdin.buffer, a.timeout))
     require(not a.read_only, "read-only request", 4)
+    if cmd == "checkpoint":
+        if a.action == "grant":
+            return checkpoint.grant(reg, read_submission(sys.stdin.buffer, a.timeout), a.expect, a.key)
+        if a.action == "run":
+            return checkpoint.run(reg, a.grant)
+        if a.action == "revoke":
+            return checkpoint.revoke(reg, a.grant)
+        raise Error("unsupported checkpoint operation")
     if cmd == "node" and a.action == "resume-one":
         return jobs.resume_one(reg, a.ref, a.from_snapshot, a.key)
     if cmd == "node":
@@ -259,13 +285,14 @@ def dispatch(reg, a):
 
 def _open_registry(a):
     if a.read_only or a.cmd in ("discover", "reuse", "handoff", "outcome") or (
+            a.cmd == "checkpoint" and a.action in ("status", "preview")) or (
             a.cmd == "node" and a.action in ("status", "plan")):
         return Registry(directory(True), a.timeout, readonly=True)
 
     # Only commands targeting an existing record opt out of normal initialization.
     lookup = a.cmd in ("show", "trace", "payload", "receipt", "verify", "task", "attempts")
     once = a.cmd == "node" and a.action == "resume-one"
-    targeted = a.cmd == "worker" and a.expect is not None
+    targeted = a.cmd == "checkpoint" or (a.cmd == "worker" and a.expect is not None)
     if not lookup and a.cmd not in ("submit", "control") and not once and not targeted:
         return Registry(directory(), a.timeout)
     home = directory(True, catalog_only=True)
@@ -310,6 +337,8 @@ def execute(options=None):
             if a.key is not None:
                 validate_key(a.key)
                 raise Error("no index", 3) from None
+            if a.attempt is not None:
+                raise Error("no index", 3) from None
             return node.uninitialized(home)
     reg = _open_registry(a)
     try:
@@ -338,6 +367,8 @@ def respond(operation, *, options=None):
     raw += b"\n"
     try:
         single = (getattr(options, "cmd", None) == "worker" or
+                  (getattr(options, "cmd", None) == "checkpoint" and
+                   getattr(options, "action", None) == "run") or
                   getattr(options, "action", None) == "resume-one")
         if single and stat.S_ISFIFO(os.fstat(1).st_mode):
             if not _worker_reply(raw, max(1, min(options.timeout, 300))):

@@ -9,7 +9,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from . import attempts, jobs, node, resources, scheduling
+from . import attempts, checkpoint, jobs, node, resources, scheduling
 from .core import Error, Registry, decode, digest, directory, encode, require, validate
 
 SCHEMA = "pos.local-snapshot/1"
@@ -80,6 +80,7 @@ def _audit(home, timeout, deadline):
                 [r[0] for r in db.execute("PRAGMA integrity_check")] == ["ok"],
                 "index integrity check failed", 4)
         admissions = {}
+        grants, decisions, revoked, starts = set(), set(), set(), set()
         for kind, ref in db.execute("SELECT kind,ref FROM records"):
             _tick(deadline)
             doc = reg.get(kind, ref)
@@ -93,6 +94,17 @@ def _audit(home, timeout, deadline):
                     reg.get("asset", asset)
             elif kind == "work.resume":
                 admissions[ref] = doc["sha256"]
+            elif kind == "node.control":
+                require(doc["sha256"] == digest(encode(reg.get("node.policy", ref))),
+                        "node control policy mismatch", 4)
+            elif kind == "work.grant":
+                grants.add(ref)
+            elif kind == "work.grant-use":
+                decisions.add(ref)
+            elif kind == "work.grant-revoke":
+                revoked.add(ref)
+            elif kind == "work.start" and "checkpoint_grant" in doc:
+                starts.add((doc["checkpoint_grant"], ref))
         submissions = set()
         for key, fingerprint, raw in db.execute("SELECT key,hash,response FROM requests"):
             _tick(deadline)
@@ -103,13 +115,25 @@ def _audit(home, timeout, deadline):
                 node.check_control_reply(key, fingerprint, reply)
             if isinstance(reply, dict) and "task_control_sha256" in reply:
                 jobs.check_control_reply(key, fingerprint, reply)
-            if isinstance(reply, dict) and reply.get("persisted") is True and "input" in reply:
+            if isinstance(reply, dict) and reply.get("schema") == checkpoint.SCHEMA:
+                result = checkpoint.status(reg, key=key)
+                ref = result["grant"]["id"]
+                require(ref in grants, "checkpoint grant mismatch", 4)
+                grants.remove(ref)
+                if result["state"] in ("claimed", "revoked"):
+                    decisions.discard(ref)
+                if result["state"] == "revoked":
+                    revoked.discard(ref)
+                if result["claimed_attempt"] is not None:
+                    starts.discard((ref, result["claimed_attempt"]["id"]))
+            elif isinstance(reply, dict) and reply.get("persisted") is True and "input" in reply:
                 row = jobs.submission(reg, key, fingerprint, reply)
                 jobs.latest_outcome(reg, row)
                 submissions.add(row["id"])
             if isinstance(reply, dict) and reply.get("schema") == "pos.resume-admission/1":
                 jobs.check_admission(key, fingerprint, reply, admissions.pop(reply["snapshot"], None))
         require(not admissions, "missing resume admission", 4)
+        require(not (grants or decisions or revoked or starts), "orphan checkpoint record", 4)
         for job, in db.execute("SELECT id FROM jobs"):
             _tick(deadline)
             row = jobs.get(reg, job)

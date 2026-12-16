@@ -6,6 +6,8 @@
 
 接手已有工作单，先确认原权威 `POS_HOME`。若只有 submit 的完整成功回复，运行 `./pos --read-only outcome --from-submit < "$TICKET"`。仅有工作单号时用 `./pos --read-only outcome --job "$JOB"`，仅报告当前索引的证据。不要猜提交键或重新提交。凭证只证明已提交，不授予执行权。见[独立接手](integrations/codex/README.md#独立接手工作单)。
 
+只收到断点许可号时，先用 `./pos --read-only checkpoint status --grant "$GRANT"`。只有状态为 granted 且所有者已允许本次前台续办时，才按[断点接手步骤](integrations/codex/README.md#凭许可号续办)执行这一张。不要解暂停整队。领取后查该次回执，失联先核对。
+
 ## 交付与合并
 
 项目所有者已授权 Agent 负责自己交付的常规 PR。完成开发、审查和验证后，直接合入 `main` 并核实结果，无需让用户手动点击合并或再次批准常规合并。

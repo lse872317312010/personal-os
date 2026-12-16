@@ -12,6 +12,34 @@
 
 检查 submission、task、attempt 和 receipt。若需要查已完成核验的两组摘要，追加 --recorded-cases。缺少文件时可用[原提交键或单号](../../ecosystem/README.md#命令断开后查询)核对。只拿到单号只能判断当前索引里同号工作单的状态。发现暂停、结果未知、没有回执或历史缺失时，先报告事实和缺口。没有单独授权就不执行、不改变队列、不重新实验。恢复快照另按[本机恢复手册](../../docs/LOCAL_RECOVERY.md)核对旧进程、原目录是否停用和唯一接手权。
 
+### 凭许可号续办
+
+适用于[所有者事先允许一次续办](../../ecosystem/README.md#原节点的一次断点许可)的本机仿真核验。可以直接把下列任务交给新的 Codex，无需原对话、原提交键、签发键、仿真项目或模型环境。将目录和许可号通过获准的私有渠道提供。
+
+> 本机保留了唯一权威 POS_HOME。请核对指定许可和绑定的断点，只授权在前台接续这一张一次，报告复用了几步、实际验证结果和进程是否退出。状态无法核实时停止。不要改变其他任务。
+
+先查看许可。核对 grant.job、grant.attempt、input、input_receipt 和对应的 task。granted 表示许可尚有效，能否领取还要现场检查来源、旧进程与资源。若仅获准查询，到这里停止。
+
+```sh
+./pos --read-only checkpoint status --grant "$GRANT"
+```
+
+仅在 granted 且操作范围相符时执行下一条。原任务已暂停，无需先运行 control resume。执行端不会领取队列里的其他单。
+
+```sh
+./pos checkpoint run "$GRANT"
+```
+
+成功、拒绝或失联后均可再次只读查询。撤销或失效后保持原状。claimed 只证明已领取，看 claimed_attempt 的 state、completed、reused 与 claimed_receipt 的 execution、verification、scope。与当前 task 的尝试号一致且核验通过时，可用 JOB 取两组已记录的摘要。
+
+```sh
+./pos --read-only checkpoint status --grant "$GRANT"
+./pos --read-only outcome --job "$JOB" --recorded-cases
+./pos --read-only node status --attempt "$ATTEMPT_ID"
+```
+
+报告核验覆盖的仿真点数和真机未知项。若当前工作单已有后续尝试，不能挪用其回执或结果。ATTEMPT_ID 取 claimed_attempt.id 的完整值。核对 requested_worker.attempt、recorded_pid 和 present。缺测、没有对应行或结果未知时保留未知。不自动签新许可或重试。网页切换后如已无权威索引，实验投影不能找回工作单。
+
 ## 换到新网页工作区
 
 使用已连接个人 GitHub 的干净主线检出。实验必须已获授权保存在同一账号的私有资产库。新对话只给研究问题，例如“继续 personal-os 主线，读取我私有资产库中的 PWM 实验。复核来源、两组结果和未知项，不重新采集或仿真。”题面不提供任何答案。由当前 Codex 执行以下命令，无需再次启动模型。
