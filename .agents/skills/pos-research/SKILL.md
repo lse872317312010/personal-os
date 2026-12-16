@@ -25,6 +25,8 @@ description: Discover project capabilities, check evidence before research, and 
 
 收到[原节点的断点许可](../../../integrations/codex/README.md#凭许可号续办)时，用 `./pos --read-only checkpoint status --grant "$GRANT"`。若获明确授权、状态为 granted 且断点与授权相符，才可前台运行一次 `./pos checkpoint run "$GRANT"`。失联后重复查询。核实 claimed_attempt 和 claimed_receipt 属于本次，区分领取、复用、验证通过和实际进程退出。不要自行补签许可、解暂停、换单或重跑。
 
+原会话结束且许可号遗失时，确认有权查看本机断点后，用 `./pos --read-only checkpoint find --query PWM` 或指定的引用查找。检查 total、more 和同一输入下的各张原仿真回执。不要根据单号、排序、最近一条或仅一张暂停单推断许可。无法区分多个候选时列出区别并停止。
+
 本机已开放的混合队列先用 `./pos --read-only node plan` 检查节点限制和下一张可领的单。只获准执行指定任务时，必须确认 selected 与它相同，使用 `./pos worker --expect "$JOB"`。拒绝后重新核对，不省略 ID 尝试其他单。
 
 刚从快照恢复且只获准续办一张单时，不执行整队 `node resume`。按[单次续办条件](../../../docs/LOCAL_RECOVERY.md#仅续办一个断点)核对唯一目录、原提交键、回执、暂停来源和所有旧进程。前提都满足且所有者明确授权时，才可用 `node resume-one` 在前台续办指定断点。普通暂停、无断点或结果未知时保持现状。

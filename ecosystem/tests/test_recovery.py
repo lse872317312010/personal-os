@@ -3,8 +3,10 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,24 +20,42 @@ from ecosystem.tests.test_study import fixture
 
 @unittest.skipUnless(os.getenv("OEAL_ROOT"), "requires the pinned OEAL model")
 class Recovery(Local):
+    @classmethod
+    def _model_args(cls):
+        return SimpleNamespace(project="frames", source=cls.frames, sample="test", timeout=20,
+                               oeal=Path(os.environ["OEAL_ROOT"]), key="model")
+
+    @classmethod
+    def setUpClass(cls):
+        # Share the committed synthetic inputs and one real simulation. Keep
+        # the seed read-only and submit all work in each test's own index.
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        home = Path(tmp.name)
+        cls.frames = home / "frames"
+        fixture(cls.frames)
+        subprocess.run([sys.executable, "integrations/local_catalog.py", "--archive", cls.frames],
+                       env={**os.environ, "POS_HOME": str(home)}, capture_output=True,
+                       check=True, timeout=30)
+        seed = Registry(home)
+        with closing(seed.db):
+            first = study(seed, cls._model_args())
+        cls.ref = first["asset"]
+        cls.original = first["receipt"]
+        cls.seed = Registry(home, readonly=True)
+        cls.addClassCleanup(cls.seed.db.close)
+
     def setUp(self):
         super().setUp()
-        local = self.home / "frames"
-        fixture(local)
+        self.seed.db.backup(self.reg.db)
+        (self.home / "private.json").write_bytes((self.seed.home / "private.json").read_bytes())
+        self.reg.db.close()
         self.env = {**os.environ, "POS_HOME": str(self.home)}
-        subprocess.run([sys.executable, "integrations/local_catalog.py", "--archive", local],
-                       env=self.env, capture_output=True, check=True)
-        self.reg = Registry(self.home)
+        self.reg = Registry(self.home, existing_only=True)
         self.addCleanup(self.reg.db.close)
-        self.operator = Registry(self.home)
+        self.operator = Registry(self.home, existing_only=True)
         self.addCleanup(self.operator.db.close)
-        model = Path(os.environ["OEAL_ROOT"])
-        args = SimpleNamespace(project="frames", source=local, sample="test", timeout=20,
-                               oeal=model, key="model")
-        self.model_args = args
-        first = study(self.reg, args)
-        self.ref = first["asset"]
-        self.original = first["receipt"]
+        self.model_args = self._model_args()
         self.job = jobs.submit(self.reg, self.ref, "task-A", 7, 10)["id"]
 
     def _paused_copy(self, *, owner_paused=False):

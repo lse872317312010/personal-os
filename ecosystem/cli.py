@@ -56,6 +56,10 @@ def parser():
                          help="include the two saved case summaries of a completed verification")
     continuation = sub.add_parser("checkpoint", help="One local continuation of a pinned paused check")
     commands = continuation.add_subparsers(dest="action", required=True)
+    find = commands.add_parser("find", help="Look up local grants by topic or reference, without execution")
+    find.add_argument("--query", required=True, help="literal part of the input, receipt, job or grant ID")
+    find.add_argument("--limit", type=int, default=50)
+    find.add_argument("--offset", type=int, default=0)
     commands.add_parser("preview", help="Owner: review a paused checkpoint using submit JSON on stdin")
     grant = commands.add_parser("grant", help="Owner: authorize one continuation using submit JSON on stdin")
     grant.add_argument("--expect", required=True, help="expected digest from checkpoint preview")
@@ -218,6 +222,8 @@ def dispatch(reg, a):
                 return jobs.history(reg, a.ref, a.limit, a.offset)
             return page(reg, cmd, a.query, a.limit, a.offset)
     if paged:
+        if cmd == "checkpoint" and a.action == "find":
+            return checkpoint.find(reg, a.query, a.limit, a.offset)
         if cmd == "node" and a.action == "plan":
             return scheduling.plan(reg, a.limit, a.offset)
         if cmd == "discover":
@@ -285,7 +291,7 @@ def dispatch(reg, a):
 
 def _open_registry(a):
     if a.read_only or a.cmd in ("discover", "reuse", "handoff", "outcome") or (
-            a.cmd == "checkpoint" and a.action in ("status", "preview")) or (
+            a.cmd == "checkpoint" and a.action in ("status", "preview", "find")) or (
             a.cmd == "node" and a.action in ("status", "plan")):
         return Registry(directory(True), a.timeout, readonly=True)
 

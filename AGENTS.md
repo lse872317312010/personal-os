@@ -8,6 +8,8 @@
 
 只收到断点许可号时，先用 `./pos --read-only checkpoint status --grant "$GRANT"`。只有状态为 granted 且所有者已允许本次前台续办时，才按[断点接手步骤](integrations/codex/README.md#凭许可号续办)执行这一张。不要解暂停整队。领取后查该次回执，失联先核对。
 
+接续已有核验，原会话已结束且许可号也丢失时，获准查原索引的许可后，可用 `./pos --read-only checkpoint find --query PWM` 查找。核对 total、more、状态和原仿真回执，再按许可号查详情。多个候选无法区分时保留歧义。仅凭主题或搜索结果不得执行。
+
 ## 交付与合并
 
 项目所有者已授权 Agent 负责自己交付的常规 PR。完成开发、审查和验证后，直接合入 `main` 并核实结果，无需让用户手动点击合并或再次批准常规合并。

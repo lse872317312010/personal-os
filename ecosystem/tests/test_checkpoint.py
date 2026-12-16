@@ -58,6 +58,134 @@ class Checkpoint(Local):
         checked = checkpoint.preview(self.reg, ticket)
         return checkpoint.grant(self.reg, ticket, checked["expected"], key)
 
+    def test_find_pages_all_grants_for_one_job_in_issue_order_without_writes(self):
+        # Neither sorting the random IDs nor grouping by job preserves issue order.
+        with patch.object(checkpoint.secrets, "token_hex", side_effect=[c * 64 for c in "f1c"]):
+            revoked = self.issue("private-first")
+            checkpoint.revoke(self.reg, revoked["id"])
+            stale = self.issue("private-second")
+            node.control(self.reg, "configure", "limits", {"max_workers": 1})
+            live = self.issue("private-third")
+        reader = Registry(self.home, readonly=True)
+        self.addCleanup(reader.db.close)
+        index = self.home / "registry.db"
+        before = index.read_bytes()
+        result = checkpoint.find(reader, "PwM")
+        self.assertEqual(result["schema"], "pos.checkpoint-list/1")
+        self.assertEqual((result["query"], result["limit"], result["offset"]), ("PwM", 50, 0))
+        self.assertIs(result["more"], False)
+        rows = result["items"]
+        self.assertEqual([row["id"] for row in rows], [g["id"] for g in (revoked, stale, live)])
+        self.assertEqual([row["state"] for row in rows], ["revoked", "stale", "granted"])
+        for row in rows:
+            self.assertEqual((row["job"], row["attempt"], row["task_state"]), (self.job, 1, "paused"))
+            self.assertEqual(row["input"], self.ticket["input"])
+            self.assertEqual(row["input_receipt"], self.ticket["input_receipt"])
+        for secret in (b"private-", b'"target"', b'"key"'):
+            self.assertNotIn(secret, encode(result))
+
+        page = self.cli("--read-only", "checkpoint", "find", "--query", "PwM", "--limit", "1",
+                        "--offset", "1")
+        self.assertEqual((page["limit"], page["offset"], page["items"]), (1, 1, rows[1:2]))
+        self.assertIs(page["more"], True)
+        last = checkpoint.find(reader, "PwM", limit=1, offset=2)
+        self.assertEqual(last["items"], rows[2:])
+        self.assertIs(last["more"], False)
+        self.assertEqual(index.read_bytes(), before)
+        self.assertEqual(jobs.outcome(self.reg, "target"), self.before)
+
+        checkpoint.run(self.reg, live["id"])
+        claimed, = checkpoint.find(reader, live["id"][2:18].upper(), limit=1)["items"]
+        self.assertEqual((claimed["id"], claimed["state"], claimed["task_state"], claimed["attempt"]),
+                         (live["id"], "claimed", "completed", 1))
+
+    def test_find_matches_only_literal_reference_substrings_and_requires_an_index(self):
+        self.assertEqual(checkpoint.find(self.reg, "PWM")["items"], [])
+        grant = self.issue("private-permit")
+        for query in (self.job[:15].upper(), "LsE@", self.ticket["input_receipt"][:15].upper()):
+            with self.subTest(query=query):
+                row, = checkpoint.find(self.reg, query)["items"]
+                self.assertEqual(row["id"], grant["id"])
+        for query in ("%", "_", ".*", "private-permit", "target", "granted", "paused",
+                      "input_receipt", grant["expected"], grant["version"], "x" * 256):
+            with self.subTest(query=query):
+                empty = checkpoint.find(self.reg, query)
+                self.assertEqual(empty["items"], [])
+                self.assertIs(empty["more"], False)
+        for query in ("", " \t\n", "x" * 257):
+            with self.subTest(query=query), self.assertRaises(Error):
+                checkpoint.find(self.reg, query)
+        for limit, offset in ((0, 0), (101, 0), (True, 0), (1, -1), (1, 2**31)):
+            with self.subTest(limit=limit, offset=offset), self.assertRaises(Error):
+                checkpoint.find(self.reg, "PWM", limit, offset)
+        absent = self.home / "absent"
+        self.cli("--read-only", "checkpoint", "find", "--query", "PWM", code=3, home=absent)
+        self.assertFalse(absent.exists())
+
+    def test_find_keeps_ambiguous_matches_together_across_a_concurrent_node_pause(self):
+        one = self.issue("first")
+        second = jobs.submit(self.reg, self.ticket["input"], "another", 2, 20,
+                             receipt_id=self.ticket["input_receipt"])
+        jobs.work(self.reg, 1, expect=second["id"])
+        two = self.issue("second", second)
+        self.reg.db.execute("PRAGMA journal_mode=WAL")
+        reader = Registry(self.home, readonly=True)
+        self.addCleanup(reader.db.close)
+        original = checkpoint._status
+
+        def interleave(reg, data, **kwargs):
+            result = original(reg, data, **kwargs)
+            if data["id"] == one["id"]:
+                node.control(self.reg, "pause", "owner")
+            return result
+
+        with patch.object(checkpoint, "_status", interleave):
+            page = checkpoint.find(reader, self.ticket["input_receipt"])
+        self.assertEqual(page["total"], 2)
+        self.assertNotIn("selected", page)
+        self.assertEqual([(i["job"], i["state"]) for i in page["items"]],
+                         [(one["job"], "granted"), (two["job"], "granted")])
+        current = checkpoint.find(reader, "PWM")
+        self.assertEqual([i["state"] for i in current["items"]], ["stale", "stale"])
+        self.assertEqual(node.status(self.reg)["tasks"], {"paused": 2})
+
+    def test_find_uses_one_checked_submission_per_job_and_never_caches_across_reads(self):
+        for index in range(3):
+            checkpoint.revoke(self.reg, self.issue(f"earlier-{index}")["id"])
+        self.issue("now")
+        with patch.object(jobs, "submitted_job", wraps=jobs.submitted_job) as read:
+            self.assertEqual(checkpoint.find(self.reg, "pwm")["total"], 4)
+            read.assert_called_once()
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM requests WHERE key='target'")
+        with self.assertRaises(Error):
+            checkpoint.find(self.reg, "pwm")
+
+    def test_find_cannot_report_a_unique_match_if_either_grant_record_is_missing(self):
+        old = self.issue("earlier")
+        node.control(self.reg, "configure", "limits", {"max_workers": 1})
+        self.issue("intact")
+        proof = self.reg.get("work.grant", old["id"])
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM records WHERE kind='work.grant' AND ref=?", (old["id"],))
+        with self.assertRaises(Error):
+            checkpoint.find(self.reg, "PWM", limit=1)
+        with self.reg.db:
+            self.reg._store("work.grant", old["id"], proof)
+            self.reg.db.execute("DELETE FROM requests WHERE key='earlier'")
+        with self.assertRaises(Error):
+            checkpoint.find(self.reg, "PWM", limit=1)
+
+    def test_find_rejects_incomplete_revocation_evidence(self):
+        revoked = self.issue("revoked")
+        checkpoint.revoke(self.reg, revoked["id"])
+        self.issue("active")
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM records WHERE kind='work.grant-revoke' AND ref=?",
+                                (revoked["id"],))
+        with self.assertRaises(Error):
+            checkpoint.find(self.reg, self.job)
+
     def test_exact_ticket_and_pause_required_and_replay_cannot_undo_revocation(self):
         wrong = dict(self.ticket, input_receipt="sim-" + "a" * 64)
         plain = jobs.submit(self.reg, self.ticket["input"], "plain", 1, 20)
