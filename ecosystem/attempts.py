@@ -50,6 +50,11 @@ def _restore(reg, row, stamp):
     end = optional(reg, "work.end", previous_id)
     if not end or end["state"] != "paused":
         return []
+    return paused_steps(reg, previous_id, stamp, end)
+
+
+def paused_steps(reg, previous_id, stamp, end):
+    require(end["state"] == "paused" and end["receipt"] is None, "not a paused checkpoint", 4)
     prior = reg.get("work.start", previous_id)
     require(prior["id"] == previous_id and prior["snapshot"] == stamp and
             prior["verifier"] == VERSION, "paused input or verifier changed", 4)
@@ -60,7 +65,7 @@ def _restore(reg, row, stamp):
     return restored
 
 
-def start_attempt(reg, row, now, *, pause_on_pressure=False):
+def start_attempt(reg, row, now, *, pause_on_pressure=False, grant_id=None):
     """Only a cleanly paused attempt can donate work. Unknowns require fresh verification."""
     stamp = snapshot(row)
     try:
@@ -74,6 +79,8 @@ def start_attempt(reg, row, now, *, pause_on_pressure=False):
                   deadline_ms=now + row["spec"]["budget"]["seconds"] * 1000)
     if pause_on_pressure:
         record["pause_on_pressure"] = True
+    if grant_id is not None:
+        record["checkpoint_grant"] = grant_id
     reg._store("work.start", key(row), record)
 
 

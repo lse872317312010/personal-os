@@ -23,6 +23,8 @@ description: Discover project capabilities, check evidence before research, and 
 
 单张工作单的控制回复丢失时，用 `./pos --read-only task "$JOB" --control-key "$CONTROL_KEY"` 查[原控制与当前状态](../../../ecosystem/README.md#单张工作单的控制回复丢失)。旧记录的历史状态可能无法确定。缺记录或键冲突时先核对原索引，重发可能改变后来者的决定。
 
+收到[原节点的断点许可](../../../integrations/codex/README.md#凭许可号续办)时，用 `./pos --read-only checkpoint status --grant "$GRANT"`。若获明确授权、状态为 granted 且断点与授权相符，才可前台运行一次 `./pos checkpoint run "$GRANT"`。失联后重复查询。核实 claimed_attempt 和 claimed_receipt 属于本次，区分领取、复用、验证通过和实际进程退出。不要自行补签许可、解暂停、换单或重跑。
+
 本机已开放的混合队列先用 `./pos --read-only node plan` 检查节点限制和下一张可领的单。只获准执行指定任务时，必须确认 selected 与它相同，使用 `./pos worker --expect "$JOB"`。拒绝后重新核对，不省略 ID 尝试其他单。
 
 刚从快照恢复且只获准续办一张单时，不执行整队 `node resume`。按[单次续办条件](../../../docs/LOCAL_RECOVERY.md#仅续办一个断点)核对唯一目录、原提交键、回执、暂停来源和所有旧进程。前提都满足且所有者明确授权时，才可用 `node resume-one` 在前台续办指定断点。普通暂停、无断点或结果未知时保持现状。

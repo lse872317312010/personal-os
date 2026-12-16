@@ -3,6 +3,7 @@ import platform
 import sys
 import time
 from itertools import combinations
+from re import fullmatch
 
 from . import attempts, resources
 from .core import decode, digest, encode, require, validate_key
@@ -27,13 +28,21 @@ def _policy_at(reg, ref):
     require(record["schema"] == SCHEMA and type(record["generation"]) is int and
             f"{record['generation']:020d}" == ref and type(record["paused"]) is bool
             and type(record["watched"]) is list, "invalid node policy", 4)
+    if "last_control_generation" in record:
+        last = record["last_control_generation"]
+        require(type(last) is int and 0 <= last < record["generation"],
+                "invalid node control generation", 4)
     _validate(record["limits"])
     return record
 
 
 def policy(reg):
-    row = reg.db.execute("SELECT ref FROM records WHERE kind='node.policy' ORDER BY ref DESC LIMIT 1").fetchone()
-    return _policy_at(reg, row["ref"] if row else None)
+    ref, control = reg.db.execute("""SELECT
+        (SELECT max(ref) FROM records WHERE kind='node.policy'),
+        (SELECT max(ref) FROM records WHERE kind='node.control')""").fetchone()
+    # Dropping the latest pause record must not reveal an older open policy.
+    require(control is None or (ref is not None and ref >= control), "missing node control policy", 4)
+    return _policy_at(reg, ref)
 
 
 def queued_state(reg):
@@ -104,10 +113,14 @@ def _observe_workers(reg, ids):
     return workers
 
 
-def _store_policy(reg, current, limits, paused, watched):
+def _store_policy(reg, current, limits, paused, watched, *, watch_only=False):
     generation = current["generation"] + 1
     record = dict(schema=SCHEMA, generation=generation, paused=paused,
                   limits=limits, watched=watched)
+    if watch_only:
+        # Keep the strict generation for snapshot holds. Tracking process
+        # exit alone must not revoke an unrelated job's permission.
+        record["last_control_generation"] = current.get("last_control_generation", current["generation"])
     reg._store("node.policy", f"{generation:020d}", record)
     return record
 
@@ -121,7 +134,18 @@ def watch_exit(reg, ref):
     if not current["paused"]:
         # Retain only unresolved workers across successive claims.
         watched = [w["attempt"] for w in _observe_workers(reg, watched) if w["present"] is not False]
-    _store_policy(reg, current, current["limits"], current["paused"], sorted([*watched, ref]))
+    _store_policy(reg, current, current["limits"], current["paused"], sorted([*watched, ref]),
+                  watch_only=True)
+
+
+def require_prior_exit(reg, job, number):
+    # Embedded workers and older releases may not appear in the watch list.
+    # Check only this task's journal, including earlier abandoned attempts.
+    for epoch in range(number, 0, -1):
+        ref = f"{job}.{epoch}"
+        start = attempts.optional(reg, "work.start", ref)
+        require(start and start["id"] == ref and resources.process_sample(start)["present"] is False,
+                "previous worker exit unconfirmed", 4)
 
 
 def uninitialized(home):
@@ -198,7 +222,23 @@ def _recorded_control(reg, key, current):
                 same_generation=number == current["generation"], settings_match=matches)
 
 
-def status(reg, *, key=None):
+def _requested_worker(reg, ref, workers):
+    """A completed process can leave the watch list before its owner checks it."""
+    require(isinstance(ref, str) and fullmatch(r"job-[0-9a-f]{64}\.[1-9][0-9]{0,18}", ref),
+            "expected a job attempt ID")
+    job, number = ref.split(".")
+    start = reg.get("work.start", ref)
+    row = reg.db.execute("SELECT attempt FROM jobs WHERE id=?", (job,)).fetchone()
+    require(row and int(number) <= row[0] and start["id"] == ref and
+            start["schema"] == "pos.attempt/1" and type(start["pid"]) is int and start["pid"] > 0,
+            "worker identity mismatch", 4)
+    for worker in workers:
+        if worker["attempt"] == ref:
+            return worker
+    return dict(attempt=ref, recorded_pid=start["pid"], **resources.process_sample(start))
+
+
+def status(reg, *, key=None, attempt=None):
     """Combine an atomic queue snapshot with a best-effort resource observation."""
     sample = resources.observe(reg.home)
     with reg.db:
@@ -209,6 +249,7 @@ def status(reg, *, key=None):
         counts = dict(reg.db.execute("SELECT state,count(*) FROM jobs GROUP BY state"))
         watched = current["watched"]
         workers = _observe_workers(reg, sorted(set(watched) | set(active)))
+        requested = _requested_worker(reg, attempt, workers) if attempt is not None else None
         initial = None
         recovery = []
         if current["paused"]:
@@ -236,6 +277,8 @@ def status(reg, *, key=None):
         result["initial_hold"] = initial
     if control_record:
         result["recorded_control"] = control_record
+    if requested:
+        result["requested_worker"] = requested
     if recovery:
         result["recovery_workers"] = recovery
     return result
@@ -279,6 +322,7 @@ def control(reg, action, key, changes=None, *, ack_unobserved=False):
             paused, watched = False, []
             reg.db.execute("UPDATE jobs SET state='queued',updated=CURRENT_TIMESTAMP WHERE state='node_held'")
         record = _store_policy(reg, current, limits, paused, watched)
+        reg._store("node.control", f"{record['generation']:020d}", dict(sha256=digest(encode(record))))
         reply = dict(persisted=True, policy=record,
                      tasks=dict(reg.db.execute("SELECT state,count(*) FROM jobs GROUP BY state")))
         return dict(reply, node_control_sha256=_binding(key, fingerprint, reply))
