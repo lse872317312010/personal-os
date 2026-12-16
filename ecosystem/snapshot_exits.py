@@ -19,28 +19,38 @@ def _identity(ref, start, end):
     return digest(encode([ref, start, end]))
 
 
+def complete_history(reg):
+    """A missing start cannot count as an exited process, even off the watch list."""
+    limits = dict(reg.db.execute("SELECT id,attempt FROM jobs"))
+    if not all(type(n) is int and n >= 0 for n in limits.values()):
+        return False
+    # Unique, in-range refs and the exact total prove full coverage without
+    # iterating an untrusted range. Each start must have its own end.
+    seen = 0
+    for ref, end in reg.db.execute("""SELECT s.ref,e.ref FROM records s LEFT JOIN records e
+            ON e.kind='work.end' AND e.ref=s.ref WHERE s.kind='work.start'"""):
+        job, _, number = ref.rpartition(".")
+        if not end or not fullmatch("[1-9][0-9]{0,18}", number) or int(number) > limits.get(job, 0):
+            return False
+        seen += 1
+    endings, = reg.db.execute("SELECT count(*) FROM records WHERE kind='work.end'").fetchone()
+    return seen == sum(limits.values()) == endings
+
+
 def capture(copy, original_home, policy, tick):
     """Only write the staged copy. Never take a PID-only exit as a lock release."""
     require(worker_lifetime.scope() and not policy["paused"], "need an observable Linux source node", 4)
-    limits = dict(copy.db.execute("SELECT id,attempt FROM jobs"))
-    require(all(type(n) is int and n >= 0 for n in limits.values()), "invalid attempt counts", 4)
+    require(complete_history(copy), "incomplete source observations", 4)
     seen = {}
     for ref, start in copy.records("work.start", ""):
         tick()
-        job, _, number = ref.rpartition(".")
-        require(fullmatch("[1-9][0-9]{0,18}", number) and int(number) <= limits.get(job, 0),
-                "unexpected attempt outside job history", 4)
         end = attempts.optional(copy, "work.end", ref)
         require(end, "worker has not settled", 4)
         seen[ref] = _identity(ref, start, end)
         require(worker_lifetime.occupied(original_home, start) is False and
                 resources.process_sample(start, home=original_home)["present"] is False,
                 "worker exit not confirmed at source", 4)
-    # Unique, in-range refs and the exact total prove full coverage without
-    # iterating an untrusted range. Even unwatched legacy gaps must block.
-    endings, = copy.db.execute("SELECT count(*) FROM records WHERE kind='work.end'").fetchone()
-    require(seen and len(seen) == sum(limits.values()) == endings and set(policy["watched"]) <= seen.keys(),
-            "incomplete source observations", 4)
+    require(seen and set(policy["watched"]) <= seen.keys(), "incomplete source observations", 4)
     copy._store(KIND, str(policy["generation"]),
                 dict(schema=SCHEMA, policy=digest(encode(policy)), attempts=seen))
 

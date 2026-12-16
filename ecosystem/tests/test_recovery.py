@@ -1356,3 +1356,173 @@ jobs.work(reg)
             self.reg.db.execute("UPDATE jobs SET checkpoint='different'")
         with self.assertRaises(Error), self.reg.db:
             jobs.finish(self.reg, row, "failed", "late")
+
+    def test_resume_one_from_submit_keeps_other_work_held_and_recovers_by_pin(self):
+        ticket = jobs.submit(self.reg, self.ref, "first", 9, 20, receipt_id=self.original)
+        other = jobs.submit(self.reg, self.ref, "second", 8, 20, receipt_id=self.original)
+        job = ticket["id"]
+        folder, home = self.home / "bundle", self.home / "restored"
+        pin = snapshot.save(self.home, folder, 20)["sha256"]
+        snapshot.restore(folder, pin, home, 20)
+        copy = Registry(home, existing_only=True)
+        self.addCleanup(copy.db.close)
+        held = jobs.outcome(copy, ticket=other)
+        self.assertEqual(held["task"]["state"], "node_held")
+        wrong = dict(ticket, input_receipt="sim-" + "f" * 64)
+        for invalid in (wrong, other):
+            with self.assertRaises(Error) as caught:
+                jobs.resume_one(copy, None, pin, "once", ticket=invalid)
+            self.assertEqual(caught.exception.code, 4)
+        self.assertEqual(jobs.get(copy, job)["attempt"], 0)
+        raw = encode(dict(schema="pos.cli/1", ok=True, data=ticket))
+        reply = self.cli("node", "resume-one", "--from-submit", "--from-snapshot", pin,
+                         "--key", "once", home=home, stdin=raw)
+
+        # A caller missing the reply and the grant key still has the original ticket and pin.
+        reader = Registry(home, readonly=True)
+        with closing(reader.db), patch.object(verification, "verify_case", side_effect=AssertionError):
+            saved = jobs.outcome(reader, ticket=ticket, admission_snapshot=pin, recorded_cases=True)
+        self.assertEqual(saved, jobs.outcome(copy, job=job, admission_key="once", recorded_cases=True))
+        self.assertEqual(reply, dict(admission=saved["admission"], replayed=False, task=saved["task"]))
+        self.assertEqual(saved["admission"]["attempt"], 1)
+        self.assertEqual(saved["admission"]["snapshot"], pin)
+        self.assertEqual(saved["admitted_attempt"], saved["attempt"])
+        self.assertEqual(saved["task"]["state"], "completed")
+        self.assertEqual(saved["task"]["progress"], dict(completed=2, total=2, reused=0))
+        self.assertEqual(saved["receipt"]["id"], job + ".1")
+        self.assertEqual(saved["receipt"]["verification"], "passed")
+        self.assertIn(self.original, saved["receipt"]["result"])
+        self.assertFalse(saved["recorded"]["recomputed"])
+        self.assertEqual(saved["recorded"]["cases"], self.reg.payload(self.ref)["check"]["cases"])
+        with self.assertRaises(Error):
+            jobs.resume_one(copy, job, pin, "once")
+        with self.assertRaises(Error):
+            jobs.resume_one(copy, None, pin, "once", ticket=wrong)
+        self.assertEqual(jobs.resume_one(copy, None, pin, "once", ticket=ticket), dict(reply, replayed=True))
+        with self.assertRaises(Error):
+            jobs.resume_one(copy, None, pin, "another", ticket=other)
+        status = node.status(copy)
+        self.assertTrue(status["policy"]["paused"])
+        self.assertNotIn("initial_hold", status)
+        self.assertEqual(jobs.work(copy), {"state": "idle"})
+        self.assertEqual(jobs.outcome(copy, ticket=other), held)
+        self.assertEqual(jobs.get(self.reg, job)["state"], "queued")
+        self.assertEqual(snapshot.save(home, self.home / "next", 20)["counts"]["records"]["work.resume"], 1)
+        original_hash = digest(encode(["resume-one/1", job, pin]))
+        with self.assertRaisesRegex(Error, "key conflict"):
+            copy._prior("once", original_hash)
+        broken = dict(copy.get("snapshot.restore", pin), first_version="0" * 64)
+        with copy.db:
+            copy.db.execute("UPDATE records SET body=?,digest=? WHERE kind='snapshot.restore'",
+                            (encode(broken), digest(encode(broken))))
+        with self.assertRaises(Error):
+            jobs.outcome(copy, ticket=ticket, admission_snapshot=pin)
+
+    def _held_queue(self, *, sealed=False):
+        folder, home = self.home / "bundle", self.home / "restored"
+        pin = snapshot.save(self.home, folder, 20, record_exits=sealed)["sha256"]
+        snapshot.restore(folder, pin, home, 20)
+        copy = Registry(home, existing_only=True)
+        self.addCleanup(copy.db.close)
+        return copy, pin
+
+    def test_first_claim_obeys_both_queue_orders_and_later_pauses(self):
+        ticket = jobs.submit(self.reg, self.ref, "target", 8, 20, receipt_id=self.original)
+        later = jobs.submit(self.reg, self.ref, "same", 8, 20, receipt_id=self.original)
+        copy, pin = self._held_queue()
+        self.assertEqual(node.status(copy)["initial_hold"]["first_job"], ticket["id"])
+        self.assertIsNone(scheduling.plan(copy, 5, 0)["selected"])
+        with self.assertRaises(Error):
+            jobs.resume_one(copy, None, pin, "one", ticket=later)
+        with patch.object(node, "resource_reasons", return_value=["memory_below_reserve"]), \
+                self.assertRaises(Error):
+            jobs.resume_one(copy, None, pin, "one", ticket=ticket)
+        new = jobs.submit(copy, self.ref, "higher", 9, 20, receipt_id=self.original)
+        for blocked in (ticket, new):
+            with self.assertRaises(Error):
+                jobs.resume_one(copy, None, pin, "one", ticket=blocked)
+        jobs.control(copy, new["id"], "cancel", "withdraw")
+        jobs.control(copy, ticket["id"], "pause", "stop")
+        jobs.control(copy, ticket["id"], "resume", "again")
+        self.assertEqual(jobs.get(copy, ticket["id"])["state"], "node_held")
+        with self.assertRaises(Error):
+            jobs.resume_one(copy, None, pin, "one", ticket=ticket)
+        with copy.db:
+            copy.db.execute("DELETE FROM requests WHERE key='stop'")
+        with self.assertRaises(Error):
+            jobs.resume_one(copy, None, pin, "one", ticket=ticket)
+        self.assertEqual(jobs.get(copy, ticket["id"])["attempt"], 0)
+        self.assertFalse(copy.db.execute("SELECT 1 FROM requests WHERE key='one'").fetchone())
+
+    def test_first_claim_cannot_skip_an_unattempted_content_only_head(self):
+        ticket = jobs.submit(self.reg, self.ref, "same-priority", 7, 20, receipt_id=self.original)
+        copy, pin = self._held_queue()
+        self.assertNotIn("first_job", node.status(copy)["initial_hold"])
+        jobs.control(copy, self.job, "cancel", "withdraw")
+        with self.assertRaises(Error):
+            jobs.resume_one(copy, None, pin, "one", ticket=ticket)
+        self.assertEqual(jobs.get(copy, ticket["id"])["attempt"], 0)
+
+    def test_first_claim_cannot_assume_an_unwatched_worker_exited(self):
+        jobs.work(self.reg, expect=self.job)
+        ticket = jobs.submit(self.reg, self.ref, "target", 8, 20, receipt_id=self.original)
+        copy, pin = self._held_queue()
+        self.assertEqual(node.policy(copy)["watched"], [])
+        self.assertEqual(copy.get("snapshot.restore", pin)["unconfirmed"], [self.job + ".1"])
+        with self.assertRaises(Error):
+            jobs.resume_one(copy, None, pin, "one", ticket=ticket)
+        self.assertEqual(jobs.get(copy, ticket["id"])["attempt"], 0)
+
+    def test_missing_earlier_journal_blocks_single_claim_but_allows_recovery(self):
+        jobs.work(self.reg, 1, expect=self.job)
+        jobs.control(self.reg, self.job, "resume", "next")
+        jobs.work(self.reg, expect=self.job)
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM records WHERE ref=? AND kind IN ('work.start','work.end')",
+                                (self.job + ".1",))
+        ticket = jobs.submit(self.reg, self.ref, "target", 8, 20, receipt_id=self.original)
+        with patch.object(resources, "process_sample", return_value=dict(present=False)):
+            copy, pin = self._held_queue()
+            self.assertNotIn("first_job", node.status(copy)["initial_hold"])
+            with self.assertRaisesRegex(Error, "incomplete worker history"):
+                jobs.resume_one(copy, None, pin, "one", ticket=ticket)
+        self.assertEqual(jobs.outcome(copy, ticket=ticket)["task"]["state"], "node_held")
+
+    def test_first_claim_can_use_sealed_history_without_a_paused_task(self):
+        previous = self._linux_pause()
+        jobs.control(self.reg, previous, "resume", "confirm")
+        self.cli("worker", "--expect", previous)
+        ticket = jobs.submit(self.reg, self.ref, "target", 8, 20, receipt_id=self.original)
+        copy, pin = self._held_queue(sealed=True)
+        with patch("ecosystem.worker_lifetime.scope", return_value=[1, 1]):
+            self.assertTrue(node.status(copy)["workers"][0]["exited_before_backup"])
+            result = jobs.resume_one(copy, None, pin, "one", ticket=ticket)
+        self.assertEqual(result["task"]["state"], "completed")
+        self.assertEqual(result["admission"]["attempt"], 1)
+        self.assertTrue(node.policy(copy)["paused"])
+
+    @unittest.skipIf(resources.psutil is None, "requires process observation")
+    def test_resume_one_checkpoint_key_cannot_replay_as_first_claim(self):
+        copy, job, pin = self._paused_copy()
+        ticket = jobs.outcome(copy, job=job)["submission"]
+        reply = jobs.resume_one(copy, job, pin, "once")
+        with self.assertRaises(Error):
+            jobs.resume_one(copy, None, pin, "once", ticket=ticket)
+        self.assertEqual(jobs.resume_one(copy, job, pin, "once"), dict(reply, replayed=True))
+
+    def test_resume_one_requires_exactly_one_selector(self):
+        from ecosystem.cli import parser
+
+        command = parser()
+
+        def parse(*selectors):
+            return command.parse_args(["node", "resume-one", *selectors, "--from-snapshot", "a" * 64,
+                                       "--key", "once"])
+
+        self.assertEqual(parse(self.job).ref, self.job)
+        self.assertTrue(parse("--from-submit").from_submit)
+        for selectors in ([], [self.job, "--from-submit"], ["--from-submit", self.job]):
+            with self.subTest(selectors=selectors):
+                with self.assertRaises(Error) as caught:
+                    parse(*selectors)
+                self.assertEqual(caught.exception.code, 2)

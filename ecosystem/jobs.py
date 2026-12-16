@@ -140,13 +140,19 @@ def latest_outcome(reg, row):
     return latest, receipt
 
 
+def _admission_request(job, pin, first):
+    # An older client must not replay a first claim as a checkpoint grant.
+    return ["resume-first/1" if first else "resume-one/1", job, pin]
+
+
 def check_admission(key, fingerprint, reply, proof):
     """Match the saved resume-one request, its response and the journal binding."""
     require(isinstance(reply, dict) and reply.get("schema") == "pos.resume-admission/1" and
             set(reply) == {"schema", "persisted", "job", "snapshot", "attempt", "generation"} and
-            type(reply["attempt"]) is int and type(reply["generation"]) is int and
+            type(reply["attempt"]) is int and reply["attempt"] > 0 and type(reply["generation"]) is int and
             reply.get("persisted") is True and proof == digest(encode([key, reply])) and
-            fingerprint == digest(encode(["resume-one/1", reply["job"], reply["snapshot"]])),
+            fingerprint == digest(encode(_admission_request(reply["job"], reply["snapshot"],
+                                                           reply["attempt"] == 1))),
             "resume admission mismatch", 4)
 
 
@@ -154,21 +160,21 @@ def _admission_key(reg, job, pin):
     """Find a single local request. Never infer admission from task progress."""
     require(isinstance(pin, str) and fullmatch("[0-9a-f]{64}", pin),
             "expected the snapshot manifest SHA-256")
-    expected = digest(encode(["resume-one/1", job, pin]))
+    expected = [digest(encode(_admission_request(job, pin, first))) for first in (False, True)]
     found = None
     # A hold is usable once across ALL jobs. Also inspect replies mentioning
     # the pin, so another job or a damaged request hash cannot hide a conflict.
     for key, fingerprint, raw in reg.db.execute(
-            "SELECT key,hash,response FROM requests WHERE hash=? OR instr(response,?)>0",
-            (expected, pin)):
+            "SELECT key,hash,response FROM requests WHERE hash IN (?,?) OR instr(response,?)>0",
+            (*expected, pin)):
         try:
             reply = decode(raw)
         except (Error, ValueError, TypeError, RecursionError) as exc:
             raise Error("invalid stored admission", 4) from exc
         matches = (isinstance(reply, dict) and reply.get("schema") == "pos.resume-admission/1"
                    and reply.get("snapshot") == pin)
-        if fingerprint == expected or matches:
-            require(found is None and matches and fingerprint == expected and reply.get("job") == job
+        if fingerprint in expected or matches:
+            require(found is None and matches and fingerprint in expected and reply.get("job") == job
                     and isinstance(key, str) and key.strip() and len(key) <= 128,
                     "missing or ambiguous resume admission", 4)
             found = key
@@ -191,15 +197,23 @@ def _recorded_admission(reg, task, latest, key):
     # The grant may have outlived the original node hold and attempt.
     restored = attempts.optional(reg, "snapshot.restore", pin)
     number = reply["attempt"]
+    first = number == 1
     require(restored and restored["sha256"] == pin and restored["source_paused"] is False and
-            restored["held_generation"] == reply["generation"] and
-            task["id"] in restored["paused_versions"] and
-            type(number) is int and 1 < number <= task["attempt"],
+            restored["held_generation"] == reply["generation"] and number <= task["attempt"],
             "resume admission mismatch", 4)
+    if first:
+        version = restored.get("first_version")
+        require(restored.get("first_job") == task["id"] and not restored["reconciled"] and
+                "input_receipt" in task["spec"] and isinstance(version, str) and
+                fullmatch("[0-9a-f]{64}", version) and original.get("first_version") == version,
+                "first claim does not match the restored queue", 4)
+    else:
+        require(task["id"] in restored["paused_versions"], "resume admission mismatch", 4)
     rid = f"{task['id']}.{number}"
     start = attempts.optional(reg, "work.start", rid)
     require(start and start["id"] == rid and start["snapshot"] == attempts.snapshot(task)
-            and start["checkpoint_valid"] is True and 0 < len(start["restored"]) < attempts.STEPS,
+            and start["checkpoint_valid"] is True and
+            (start["restored"] == [] if first else 0 < len(start["restored"]) < attempts.STEPS),
             "resume attempt mismatch", 4)
     if number == task["attempt"]:
         return reply, latest
@@ -435,9 +449,38 @@ def paused_versions(reg):
     return versions
 
 
-def resume_one(reg, job, pin, key):
+def pause_history(reg, job):
+    # A pause and a resume can restore the same visible state and attempt.
+    toggles = [digest(encode([action, job])) for action in ("resume", "pause")]
+    changes = reg.db.execute("SELECT key,hash FROM requests WHERE hash IN (?,?) ORDER BY key", toggles)
+    return [tuple(r) for r in changes]
+
+
+def _first_version(reg, row):
+    return digest(encode([attempts.snapshot(row), pause_history(reg, row["id"])]))
+
+
+def first_queued(reg):
+    """Capture only the original eligible head, before queued rows become node holds."""
+    job = scheduling.next_job(reg)
+    if job is None:
+        return {}
+    row = _row(reg, job)
+    if row["attempt"] or row["receipt"] is not None or "input_receipt" not in row["spec"]:
+        return {}
+    return dict(first_job=job, first_version=_first_version(reg, row))
+
+
+def resume_one(reg, job, pin, key, *, ticket=None):
     """Owner grants a single foreground attempt, never general admission."""
     require(fullmatch("[0-9a-f]{64}", pin), "expected the snapshot manifest SHA-256")
+    first = ticket is not None
+    require(first == (job is None), "choose a checkpoint or a first submission")
+    if first:
+        require(isinstance(ticket, dict) and ticket.get("persisted") is True and
+                isinstance(ticket.get("id"), str) and "input_receipt" in ticket,
+                "expected a pinned submission")
+        job = ticket["id"]
     claimed = None
 
     def admit():
@@ -448,32 +491,49 @@ def resume_one(reg, job, pin, key):
                 restored.get("held_generation") == current["generation"],
                 "need the unchanged hold of this restored snapshot", 4)
         node.require_resume(reg, current, recovery=restored)
-        row = get(reg, job)
-        require(restored["paused_versions"].get(job) == paused_version(reg, row),
-                "expected an unchanged pinned pause from this snapshot", 4)
-        last = checked_pause(reg, row)
-        # Only this row becomes eligible, inside the transaction. Other
-        # processes see the hold before and after, including during execution.
         require(not reg.db.execute("SELECT 1 FROM jobs WHERE state='queued'").fetchone(),
                 "unexpected open queue", 4)
-        reg.db.execute("UPDATE jobs SET state='queued' WHERE id=?", (job,))
-        require(scheduling.next_job(reg) == job and not node.resource_reasons(reg),
-                "cannot run this checkpoint here", 4)
-        claimed = start_checkpoint(reg, row, last)
+        if first:
+            row, _ = submitted_job(reg, job, ticket)
+            require(restored["source_paused"] is False and not restored["reconciled"] and
+                    restored.get("first_job") == job and row["state"] == "node_held" and
+                    row["attempt"] == 0 and row["receipt"] is None and
+                    restored["first_version"] == _first_version(reg, row),
+                    "expected the unchanged pinned queue head from this snapshot", 4)
+            # All held rows compete in their original order without releasing any.
+            require(scheduling.next_job(reg, include_held=True) == job and not node.resource_reasons(reg),
+                    "cannot claim the original queue head here", 4)
+            claimed = _start(reg, job, one_shot=True, pause_on_pressure=True)
+        else:
+            row = get(reg, job)
+            require(restored["paused_versions"].get(job) == paused_version(reg, row),
+                    "expected an unchanged pinned pause from this snapshot", 4)
+            last = checked_pause(reg, row)
+            # A checkpoint is explicitly selected outside the waiting queue.
+            reg.db.execute("UPDATE jobs SET state='queued' WHERE id=?", (job,))
+            require(scheduling.next_job(reg) == job and not node.resource_reasons(reg),
+                    "cannot run this checkpoint here", 4)
+            claimed = start_checkpoint(reg, row, last)
         admission = dict(schema="pos.resume-admission/1", persisted=True, job=job, snapshot=pin,
                          attempt=claimed["attempt"], generation=current["generation"])
         # Exactly one use of this restore hold. The request table only hashes
         # inputs, so bind its reply to the key in the immutable journal too.
-        reg._store("work.resume", pin, dict(sha256=digest(encode([key, admission]))))
+        proof = dict(sha256=digest(encode([key, admission])))
+        if first:
+            proof["first_version"] = restored["first_version"]
+        reg._store("work.resume", pin, proof)
         return admission
 
-    request = ["resume-one/1", job, pin]
+    request = _admission_request(job, pin, first)
     admission = reg.transaction(key, request, admit)
     if claimed is not None:
         _run(reg, claimed, attempts.STEPS, True)
     else:
         original = attempts.optional(reg, "work.resume", pin)
         check_admission(key, digest(encode(request)), admission, original and original["sha256"])
+        require(first == (admission["attempt"] == 1), "wrong admission mode", 4)
+        if first:
+            submitted_job(reg, job, ticket)
     return dict(admission=admission, replayed=claimed is None, task=get(reg, job))
 
 

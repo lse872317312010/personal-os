@@ -170,8 +170,8 @@ def save(home, destination, timeout, *, record_exits=False):
         if record_exits:
             copy = Registry(stage, timeout, existing_only=True)
             with closing(copy.db), copy.db:
-                require(not node._active(copy) and jobs.paused_versions(copy),
-                        "need an idle node with a pinned paused task", 4)
+                require(not node._active(copy) and (jobs.paused_versions(copy) or jobs.first_queued(copy)),
+                        "need an idle node with a pinned checkpoint or queue head", 4)
                 snapshot_exits.capture(copy, home, node.policy(copy), lambda: _tick(deadline))
         current = _file(overlay, deadline) if overlay.exists() or overlay.is_symlink() else None
         require(current == original, "project overlay changed during backup", 4)
@@ -243,9 +243,12 @@ def restore(folder, pin, destination, timeout):
                     jobs.finish(reg, jobs.get(reg, job), "unknown",
                                 "snapshot of active work: check the original outcome before rechecking")
                 versions = jobs.paused_versions(reg)
+                first = {}
+                if not (source_paused or active) and snapshot_exits.complete_history(reg):
+                    first = jobs.first_queued(reg)
                 if binding:
-                    require(not active and versions, "ineligible exit evidence", 4)
-                unconfirmed = _unconfirmed(reg, deadline) if versions else []
+                    require(not active and (versions or first), "ineligible exit evidence", 4)
+                unconfirmed = _unconfirmed(reg, deadline) if versions or first else []
             held = node.control(reg, "pause", "hold-copy-" + pin)["policy"]
             require(held["paused"] and held == node.policy(reg), "restored node is not paused", 4)
             with db:
@@ -253,7 +256,7 @@ def restore(folder, pin, destination, timeout):
                            dict(sha256=pin, at_ms=jobs.now_ms(), reconciled=active,
                                 source_paused=source_paused,
                                 held_generation=held["generation"], paused_versions=versions,
-                                unconfirmed=unconfirmed, **({"exit_binding": binding} if binding else {})))
+                                unconfirmed=unconfirmed, **first, **({"exit_binding": binding} if binding else {})))
         counts = _audit(stage, timeout, deadline)
         require(not any(counts["tasks"].get(state) for state in (*attempts.ACTIVE, "queued")),
                 "active work in restored copy", 4)

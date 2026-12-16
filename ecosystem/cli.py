@@ -89,8 +89,11 @@ def parser():
     status = actions.add_parser("status")
     status.add_argument("--key", help="Check a previous node pause, resume or configure without replay")
     status.add_argument("--attempt", help="Observe the worker recorded for this specific attempt ID")
-    once = actions.add_parser("resume-one", help="Owner: continue one pinned checkpoint from a fresh restore")
-    once.add_argument("ref", metavar="JOB")
+    once = actions.add_parser("resume-one", help="Owner: permit one pinned check from a fresh restore")
+    pick = once.add_mutually_exclusive_group(required=True)
+    pick.add_argument("ref", metavar="JOB", nargs="?", help="continue one partial checkpoint")
+    pick.add_argument("--from-submit", action="store_true",
+                      help="first claim of the original queued head using the complete submit JSON on stdin")
     once.add_argument("--from-snapshot", required=True, metavar="SHA256")
     once.add_argument("--key", required=True)
     plan = actions.add_parser("plan", help="Preview eligible queued work without claiming it")
@@ -277,7 +280,8 @@ def dispatch(reg, a):
             return checkpoint.revoke(reg, a.grant)
         raise Error("unsupported checkpoint operation")
     if cmd == "node" and a.action == "resume-one":
-        return jobs.resume_one(reg, a.ref, a.from_snapshot, a.key)
+        ticket = read_submission(sys.stdin.buffer, a.timeout) if a.from_submit else None
+        return jobs.resume_one(reg, a.ref, a.from_snapshot, a.key, ticket=ticket)
     if cmd == "node":
         changes = {k: v for k, v in vars(a).items() if k in node.DEFAULTS and v is not None}
         return node.control(reg, a.action, a.key, changes,
