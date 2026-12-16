@@ -136,8 +136,11 @@ def parser():
                         help="check a historical brief on stdin against a retained digest, without an index")
     outcome.add_argument("--expect-submit", metavar="SHA256",
                          help="also match the original canonical submit reply digest with --from-brief")
-    outcome.add_argument("--brief", action="store_true",
+    summary = outcome.add_mutually_exclusive_group()
+    summary.add_argument("--brief", action="store_true",
                          help="emit a private historical summary of one local task without any execution grant")
+    summary.add_argument("--timeline", action="store_true",
+                         help="include all attempts of one local task in a private historical view (at most 100)")
     admission = outcome.add_mutually_exclusive_group()
     admission.add_argument("--admission-key", help="also check a past resume-one grant without claiming")
     admission.add_argument("--admission-snapshot", metavar="SHA256",
@@ -352,7 +355,7 @@ def dispatch(reg, a):
         ticket = read_submission(sys.stdin.buffer, a.timeout) if a.from_submit else None
         if a.brief:
             return brief.observe(reg, a.key, job=a.job, ticket=ticket)
-        return jobs.outcome(reg, a.key, job=a.job, ticket=ticket, recorded_cases=a.recorded_cases,
+        return jobs.outcome(reg, a.key, job=a.job, ticket=ticket, recorded_cases=a.recorded_cases, timeline=a.timeline,
                             admission_key=a.admission_key, admission_snapshot=a.admission_snapshot)
     if cmd == "node" and a.action == "status":
         return node.status(reg, key=a.key, attempt=a.attempt)
@@ -430,11 +433,11 @@ def execute(options=None):
     a = parser().parse_args(namespace=options)
     require(1 <= a.timeout <= 300, "timeout must be 1..300 seconds")
     if a.cmd == "outcome":
-        if a.brief or a.from_brief is not None:
+        if a.brief or a.timeline or a.from_brief is not None:
             require(not a.recorded_cases and a.admission_key is None and a.admission_snapshot is None,
-                    "a brief excludes cases and admission details")
+                    "historical views exclude cases and admission details")
         if a.from_brief is not None:
-            require(not a.brief, "cannot export a brief from a brief")
+            require(not a.brief and not a.timeline, "cannot export from a brief")
             return brief.read(sys.stdin.buffer, a.from_brief, expected=a.expect_submit, timeout=a.timeout)
         require(a.expect_submit is None, "--expect-submit requires --from-brief")
     if a.cmd == "portable":

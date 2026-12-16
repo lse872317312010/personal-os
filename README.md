@@ -18,6 +18,8 @@
 
 **原宿主关闭后有完整提交回复**，对 `job-…` 单在原权威索引先用 `./pos --read-only outcome --from-submit < "$TICKET"` 查是否已经领取。按[交接步骤](integrations/codex/README.md#发起宿主关闭后只有提交回复)核对尝试、回执和进程。仅获准首次执行的未领取排队单可按完整凭证领取。沙箱内后台进程可能随宿主退出，回执和已提交进度仍可在保留的索引中查回。
 
+**想看一张工作单如何走到这一步**时，在原索引用 `./pos --read-only outcome --job "$JOB" --timeline` 查看[每次尝试、断点复用和回执](ecosystem/README.md#查看一张单的执行链)。这是私有历史视图，未连接实时进程。
+
 **希望任务独立于发起工作区**时，可先用 `python3 -E -B -S pos --read-only portable check` 预检[公开 PWM 接续试验](docs/PORTABLE_PWM.md)。`pwm-…` 试验单只含两组固定样本。可将任务保留在[固定执行端](docs/PORTABLE_PWM.md#固定执行端接单)，用单号和计划摘要交接。只有预先保存的状态回复时，[离线核对](docs/PORTABLE_PWM.md#只有以前的状态回复)只说明当时的进度。原工作单不迁移，系统不会主动连接另一台机器。
 
 已在使用本机索引，或明确需要初始化一个新索引时，运行以下命令。仅查询已有记录时加 `--read-only`。
