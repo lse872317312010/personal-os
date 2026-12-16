@@ -1,4 +1,4 @@
-"""One synthetic experiment, two explicit foreground calls, one append-only authority.
+"""One synthetic experiment, two groups, one append-only authority.
 
 A step can run only in the process that just published and read back its own
 claim. A previous claim without a receipt is never taken over by observation.
@@ -60,8 +60,8 @@ def _check_case(sample, index, case):
     verification.match_report(dict(reference, cases=cases), reference)
 
 
-def _receipt(job, attempt, worker, failure):
-    final = attempt == 2
+def _receipt(job, attempt, worker, group, failure):
+    final = group == 2
     if failure:
         verdict = "unknown" if failure == "budget" else "failed"
     else:
@@ -74,9 +74,18 @@ def _receipt(job, attempt, worker, failure):
                 unknowns=["真机、实际开关及负载行为"])
 
 
-def _result(job, previous, attempt, worker, case, failure):
+def _result(job, previous, attempt, worker, group, case, failure):
     return dict(action="result", previous=previous, case=case,
-                receipt=_receipt(job, attempt, worker, failure))
+                receipt=_receipt(job, attempt, worker, group, failure))
+
+
+def _lost(job, head, attempt, worker, group):
+    receipt = dict(schema="pos.receipt/1", id=f"{job}.{attempt}", capability="pulse.portable",
+                   version=VERSION, node=worker, attempt=attempt, execution="unknown",
+                   verification="unknown", scope="simulation", artifacts=[], failure=None,
+                   result="缺少本次核验回执", unknowns=["本次计算是否完成及结果"])
+    return dict(action="reconcile", schema="pos.portable-reconcile/1", previous=head,
+                group=group, stopped_confirmed_by_owner=True, receipt=receipt)
 
 
 def _worker(value):
@@ -85,18 +94,20 @@ def _worker(value):
 
 
 def _parse(job, sample, rows):
-    """Replay all slots with strict fields and types. The entire history is at most five records."""
-    require(1 <= len(rows) <= 5, "invalid portable history length", 4)
+    """One submission, at most two attempts per group and an optional cancellation."""
+    require(1 <= len(rows) <= 10, "invalid portable history length", 4)
     state, head, worker, receipt = None, None, None, None
     cases, workers, receipts = [], [], []
+    losses, rechecked = [], set()
     for slot, raw in enumerate(rows):
         require(type(raw) is bytes and 0 < len(raw) <= 4096, "bad portable record length", 4)
         record = decode(raw)
         require(type(record) is dict, "invalid portable record", 4)
+        group = len(cases) + 1
         if slot == 0:
             expected = dict(action="submit", task=_task(job), instance=_worker(record["instance"]))
             state = "queued"
-        elif state in ("queued", "paused"):
+        elif state in ("queued", "paused", "unknown"):
             if record.get("action") == "cancel":
                 expected = dict(action="cancel", previous=head)
                 state = "cancelled"
@@ -104,14 +115,25 @@ def _parse(job, sample, rows):
                 worker = _worker(record["worker"])
                 require(worker not in workers, "reused worker reference", 4)
                 workers.append(worker)
-                expected = dict(action="claim", previous=head, attempt=len(workers), worker=worker)
+                if state == "unknown":
+                    require(group not in rechecked, "group already rechecked", 4)
+                    rechecked.add(group)
+                    expected = dict(action="recheck", previous=head, attempt=len(workers), worker=worker)
+                else:
+                    expected = dict(action="claim", previous=head, attempt=len(workers), worker=worker)
                 state = "claimed"
+        elif state == "claimed" and record.get("action") == "reconcile":
+            expected = _lost(job, head, len(workers), worker, group)
+            receipt = expected["receipt"]
+            receipts.append(receipt)
+            losses.append(dict(attempt=len(workers), group=group))
+            state = "unknown"
         else:
             require(state == "claimed", "portable task already closed", 4)
             failure = record["receipt"]["failure"]
             require(failure in (None, "budget", "verification"), "unexpected failure", 4)
             case = None if failure else record["case"]
-            expected = _result(job, head, len(workers), worker, case, failure)
+            expected = _result(job, head, len(workers), worker, group, case, failure)
             receipt = expected["receipt"]
             receipts.append(receipt)
             if failure:
@@ -122,12 +144,17 @@ def _parse(job, sample, rows):
                 state = "completed" if len(cases) == 2 else "paused"
         require(raw == encode(expected) + b"\n", "inconsistent portable history", 4)
         head = digest(raw)
-    return dict(schema="pos.portable-status/1", id=job, head=head, state=state, task=_task(job),
-                submitted_head=digest(rows[0]),
-                revision=len(rows) - 1, persisted=True, progress=dict(completed=len(cases), total=2),
-                attempts=len(workers), worker=worker, worker_present=None, cases=cases, receipts=receipts,
-                receipt=None if state in ("claimed", "cancelled") else receipt, result_unknown=state == "claimed",
-                scope="simulation", evidence="recorded", origin_authenticated=False)
+    result = dict(schema="pos.portable-status/1", id=job, head=head, state=state, task=_task(job),
+                  submitted_head=digest(rows[0]),
+                  revision=len(rows) - 1, persisted=True, progress=dict(completed=len(cases), total=2),
+                  attempts=len(workers), worker=worker, worker_present=None, cases=cases, receipts=receipts,
+                  receipt=None if state in ("claimed", "cancelled") else receipt,
+                  result_unknown=state in ("claimed", "unknown"),
+                  scope="simulation", evidence="recorded", origin_authenticated=False)
+    if losses:
+        result.update(schema="pos.portable-status/2", lost_attempts=losses,
+                      recheck_available=state == "unknown" and len(cases) + 1 not in rechecked)
+    return result
 
 
 def _review(job, sample, rows):
@@ -151,7 +178,7 @@ def _publish(store, job, sample, rows, event):
     if len(actual) > len(wanted):
         # A later reader could already have consumed a submission or checkpoint.
         _review(job, sample, actual)
-        require(event["action"] != "claim", "claim no longer current", 4)
+        require(event["action"] not in ("claim", "recheck"), "claim no longer current", 4)
     return result
 
 
@@ -171,31 +198,50 @@ def status(store, job, *, contains=None):
     return result
 
 
-def _ready(store, job, expected):
+def _ready(store, job, expected, states):
     _job(job)
     require(type(expected) is str and re.fullmatch("[0-9a-f]{64}", expected), "full reviewed head required")
     sample, rows = _sample(), store.read(job)
     current = _review(job, sample, rows)
-    require(current["head"] == expected and current["state"] in ("queued", "paused"),
+    require(current["head"] == expected and current["state"] in states,
             "changed or unavailable task: check status", 4)
-    return sample, rows
+    return sample, rows, current
 
 
 def cancel(store, job, expected):
-    sample, rows = _ready(store, job, expected)
+    sample, rows, _ = _ready(store, job, expected, ("queued", "paused", "unknown"))
     return _publish(store, job, sample, rows, dict(action="cancel", previous=expected))
 
 
+def reconcile(store, job, expected, *, confirm_stopped=False):
+    """Only a separate owner decision may close a claim. Race the original result in one slot."""
+    require(confirm_stopped is True, "confirm the previous executor has stopped", 4)
+    sample, rows, current = _ready(store, job, expected, ("claimed",))
+    event = _lost(job, expected, current["attempts"], current["worker"], len(current["cases"]) + 1)
+    return _publish(store, job, sample, rows, event)
+
+
 def step(store, job, expected):
-    sample, rows = _ready(store, job, expected)
-    attempt = len(rows) // 2 + 1
+    return _execute(store, job, expected, again=False)
+
+
+def recheck(store, job, expected):
+    return _execute(store, job, expected, again=True)
+
+
+def _execute(store, job, expected, *, again):
+    states = ("unknown",) if again else ("queued", "paused")
+    sample, rows, current = _ready(store, job, expected, states)
+    require(not again or current["recheck_available"], "group already rechecked", 4)
+    attempt = current["attempts"] + 1
+    group = len(current["cases"]) + 1
     worker = secrets.token_hex(16)
-    event = dict(action="claim", previous=expected, attempt=attempt, worker=worker)
+    event = dict(action="recheck" if again else "claim", previous=expected, attempt=attempt, worker=worker)
     claim = _publish(store, job, sample, rows, event)
     start = time.monotonic()
     try:
-        case = _run(sample, attempt - 1)
-        _check_case(sample, attempt - 1, case)
+        case = _run(sample, group - 1)
+        _check_case(sample, group - 1, case)
         failure = None
     except Error:
         case, failure = None, "verification"
@@ -203,4 +249,4 @@ def step(store, job, expected):
         case, failure = None, "budget"
     claimed = [*rows, encode(event) + b"\n"]
     require(store.read(job) == claimed, "ownership changed: check status", 4)
-    return _publish(store, job, sample, claimed, _result(job, claim["head"], attempt, worker, case, failure))
+    return _publish(store, job, sample, claimed, _result(job, claim["head"], attempt, worker, group, case, failure))

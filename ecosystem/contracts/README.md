@@ -10,7 +10,7 @@ JSON Schema 2020-12，UTF-8。字段集合及枚举以本目录机器契约为�
 | [Capability](capability.v1.json) | id 关联已登记项目。调用说明、输入输出、环境、资源、权限与验收为发现信息，不授予执行权 |
 | [Asset](asset.v1.json) | id@version 不可覆盖。sha256 指向正文或规范化投影。父引用必须已存在。相互矛盾的版本并存 |
 | [Task](task.v1.json) | 输入锁定资产版本。当前只支持本机固定、零付费、按尝试间隔抢占的解析核验。提交回执携带任务 ID |
-| [公开样本接续试验](../../docs/PORTABLE_PWM.md#记录与证据) | 独立的 pos.portable-pwm/1 限两组固定合成样本，按步骤追加领取与结果。拒绝输入 pos.task/1 |
+| [公开样本接续试验](../../docs/PORTABLE_PWM.md#记录与证据) | 独立的 pos.portable-pwm/1 限两组固定合成样本，按步骤追加领取与结果。发生 pos.portable-reconcile/1 时返回 pos.portable-status/2，保留失联尝试及所属组，重验产生新编号。拒绝输入 pos.task/1 |
 | [Receipt](receipt.v1.json) | id 固定，附节点、工具版本、尝试、执行、验收、覆盖、产物及未知项。外部报告只能 pending 或 unknown |
 
 [pos.discovery/1](../cli.py) 默认对每类记录分别做字面检索。使用 `--project` 时额外返回 `match=project`，query 保留原输入，先在项目 id、category、role 中按忽略大小写的子串查找，再按完整项目集合精确匹配各清单的 project。三类各自分页，保留原顺序。索引缺失时 assets 为 null。两种模式都不加载资产正文，结果没有授权效力。

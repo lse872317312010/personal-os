@@ -93,7 +93,7 @@
     "environment": "Python 3.10+，本地独立保存的唯一任务目录",
     "permissions": "按次授权查询或明确执行一步，创建记录只用未占位置",
     "resources": "每次前台复核 501 个点，无模型、网络或付费调用",
-    "acceptance": "仅作独立任务接续试验。两组仿真都通过才完成，领取后结果丢失时保留未知。见 docs/PORTABLE_PWM.md"
+    "acceptance": "仅作独立任务接续试验。两组仿真都通过才完成，领取后失联或断电保留未知。确认旧执行端停止后可登记未知，另获授权才能重验该组。见 docs/PORTABLE_PWM.md"
   },
   {
     "schema": "pos.capability/1",

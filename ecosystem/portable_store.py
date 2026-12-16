@@ -1,4 +1,4 @@
-"""One trusted local directory. Each of five slots can be published only once."""
+"""One trusted local directory. Each slot can be published only once."""
 import errno
 import os
 import re
@@ -64,7 +64,7 @@ class Directory:
                 continue
             job, slot = match.groups()
             indices = seen.setdefault(job, set())
-            require(re.fullmatch("[0-4]", slot) and slot not in indices, "invalid portable slot", 4)
+            require(re.fullmatch("[0-9]", slot) and slot not in indices, "invalid portable slot", 4)
             indices.add(slot)
 
         # A concurrent append may be visible before its predecessor in the listing.
@@ -101,7 +101,7 @@ class Directory:
 
     def append(self, job, index, raw) -> None:
         _check_job(job)
-        require(type(index) is int and 0 <= index <= 4, "invalid portable index")
+        require(type(index) is int and 0 <= index <= 9, "invalid portable index")
         require(isinstance(raw, bytes) and 0 < len(raw) <= _LIMIT, "invalid portable record")
         require(len(self._slots(job).get(job, [])) == index, "portable slot changed", 4)
         target = self.root / f"{job}.{index}.json"

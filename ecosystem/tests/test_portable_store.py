@@ -49,7 +49,7 @@ class Storage(unittest.TestCase):
         for job in (None, JOB + "\n", JOB.upper(), JOB[1:], "./" + JOB):
             self.rejects(2, self.store.read, job)
             self.rejects(2, self.store.append, job, 0, b"x")
-        for index in (None, False, -1, 5, 0.0, "0"):
+        for index in (None, False, -1, 10, 0.0, "0"):
             self.rejects(2, self.store.append, JOB, index, b"x")
         for raw in ("x", b"", b"x" * 4097):
             self.rejects(2, self.store.append, JOB, 0, raw)
@@ -62,7 +62,7 @@ class Storage(unittest.TestCase):
 
     def test_fail_closed_for_broken_history(self):
         self.store.append(OTHER, 0, b"independent")
-        for index, raw in ((2, b"gap"), ("00", b"alias"), (5, b"bad"), ("-1", b"bad"),
+        for index, raw in ((2, b"gap"), ("00", b"alias"), (10, b"bad"), ("-1", b"bad"),
                            ("abc", b"bad"), (0, b""), (0, b"x" * 4097)):
             with self.subTest(index=index, size=len(raw)):
                 path = self.slot(index)
