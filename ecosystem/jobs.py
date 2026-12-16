@@ -395,10 +395,11 @@ def _live(reg, claimed, *, reconcile=False):
     return row
 
 
-def _stop(reg, row, state, *, pause_reasons=None):
-    attempts.close(reg, row, state, None, now_ms(), pause_reasons=pause_reasons)
+def _stop(reg, current, state, *, now=None, pause_reasons=None):
+    attempts.close(reg, current, state, None, now_ms() if now is None else now,
+                   pause_reasons=pause_reasons)
     reg.db.execute("UPDATE jobs SET state=?,updated=CURRENT_TIMESTAMP WHERE id=?",
-                   (state, row["id"]))
+                   (state, current["id"]))
 
 
 def _completion_error(reg, row, seen):
@@ -427,11 +428,20 @@ def _completion_error(reg, row, seen):
     return None
 
 
-def finish(reg, row, state, failure, expected=None, *, seen=None):
+def _within_budget(row, now, started):
+    # The persistent clock can lag while the worker waits for the write lock
+    # or checks inputs. The monotonic timer belongs only to this process.
+    require(started is not None, "missing worker timer", 4)
+    seconds = row["spec"]["budget"]["seconds"]
+    return (now <= row["lease"]["started_ms"] + seconds * 1000 and
+            time.monotonic() - started <= seconds)
+
+
+def finish(reg, row, state, failure, expected=None, *, seen=None, started=None):
     """Called inside one write transaction, including the attempt and receipt."""
     current = _live(reg, row, reconcile=state == "unknown")
     if state == "completed" and current["state"] != "running":
-        _stop(reg, row, "paused" if current["state"] == "pause_requested" else "cancelled")
+        _stop(reg, current, "paused" if current["state"] == "pause_requested" else "cancelled")
         return
     if state == "completed":
         failure = _completion_error(reg, current, seen)
@@ -440,10 +450,10 @@ def finish(reg, row, state, failure, expected=None, *, seen=None):
         # Checking a large input also consumes lease and attempt time.
         current = _live(reg, row)
     now = now_ms()
-    if state == "completed" and now > current["lease"]["started_ms"] + row["spec"]["budget"]["seconds"] * 1000:
+    if state == "completed" and not _within_budget(current, now, started):
         state, failure = "failed", "verification over budget"
     rid = attempts.key(row)
-    attempts.close(reg, row, state, rid, now, expected)
+    attempts.close(reg, current, state, rid, now, expected)
     if state == "unknown":
         node.watch_exit(reg, rid)
     changed = reg.db.execute("""UPDATE jobs SET state=?,receipt=?,updated=CURRENT_TIMESTAMP
@@ -479,27 +489,26 @@ def _requested_stop(reg, row, pause_on_pressure):
             reasons = node.resource_reasons(reg, sample=sample) if sample is not None else []
             if not reasons:
                 return False
-            _stop(reg, row, "paused", pause_reasons=reasons)
+            _stop(reg, current, "paused", pause_reasons=reasons)
         else:
-            _stop(reg, row, "paused" if current["state"] == "pause_requested" else "cancelled")
+            _stop(reg, current, "paused" if current["state"] == "pause_requested" else "cancelled")
         return True
 
 
-def _save(reg, row, index, result, yield_after):
+def _save(reg, row, index, result, yield_after, started):
     with reg.db:
         reg.db.execute("BEGIN IMMEDIATE")
         current = _live(reg, row)
         require(current["progress"]["completed"] == index, "out of order checkpoint", 4)
         now = now_ms()
-        require(now <= current["lease"]["started_ms"] + row["spec"]["budget"]["seconds"] * 1000,
-                "verification over budget", 4)
-        attempts.checkpoint(reg, row, index, result, now)
+        require(_within_budget(current, now, started), "verification over budget", 4)
+        attempts.checkpoint(reg, current, index, result, now)
         reg.db.execute("UPDATE jobs SET updated=CURRENT_TIMESTAMP WHERE id=?", (row["id"],))
         if current["state"] == "cancel_requested":
-            _stop(reg, row, "cancelled")
+            _stop(reg, current, "cancelled", now=now)
             return True
         if current["state"] == "pause_requested" or yield_after:
-            _stop(reg, row, "paused")
+            _stop(reg, current, "paused", now=now)
             return True
     return False
 
@@ -538,7 +547,7 @@ def _run(reg, row, max_steps, pause_on_pressure):
             summary = verification.verify_case(evidence["frames"][index], output["cases"][index], output)
             require(time.monotonic() - start <= spec["budget"]["seconds"], "verification over budget")
             yield_after = index + 1 < attempts.STEPS and index + 1 - done >= max_steps
-            if _save(reg, row, index, summary, yield_after):
+            if _save(reg, row, index, summary, yield_after, start):
                 return get(reg, row["id"])
             checked.append(summary)
         verification.match_report(result["check"], dict(cases=checked,
@@ -552,5 +561,5 @@ def _run(reg, row, max_steps, pause_on_pressure):
         state, reason = "failed", "input, verification or time budget failed"
     with reg.db:
         reg.db.execute("BEGIN IMMEDIATE")
-        finish(reg, row, state, reason, expected, seen=seen)
+        finish(reg, row, state, reason, expected, seen=seen, started=start)
     return get(reg, row["id"])

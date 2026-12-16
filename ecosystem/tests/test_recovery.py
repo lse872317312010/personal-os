@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -690,6 +691,145 @@ jobs.resume_one(Registry(directory()), sys.argv[1], sys.argv[2], "once")
             self.assertEqual(observed["recorded_control"]["state"], state)
             self.assertEqual(observed["state"], "cancelled")
 
+    def test_lease_boundaries_and_explicit_recovery(self):
+        start = 1_700_000_000_000
+        node.control(self.reg, "configure", "three", {"max_workers": 3})
+        short = jobs.submit(self.reg, self.ref, "short", 9, 2)["id"]
+        long = jobs.submit(self.reg, self.ref, "long", 8, 30)["id"]
+        held = jobs.submit(self.reg, self.ref, "held", 5, 10)["id"]
+        jobs.control(self.reg, held, "pause", "hold")
+        with patch.object(jobs, "now_ms", return_value=start) as clock:
+            for job in (short, long, self.job):
+                jobs.claim(self.reg, expect=job)
+            jobs.control(self.operator, short, "pause", "ask-pause")
+            jobs.control(self.operator, self.job, "cancel", "ask-cancel")
+            for job, end in ((short, 7000), (long, 15000), (self.job, 15000)):
+                for offset in (-1, 0, 1, end - 1, end, end + 1, 86_400_000):
+                    with self.subTest(job=job, offset=offset):
+                        clock.return_value = start + offset
+                        lease = jobs.get(self.reg, job)["lease"]
+                        self.assertEqual(lease["expires_ms"], start + end)
+                        self.assertEqual(lease["expired"], offset < 0 or offset >= end)
+            for offset, expected in ((6999, []), (7000, [short]), (14999, []),
+                                     (15000, [self.job, long]), (86_400_000, [])):
+                clock.return_value = start + offset
+                result = jobs.recover(self.operator, f"at-{offset}")
+                self.assertEqual(result["unknown"], sorted(expected))
+            for job in (short, long, self.job):
+                row = jobs.get(self.reg, job)
+                self.assertEqual((row["state"], row["attempt"]), ("unknown", 1))
+                self.assertEqual(self.reg.get("receipt", row["receipt"])["verification"], "unknown")
+            self.assertEqual(jobs.get(self.reg, held)["state"], "paused")
+            self.assertEqual(jobs.get(self.reg, held)["attempt"], 0)
+
+    def test_lease_crossed_while_recording_a_step(self):
+        start = 1_700_000_000_000
+        job = jobs.submit(self.reg, self.ref, "long", 9, 30)["id"]
+        cases = self.reg.payload(self.ref)["check"]["cases"]
+        started = time.monotonic()
+        with patch.object(jobs, "now_ms", return_value=start):
+            row = jobs.claim(self.reg, expect=job)
+
+        # The read under the write lock succeeds, then the clock jumps.
+        for offset in (15000, -1):
+            with self.subTest(offset=offset), patch.object(
+                    jobs, "now_ms", side_effect=[start + 14999, start + offset]):
+                with self.assertRaisesRegex(Error, "expired"):
+                    jobs._save(self.reg, row, 0, cases[0], False, started)
+        self.assertEqual(jobs.get(self.reg, job)["progress"]["completed"], 0)
+        for index, (offset, end) in enumerate(((14999, 29999), (29998, 35000))):
+            with patch.object(jobs, "now_ms", return_value=start + offset):
+                self.assertFalse(jobs._save(self.reg, row, index, cases[index], False, started))
+                self.assertEqual(jobs.get(self.reg, job)["lease"]["expires_ms"], start + end)
+        # Roll back behind the last saved step while publishing a valid result.
+        with patch.object(jobs, "now_ms", side_effect=[start + 29999, start + 29999, start + 29997]):
+            with self.assertRaisesRegex(Error, "expired"), self.reg.db:
+                self.reg.db.execute("BEGIN IMMEDIATE")
+                jobs.finish(self.reg, row, "completed", None, digest(encode(cases)), started=started)
+        self.assertIsNone(jobs.get(self.reg, job)["receipt"])
+        with patch.object(jobs, "now_ms", return_value=start + 30000), self.reg.db:
+            self.reg.db.execute("BEGIN IMMEDIATE")
+            jobs.finish(self.reg, row, "completed", None, digest(encode(cases)), started=started)
+        self.assertEqual(jobs.get(self.reg, job)["state"], "completed")
+
+    def test_lease_expiry_at_publication_cannot_certify_or_acknowledge_a_stop(self):
+        start = 1_700_000_000_000
+        job = jobs.submit(self.reg, self.ref, "long", 9, 30)["id"]
+        cases = self.reg.payload(self.ref)["check"]["cases"]
+        started = time.monotonic()
+        with patch.object(jobs, "now_ms", return_value=start):
+            row = jobs.claim(self.reg, expect=job)
+            for index, case in enumerate(cases):
+                jobs._save(self.reg, row, index, case, False, started)
+        with patch.object(jobs, "now_ms", side_effect=[start + 14999, start + 15000]):
+            with self.assertRaisesRegex(Error, "expired"), self.reg.db:
+                self.reg.db.execute("BEGIN IMMEDIATE")
+                jobs.finish(self.reg, row, "failed", "late failure")
+        for action in (None, "pause", "cancel"):
+            if action:
+                jobs.control(self.operator, job, action, "request-" + action)
+            # A normal completion also rechecks the inputs under the lock.
+            times = [start + 14999] * (1 if action else 2) + [start + 15000]
+            with self.subTest(action=action), patch.object(jobs, "now_ms", side_effect=times):
+                with self.assertRaisesRegex(Error, "expired"), self.reg.db:
+                    self.reg.db.execute("BEGIN IMMEDIATE")
+                    jobs.finish(self.reg, row, "completed", None, digest(encode(cases)), started=started)
+            self.assertIsNone(jobs.get(self.reg, job)["receipt"])
+        with patch.object(jobs, "now_ms", return_value=start - 1):
+            self.assertEqual(jobs.recover(self.operator, "rolled-back")["unknown"], [job])
+        with patch.object(jobs, "now_ms", return_value=start):
+            with self.assertRaisesRegex(Error, "stale"), self.reg.db:
+                jobs.finish(self.reg, row, "completed", None, digest(encode(cases)), started=started)
+            outcome = jobs.outcome(self.operator, "long")
+            self.assertEqual(outcome["attempt"]["completed"], 2)
+            self.assertEqual(outcome["receipt"]["verification"], "unknown")
+
+    def test_lease_grace_does_not_hide_a_failed_step_during_a_stop_request(self):
+        start = 1_700_000_000_000
+        verify = verification.verify_case
+
+        def interrupt(*args):
+            jobs.control(self.operator, target, action, action)
+            clock.return_value = start + 10001
+            return verify(*args)
+
+        other = jobs.submit(self.reg, self.ref, "next", 6, 10)["id"]
+        for target, action in ((self.job, "pause"), (other, "cancel")):
+            with patch.object(jobs, "now_ms", return_value=start) as clock, \
+                    patch.object(verification, "verify_case", interrupt):
+                result = jobs.work(self.reg, expect=target)
+            self.assertEqual(result["state"], "failed")
+            self.assertEqual(result["progress"]["completed"], 0)
+            self.assertEqual(self.reg.get("receipt", result["receipt"])["failure"], "verification over budget")
+            status = jobs.control_status(self.operator, target, action)
+            self.assertEqual(status["recorded_control"]["state"], action + "_requested")
+        self.assertEqual(jobs.work(self.reg)["state"], "idle")
+
+    def test_lease_alone_cannot_extend_the_worker_budget(self):
+        # Keep wall time fixed, advance only the worker's elapsed timer.
+        elapsed = 0
+        timer = SimpleNamespace(monotonic=lambda: elapsed)
+
+        def delayed(*args, **kwargs):
+            nonlocal elapsed
+            elapsed = delay
+            return original(*args, **kwargs)
+
+        for name, delay, state, steps in (("_save", 10.001, "failed", 0),
+                                          ("_completion_error", 10.001, "failed", 2),
+                                          ("_completion_error", 10, "completed", 2)):
+            elapsed = 0
+            original = getattr(jobs, name)
+            job = jobs.submit(self.reg, self.ref, f"timer-{name}-{steps}-{state}", 9, 10)["id"]
+            with self.subTest(name=name, delay=delay), patch.object(jobs, "time", timer), \
+                    patch.object(jobs, "now_ms", return_value=1_700_000_000_000), \
+                    patch.object(jobs, name, delayed):
+                result = jobs.work(self.reg, expect=job)
+                self.assertEqual(result["state"], state)
+                self.assertEqual(result["progress"]["completed"], steps)
+                failure = self.reg.get("receipt", result["receipt"])["failure"]
+                self.assertEqual(failure, None if state == "completed" else "verification over budget")
+
     def test_expiry_does_not_blindly_requeue(self):
         claimed = self.abandoned_claim()
         expires = claimed["lease"]["expires_ms"]
@@ -858,7 +998,7 @@ jobs.work(reg)
     def test_pending_attempt_cannot_self_certify(self):
         row = jobs.claim(self.reg)
         with self.assertRaises(Error), self.reg.db:
-            jobs.finish(self.reg, row, "completed", None)
+            jobs.finish(self.reg, row, "completed", None, started=time.monotonic())
         self.assertEqual(jobs.get(self.reg, self.job)["state"], "running")
         # Even if its specification was edited while running, the lease is
         # bound to the previously claimed input.

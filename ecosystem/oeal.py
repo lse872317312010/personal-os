@@ -27,7 +27,10 @@ def run(root, evidence, timeout, *, placement=False):
             dest.write_bytes(data)
         env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ}
         env["OPENBLAS_NUM_THREADS"] = "1"
-        command = [sys.executable, "-I", "-B", str(Path(__file__).with_name("simulate.py").resolve())]
+        # A relative PATH entry can leave sys.executable relative to the caller.
+        # Keep the virtual environment's symlink when changing directory.
+        python = str(Path(sys.executable).absolute())
+        command = [python, "-I", "-B", str(Path(__file__).with_name("simulate.py").resolve())]
         if placement:
             command.append("--placement")
         process = subprocess.run(command,
