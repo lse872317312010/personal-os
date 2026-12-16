@@ -23,7 +23,7 @@ description: Discover project capabilities, check evidence before research, and 
 
 单张工作单的控制回复丢失时，用 `./pos --read-only task "$JOB" --control-key "$CONTROL_KEY"` 查[原控制与当前状态](../../../ecosystem/README.md#单张工作单的控制回复丢失)。旧记录的历史状态可能无法确定。缺记录或键冲突时先核对原索引，重发可能改变后来者的决定。
 
-收到[原节点的断点许可](../../../integrations/codex/README.md#凭许可号续办)时，用 `./pos --read-only checkpoint status --grant "$GRANT"`。若获明确授权、状态为 granted 且断点与授权相符，才可前台运行一次 `./pos checkpoint run "$GRANT"`。失联后重复查询。核实 claimed_attempt 和 claimed_receipt 属于本次，区分领取、复用、验证通过和实际进程退出。不要自行补签许可、解暂停、换单或重跑。
+收到[原节点的断点许可](../../../integrations/codex/README.md#凭许可号续办)时，用 `./pos --read-only checkpoint status --grant "$GRANT"`。获准看进程和数值时加 `--evidence`。核对顶层 state、输入、原仿真回执与暂停进度。若获明确授权、状态为 granted、paused_worker.present 为 false 且断点与授权相符，才可前台运行一次 `./pos checkpoint run "$GRANT"`。执行后或失联时重复带证据的只读查询。核实 claimed_attempt.id 与 claimed_worker.attempt、claimed_receipt.id 指向本次，按 recorded.cases 报告已验证的摘要。不要用更新的成功尝试替代原结果。不要自行补签许可、解暂停、换单或重跑。
 
 原会话结束且许可号遗失时，确认有权查看本机断点后，用 `./pos --read-only checkpoint find --query PWM` 或指定的引用查找。检查 total、more 和同一输入下的各张原仿真回执。不要根据单号、排序、最近一条或仅一张暂停单推断许可。无法区分多个候选时列出区别并停止。
 

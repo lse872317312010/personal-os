@@ -172,10 +172,28 @@ def _status(reg, data, *, submissions=None):
                 claimed_attempt=claimed, claimed_receipt=receipt)
 
 
-def status(reg, grant_id=None, *, key=None):
+def _evidence(reg, detail):
+    """Follow the grant, even when a later attempt now owns the task row."""
+    task = detail["task"]
+    paused_worker = claimed_worker = recorded = None
+    if detail["state"] == "granted":
+        scheduling.require_checkpoint_input(reg, task)
+        paused_worker = node.requested_worker(reg, attempts.key(task))
+    elif detail["state"] == "claimed":
+        claimed = detail["claimed_attempt"]
+        claimed_worker = node.requested_worker(reg, claimed["id"])
+        if claimed["state"] == "completed":
+            recorded = jobs.recorded_summary(reg, task, claimed)
+    return dict(paused_worker=paused_worker, claimed_worker=claimed_worker, recorded=recorded)
+
+
+def status(reg, grant_id=None, *, key=None, evidence=False):
     with reg.db:
         reg.db.execute("BEGIN")
-        return _status(reg, _load(reg, grant_id, key=key))
+        detail = _status(reg, _load(reg, grant_id, key=key))
+        if evidence:
+            detail.update(_evidence(reg, detail))
+        return detail
 
 
 def find(reg, query, limit=50, offset=0):

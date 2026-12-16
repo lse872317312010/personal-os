@@ -211,18 +211,21 @@ def outcome(reg, key=None, *, job=None, ticket=None, recorded_cases=False, admis
             answer["admission"], answer["admitted_attempt"] = _recorded_admission(
                 reg, task, latest, admission_key)
         if recorded_cases:
-            require(task["state"] == "completed" and latest and not latest["legacy"],
-                    "no completed case journal: use outcome without --recorded-cases", 4)
-            asset, source = verification.manifests(reg, task["spec"]["input"])
-            verification.require_source(reg, source)
-            # latest_outcome already matched the two steps to the end digest
-            # and receipt in this read transaction. Never run the solver here.
-            start = reg.get("work.start", latest["id"])
-            cases, _ = attempts.steps(reg, start)
-            answer["recorded"] = dict(scope="simulation", conditions=asset["conditions"],
-                                      tolerance_a=verification.TOLERANCE_A,
-                                      cases=cases, recomputed=False)
+            answer["recorded"] = recorded_summary(reg, task, latest)
         return answer
+
+
+def recorded_summary(reg, task, latest):
+    """Use only the attempt checked by latest_outcome in this read transaction."""
+    require(task["state"] == "completed" and latest and not latest["legacy"]
+            and latest["state"] == "completed" and latest["id"] == attempts.key(task),
+            "no completed case journal: use outcome without --recorded-cases", 4)
+    asset, source = verification.manifests(reg, task["spec"]["input"])
+    verification.require_source(reg, source)
+    start = reg.get("work.start", latest["id"])
+    cases, _ = attempts.steps(reg, start)
+    return dict(scope="simulation", conditions=asset["conditions"],
+                tolerance_a=verification.TOLERANCE_A, cases=cases, recomputed=False)
 
 
 TRANSITIONS = {

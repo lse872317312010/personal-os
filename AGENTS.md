@@ -6,7 +6,7 @@
 
 接手已有工作单，先确认原权威 `POS_HOME`。若只有 submit 的完整成功回复，运行 `./pos --read-only outcome --from-submit < "$TICKET"`。仅有工作单号时用 `./pos --read-only outcome --job "$JOB"`，仅报告当前索引的证据。不要猜提交键或重新提交。凭证只证明已提交，不授予执行权。见[独立接手](integrations/codex/README.md#独立接手工作单)。
 
-只收到断点许可号时，先用 `./pos --read-only checkpoint status --grant "$GRANT"`。只有状态为 granted 且所有者已允许本次前台续办时，才按[断点接手步骤](integrations/codex/README.md#凭许可号续办)执行这一张。不要解暂停整队。领取后查该次回执，失联先核对。
+只收到断点许可号时，获准核对执行证据后用 `./pos --read-only checkpoint status --grant "$GRANT" --evidence`。核对原输入、回执、进度和 paused_worker。只有状态为 granted、已确认旧进程退出且所有者已允许本次前台续办时，才按[断点接手步骤](integrations/codex/README.md#凭许可号续办)执行这一张。不要解暂停整队。领取后或失联时重复同一只读查询，核对 claimed_attempt、claimed_worker、claimed_receipt 和 recorded。不要重发。
 
 接续已有核验，原会话已结束且许可号也丢失时，获准查原索引的许可后，可用 `./pos --read-only checkpoint find --query PWM` 查找。核对 total、more、状态和原仿真回执，再按许可号查详情。多个候选无法区分时保留歧义。仅凭主题或搜索结果不得执行。
 
