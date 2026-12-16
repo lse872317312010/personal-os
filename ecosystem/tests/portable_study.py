@@ -55,6 +55,40 @@ class PortableStudy(unittest.TestCase):
             self.assertIsNone(result["assets"])
             self.assertFalse(empty.exists())
 
+    def test_a_new_workspace_reports_the_missing_queue_without_registry_packages(self):
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root) / "missing"
+            env = {**os.environ, "POS_HOME": str(home), "PYTHONUTF8": "1"}
+            ticket = encode(dict(schema="pos.cli/1", ok=True, data=dict(
+                persisted=True, id="job-" + "a" * 64, input="pwm.pulse@" + "b" * 64)))
+
+            def check(args, expected):
+                result = subprocess.run([sys.executable, "-B", "-S", "pos", *args],
+                                        input=ticket, env=env, timeout=20, capture_output=True)
+                self.assertEqual(result.returncode, expected, result)
+                self.assertFalse(result.stderr)
+                message = json.loads(result.stdout)
+                self.assertEqual(message["code"], expected)
+                if expected == 3:
+                    self.assertEqual(message["error"], "no index")
+
+            for create in (False, True):
+                if create:
+                    home.mkdir(mode=0o700)
+                check(["worker", "--from-submit"], 3)
+                check(["--read-only", "outcome", "--from-submit"], 3)
+                self.assertEqual(home.exists(), create)
+            self.assertEqual(list(home.iterdir()), [])
+            # No shortcut around validation for a private overlay or an existing DB.
+            overlay = home / "private.json"
+            overlay.write_bytes(b"[]")
+            check(["worker", "--from-submit"], 5)
+            overlay.rename(home / "unused")
+            index = home / "registry.db"
+            index.write_bytes(b"")
+            check(["worker", "--from-submit"], 5)
+            self.assertEqual(index.read_bytes(), b"")
+
     def test_recheck_1002_linux_samples_offline(self):
         # These are two synthetic step inputs. Reconstruct the test envelope locally
         # and compare the complete bytes with the digest measured on the producer.
