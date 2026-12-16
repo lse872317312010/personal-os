@@ -85,6 +85,8 @@ class Recovery(Local):
         self.assertEqual(self.cli(*lookup, home=copy.home),
                          dict(latest, admission=result["admission"], admitted_attempt=latest["attempt"]))
         self.assertEqual(before, copy.db.execute("PRAGMA data_version").fetchone()[0])
+        self.assertEqual(jobs.outcome(copy, job=job, admission_key="once"),
+                         jobs.outcome(copy, "part", admission_key="once"))
         for submit, key, code in (("part", "absent", 3), ("task-A", "once", 4),
                                   ("part", "part", 4), ("part", "  ", 2)):
             with self.subTest(submit=submit, key=key), self.assertRaises(Error) as caught:
@@ -470,6 +472,68 @@ jobs.resume_one(Registry(directory()), sys.argv[1], sys.argv[2], "once")
         self.cli("outcome", "--key", "model", code=3)
         self.cli("outcome", "--key", " ", code=2)
         self.assertEqual(index.read_bytes(), before)
+
+    def test_outcome_with_only_the_submit_reply(self):
+        key = "not-in-the-ticket"
+        raw = subprocess.check_output([sys.executable, "pos", "submit", self.ref, "--key", key,
+                                       "--priority", "9", "--receipt", self.original], env=self.env)
+        ticket = json.loads(raw)["data"]
+        job = ticket["id"]
+        self.assertNotIn(key.encode(), raw)
+        self.assertEqual(jobs.work(self.reg, 1, expect=job)["state"], "paused")
+        args = ("--read-only", "outcome", "--from-submit")
+        index = self.home / "registry.db"
+        before = index.read_bytes()
+        read = self.cli(*args, stdin=raw)
+        self.assertNotIn(key.encode(), encode(read))
+        self.assertEqual(read, jobs.outcome(self.reg, key))
+        self.assertEqual(read, self.cli("outcome", "--job", job))
+        self.assertEqual(read["attempt"]["completed"], 1)
+        self.assertEqual(index.read_bytes(), before)
+        self.cli(*args, "--job", job, stdin=raw, code=2)
+        self.cli(*args, stdin=raw + raw, code=2)
+        with self.assertRaises(Error):
+            jobs.outcome(self.reg, key, job=job)
+        with self.assertRaises(Error) as caught:
+            jobs.outcome(self.reg, job="job-" + "1" * 64)
+        self.assertEqual(caught.exception.code, 3)
+        # The same key in a different index gives the same job ID.
+        for wrong in (dict(ticket, input_receipt="sim-" + "b" * 64),
+                      dict(ticket, input="pwm.pulse@" + "a" * 64),
+                      {k: v for k, v in ticket.items() if k != "input_receipt"},
+                      dict(ticket, extra=1)):
+            with self.assertRaisesRegex(Error, "differs") as caught:
+                jobs.outcome(self.reg, ticket=wrong)
+            self.assertEqual(caught.exception.code, 4)
+        self.assertEqual(index.read_bytes(), before)
+        jobs.control(self.reg, job, "resume", "go")
+        self.assertEqual(jobs.work(self.reg, expect=job)["state"], "completed")
+        result = self.cli(*args, "--recorded-cases", stdin=raw)
+        self.assertEqual(result, jobs.outcome(self.reg, key, recorded_cases=True))
+        self.assertEqual(result["attempt"]["reused"], 1)
+        self.assertEqual(result["recorded"]["cases"], self.reg.payload(self.ref)["check"]["cases"])
+
+    def test_lookup_by_id_requires_the_original_unambiguous_binding(self):
+        ticket = jobs.outcome(self.reg, "task-A")["submission"]
+        self.assertEqual(jobs.outcome(self.reg, ticket=ticket), jobs.outcome(self.reg, "task-A"))
+        with self.reg.db:
+            self.reg.db.execute("INSERT INTO requests SELECT 'other',hash,response FROM requests "
+                                "WHERE key='task-A'")
+        with self.assertRaisesRegex(Error, "ambiguous"):
+            jobs.outcome(self.reg, job=self.job)
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM requests WHERE key='task-A'")
+        with self.assertRaisesRegex(Error, "invalid work submission"):
+            jobs.outcome(self.reg, ticket=ticket)
+        with self.reg.db:
+            self.reg.db.execute("UPDATE requests SET key='task-A',response=? WHERE key='other'",
+                                (encode(dict(ticket, persisted=1)),))
+        with self.assertRaisesRegex(Error, "invalid work submission"):
+            jobs.outcome(self.reg, job=self.job)
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM requests WHERE key='task-A'")
+        with self.assertRaisesRegex(Error, "missing"):
+            jobs.outcome(self.reg, job=self.job)
 
     def test_task_control_key_checks_job_and_never_replays_a_missing_request(self):
         other = jobs.submit(self.reg, self.ref, "task-B", 7, 10)["id"]

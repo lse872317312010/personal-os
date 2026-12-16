@@ -54,16 +54,36 @@ def history(reg, job, limit, offset):
     return attempts.history(reg, _row(reg, job), limit, offset)
 
 
-def submission(reg, key, fingerprint, reply):
-    """Validate a persisted submission, never a control or registration response."""
-    expected = "job-" + digest(encode(key))
-    row = get(reg, expected)
+def _check_submission(row, key, fingerprint, reply):
+    validate_key(key)
     spec = row["spec"]
     validate("task", spec)
-    require(spec["id"] == expected and fingerprint == digest(encode(spec)) and
+    require(spec["id"] == row["id"] == "job-" + digest(encode(key)) and
+            fingerprint == digest(encode(spec)) and
             encode(reply) == encode(scheduling.submission_receipt(spec)),
             "invalid work submission receipt", 4)
+
+
+def submission(reg, key, fingerprint, reply):
+    """Validate a persisted submission, never a control or registration response."""
+    row = get(reg, "job-" + digest(encode(key)))
+    _check_submission(row, key, fingerprint, reply)
     return row
+
+
+def submitted_job(reg, job, ticket=None):
+    """Check the exact local submission without disclosing its request key."""
+    require(isinstance(job, str) and fullmatch("job-[0-9a-f]{64}", job), "expected a task ID")
+    row = get(reg, job)
+    entries = reg.db.execute("SELECT key,hash,response FROM requests WHERE hash=? LIMIT 2",
+                             (digest(encode(row["spec"])),)).fetchall()
+    require(len(entries) == 1, "missing or ambiguous work submission", 4)
+    key, fingerprint, raw = entries[0]
+    saved = decode(raw)
+    _check_submission(row, key, fingerprint, saved)
+    if ticket is not None:
+        require(encode(ticket) == encode(saved), "submission differs from this index", 4)
+    return row, saved
 
 
 def latest_outcome(reg, row):
@@ -161,15 +181,23 @@ def _recorded_admission(reg, task, latest, key):
     return reply, admitted
 
 
-def outcome(reg, key, *, recorded_cases=False, admission_key=None):
+def outcome(reg, key=None, *, job=None, ticket=None, recorded_cases=False, admission_key=None):
     """One read transaction. Never repeat a submission or grant a new lease."""
-    validate_key(key)
+    require(sum(x is not None for x in (key, job, ticket)) == 1, "need one submission selector")
     with reg.db:
         reg.db.execute("BEGIN")
-        entry = reg.db.execute("SELECT hash,response FROM requests WHERE key=?", (key,)).fetchone()
-        require(entry, "unknown task submission", 3)
-        saved = decode(entry["response"])
-        task = submission(reg, key, entry["hash"], saved)
+        if key is not None:
+            validate_key(key)
+            entry = reg.db.execute("SELECT hash,response FROM requests WHERE key=?", (key,)).fetchone()
+            require(entry, "unknown task submission", 3)
+            saved = decode(entry["response"])
+            task = submission(reg, key, entry["hash"], saved)
+        else:
+            if ticket is not None:
+                require(isinstance(ticket, dict) and ticket.get("persisted") is True,
+                        "expected a persisted submission")
+                job = ticket.get("id")
+            task, saved = submitted_job(reg, job, ticket)
         latest, receipt = latest_outcome(reg, task)
         answer = dict(schema="pos.outcome/1", submission=saved, task=task, attempt=latest,
                       receipt=receipt)

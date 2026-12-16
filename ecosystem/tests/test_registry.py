@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import sqlite3
@@ -8,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from ecosystem.cli import read_submission
 from ecosystem.core import Error, Registry, decode, encode, validator
 from integrations.pipeline_demo import ORDER, register
 
@@ -39,8 +41,8 @@ sys.stdout.buffer.write(encode(jobs.claim(Registry(directory()))))
                               env={**os.environ, "POS_HOME": str(self.home)}, timeout=30, check=True)
         return decode(proc.stdout)
 
-    def cli(self, *args, code=0, home=None):
-        result = subprocess.run([sys.executable, "pos", *args], capture_output=True,
+    def cli(self, *args, code=0, home=None, stdin=None):
+        result = subprocess.run([sys.executable, "pos", *args], capture_output=True, input=stdin,
                                 env={**os.environ, "POS_HOME": str(home or self.home)})
         self.assertEqual(result.returncode, code, result)
         response = json.loads(result.stdout)
@@ -50,13 +52,25 @@ sys.stdout.buffer.write(encode(jobs.claim(Registry(directory()))))
 
 
 class TestRegistry(Local):
+    def test_submit_reply_requires_a_single_complete_cli_envelope(self):
+        ticket = dict(persisted=True, id="job-" + "a" * 64, input="pwm.pulse@" + "b" * 64)
+        reply = dict(schema="pos.cli/1", ok=True, data=ticket)
+        raw = encode(reply)
+        self.assertEqual(read_submission(io.BytesIO(raw), None), ticket)
+        for invalid in (b"", raw + b" " * 8192, raw.replace(b'"ok":true', b'"ok":true,"ok":true'),
+                        encode(dict(reply, ok=1)), encode(dict(reply, data=dict(ticket, persisted=1))),
+                        encode(dict(reply, extra=123)), encode(dict(reply, schema="pos.cli/2"))):
+            with self.assertRaises(Error):
+                read_submission(io.BytesIO(invalid), None)
+
     def test_missing_targets_never_turn_unknown_history_into_an_empty_index(self):
         fresh = self.home / "new"
         ref = "pwm.pulse@" + "a" * 64
         submit = ("submit", ref, "--receipt", "sim-" + "b" * 64, "--key", "check")
         commands = [(cmd, ref) for cmd in ("show", "trace", "payload", "receipt", "verify",
                                            "task", "attempts")]
-        for args in [*commands, submit, ("control", "pause", "job", "--key", "hold")]:
+        for args in [*commands, submit, ("control", "pause", "job", "--key", "hold"),
+                     ("outcome", "--job", "job-" + "a" * 64), ("worker", "--expect", "job")]:
             with self.subTest(command=args[0]):
                 self.cli(*args, home=fresh, code=3)
                 self.assertFalse(fresh.exists())
@@ -82,7 +96,8 @@ class TestRegistry(Local):
         index = fresh / "registry.db"
         for raw in (b"", b"not a database"):
             index.write_bytes(raw)
-            for args in (("verify", "note@1"), ("submit", "note@1", "--key", "x")):
+            for args in (("verify", "note@1"), ("submit", "note@1", "--key", "x"),
+                         ("worker", "--expect", "job")):
                 self.cli(*args, home=fresh, code=5)
                 self.assertEqual(index.read_bytes(), raw)
 

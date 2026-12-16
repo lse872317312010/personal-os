@@ -46,8 +46,11 @@ def parser():
             operation.add_argument("--to", required=True, type=Path, help="A new local POS_HOME")
     attempts = sub.add_parser("attempts")
     attempts.add_argument("ref")
-    outcome = sub.add_parser("outcome", help="Look up current task and receipt by original submit key")
-    outcome.add_argument("--key", required=True)
+    outcome = sub.add_parser("outcome", help="Check a submitted task and its result without execution")
+    lookup = outcome.add_mutually_exclusive_group(required=True)
+    lookup.add_argument("--key", help="original submit key")
+    lookup.add_argument("--job", help="task ID in this index")
+    lookup.add_argument("--from-submit", action="store_true", help="check the full submit reply on stdin")
     outcome.add_argument("--admission-key", help="also check a past resume-one grant without claiming")
     outcome.add_argument("--recorded-cases", action="store_true",
                          help="include the two saved case summaries of a completed verification")
@@ -172,6 +175,18 @@ def validate_page(a):
     require(1 <= a.limit <= 100 and 0 <= a.offset <= 2147483647, "invalid page")
 
 
+def read_submission(stream, timeout):
+    require(not stream.isatty(), "provide the submit reply as a file or closed-ended pipe")
+    raw = handoff.read_input(stream, 8192, timeout)
+    require(0 < len(raw) <= 8192, "invalid submit reply size")
+    reply = decode(raw)
+    require(isinstance(reply, dict) and set(reply) == {"schema", "ok", "data"}
+            and reply["schema"] == "pos.cli/1" and reply["ok"] is True
+            and isinstance(reply["data"], dict) and reply["data"].get("persisted") is True,
+            "expected the complete successful submit reply")
+    return reply["data"]
+
+
 def dispatch(reg, a):
     cmd = a.cmd
     paged = hasattr(a, "limit")
@@ -212,7 +227,9 @@ def dispatch(reg, a):
     if cmd == "handoff":
         return handoff.prepare(reg, a.ref, receipt_id=a.receipt)
     if cmd == "outcome":
-        return jobs.outcome(reg, a.key, recorded_cases=a.recorded_cases, admission_key=a.admission_key)
+        ticket = read_submission(sys.stdin.buffer, a.timeout) if a.from_submit else None
+        return jobs.outcome(reg, a.key, job=a.job, ticket=ticket, recorded_cases=a.recorded_cases,
+                            admission_key=a.admission_key)
     if cmd == "node" and a.action == "status":
         return node.status(reg, key=a.key)
     require(not a.read_only, "read-only request", 4)
@@ -248,7 +265,8 @@ def _open_registry(a):
     # Only commands targeting an existing record opt out of normal initialization.
     lookup = a.cmd in ("show", "trace", "payload", "receipt", "verify", "task", "attempts")
     once = a.cmd == "node" and a.action == "resume-one"
-    if not lookup and a.cmd not in ("submit", "control") and not once:
+    targeted = a.cmd == "worker" and a.expect is not None
+    if not lookup and a.cmd not in ("submit", "control") and not once and not targeted:
         return Registry(directory(), a.timeout)
     home = directory(True, catalog_only=True)
     try:
@@ -261,7 +279,7 @@ def _open_registry(a):
             validate_page(a)
         if a.cmd == "submit":
             jobs.task_spec(a.ref, a.key, a.priority, a.seconds, receipt_id=a.receipt)
-        if not lookup:
+        if not lookup and not targeted:
             validate_key(a.key)
         raise
 
