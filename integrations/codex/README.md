@@ -21,7 +21,9 @@ python3 -B -S -m unittest -v ecosystem.tests.portable_study
 
 若所有者指定的是独立任务目录中的公开 PWM 接续试验，按[专用步骤](../../docs/PORTABLE_PWM.md#只负责接手)查询。只有该试验使用 `pwm-…` 单号与 portable 命令。以下原节点规则仍适用于所有 `job-…` 工作单。
 
-新对话需要原权威 POS_HOME 和当前操作范围。无需旧对话正文、提交者的模型状态或专业项目源码来查已有记录。须已有[本地索引依赖](../../ecosystem/README.md)。有原提交文件时先运行以下命令。
+如果原目录已不可用，但之前保留了单张历史摘要和独立保存的校验值，可以[仅核对保存时的进度](../../ecosystem/README.md#离线核对历史进度)。区分当时的观测、最近一次尝试与现在的未知状态。同号文件也可能指向另一份输入，若另有原提交回复的校验值，使用 --expect-submit 比对。摘要不携带许可和可执行断点。
+
+查询原单最新记录需要原权威 POS_HOME 和当前操作范围。无需旧对话正文、提交者的模型状态或专业项目源码来查已有记录。须已有[本地索引依赖](../../ecosystem/README.md)。有原提交文件时先运行以下命令。
 
 ```sh
 ./pos --read-only outcome --from-submit < "$TICKET"

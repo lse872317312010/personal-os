@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ecosystem.cli import read_submission
+from ecosystem.cli import execute, read_submission
 from ecosystem.core import Error, Registry, decode, encode, validator
 from integrations.pipeline_demo import ORDER, register
 
@@ -52,6 +52,21 @@ sys.stdout.buffer.write(encode(jobs.claim(Registry(directory()))))
 
 
 class TestRegistry(Local):
+    def test_brief_modes_are_exclusive_before_registry_or_input_access(self):
+        pin = "a" * 64
+        with patch("ecosystem.cli._open_registry", side_effect=AssertionError("index read")), \
+                patch("ecosystem.cli.brief.read", side_effect=AssertionError("stdin read")):
+            for args in (["--key", "task", "--expect-submit", pin],
+                         ["--job", "a", "--brief", "--admission-snapshot", pin],
+                         ["--from-submit", "--brief", "--recorded-cases"],
+                         ["--from-brief", pin, "--from-submit"],
+                         ["--from-brief", pin, "--brief"],
+                         ["--from-brief", pin, "--recorded-cases"],
+                         ["--from-brief", pin, "--admission-key", "key"]):
+                with self.subTest(args=args), patch.object(sys, "argv", ["pos", "outcome", *args]), \
+                        self.assertRaises(Error):
+                    execute()
+
     def test_submit_reply_requires_a_single_complete_cli_envelope(self):
         ticket = dict(persisted=True, id="job-" + "a" * 64, input="pwm.pulse@" + "b" * 64)
         reply = dict(schema="pos.cli/1", ok=True, data=ticket)

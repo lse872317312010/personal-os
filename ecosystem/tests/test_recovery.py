@@ -1,4 +1,5 @@
 """Single-node, real simulation and process-level recovery tests."""
+import io
 import json
 import os
 import sqlite3
@@ -12,7 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ecosystem import jobs, node, resources, scheduling, snapshot, verification
+from ecosystem import brief, jobs, node, resources, scheduling, snapshot, verification
+from ecosystem.cli import read_submission
 from ecosystem.core import Error, Registry, digest, encode
 from ecosystem.study import study
 from ecosystem.tests.test_registry import Local
@@ -574,6 +576,10 @@ jobs.resume_one(Registry(directory()), sys.argv[1], sys.argv[2], "once")
         self.assertEqual(result["receipt"]["verification"], "failed")
         self.assertIn("receipt", result["receipt"]["failure"])
         self.assertEqual(result["receipt"]["artifacts"], [])
+        saved = brief.observe(self.reg, job=self.job)["observed"]
+        self.assertEqual(saved["progress"]["completed"], 2)
+        self.assertEqual(saved["receipt"]["verification"], "failed")
+        self.assertNotIn("failure", saved["receipt"])
 
     def test_source_removed_between_steps_stops_before_second_case(self):
         save = jobs._save
@@ -699,6 +705,102 @@ jobs.resume_one(Registry(directory()), sys.argv[1], sys.argv[2], "once")
         self.cli("outcome", "--key", "model", code=3)
         self.cli("outcome", "--key", " ", code=2)
         self.assertEqual(index.read_bytes(), before)
+
+    def test_brief_survives_index_loss_but_is_never_a_ticket_or_current_state(self):
+        key = "private-submission-key"
+        ticket = jobs.submit(self.reg, self.ref, key, 9, 20, receipt_id=self.original)
+        job = ticket["id"]
+        submit = encode(dict(schema="pos.cli/1", ok=True, data=ticket)) + b"\n"
+        jobs.work(self.reg, 1, expect=job)
+        db = self.home / "registry.db"
+        before = db.read_bytes()
+        raw = subprocess.check_output([sys.executable, "-B", "pos", "--read-only", "outcome",
+                                       "--from-submit", "--brief"], input=submit, env=self.env, timeout=30)
+        self.assertEqual(before, db.read_bytes())
+        with self.assertRaises(Error):
+            read_submission(io.BytesIO(raw), None)
+        with self.assertRaisesRegex(Error, "different submission"):
+            other = submit.replace(self.original.encode(), b"sim-" + b"0" * 64)
+            brief.read(io.BytesIO(raw), digest(raw), expected=digest(other))
+        jobs.control(self.reg, job, "resume", "complete-later")
+        jobs.work(self.reg, expect=job)
+        final = brief.observe(self.reg, key)["observed"]
+        self.assertEqual(final["state"], "completed")
+        self.assertEqual(final["progress"], dict(completed=2, reused=1, total=2))
+        self.assertEqual(final["receipt"], dict(id=job + ".2", execution="completed",
+                                                verification="passed", scope="simulation"))
+        empty = self.home / "no-index"
+        out = subprocess.check_output([sys.executable, "-B", "-S", "pos", "--read-only", "outcome",
+                                       "--from-brief", digest(raw), "--expect-submit", digest(submit)],
+                                      input=raw, env={**self.env, "POS_HOME": str(empty)}, timeout=30)
+        self.assertFalse(empty.exists())
+        result = json.loads(out)["data"]
+        self.assertEqual(result, dict(json.loads(raw)["data"], checked_sha256=digest(raw),
+                                      submission_compared=True))
+        self.assertIsNone(result["current_state"])
+        self.assertIsNone(result["worker_present"])
+        self.assertFalse(result["permits_execution"])
+        self.assertFalse(result["origin_authenticated"])
+        historical = result["observed"]
+        self.assertEqual(historical["state"], "paused")
+        self.assertEqual(historical["input_receipt"], self.original)
+        self.assertIsNone(historical["receipt"])
+        self.assertEqual(historical["progress"]["completed"], 1)
+        self.assertLessEqual(historical["from_ms"], historical["through_ms"])
+        for term in (key, "lease", "pid", "priority", "budget", "persisted", "grant", "checkpoint", "spec"):
+            self.assertNotIn(term.encode(), out)
+
+    def test_brief_preserves_last_attempt_even_after_requeue(self):
+        def check(state, last):
+            data = brief.observe(self.reg, job=self.job)
+            raw = encode(dict(schema="pos.cli/1", ok=True, data=data)) + b"\n"
+            self.assertEqual(brief.read(io.BytesIO(raw), digest(raw)),
+                             dict(data, checked_sha256=digest(raw), submission_compared=False))
+            saved = data["observed"]
+            self.assertIsNone(saved["input_receipt"])
+            self.assertEqual(saved["state"], state)
+            self.assertEqual(saved["attempt"] and saved["attempt"]["state"], last)
+            self.assertEqual(saved["receipt"] and saved["receipt"]["verification"],
+                             "unknown" if last == "unknown" else None)
+            return raw
+
+        check("queued", None)
+        jobs.claim(self.reg, expect=self.job)
+        check("running", "running")
+        jobs.control(self.reg, self.job, "reconcile", "lost")
+        check("unknown", "unknown")
+        jobs.control(self.reg, self.job, "recheck", "ok")
+        raw = check("queued", "unknown")
+        with self.assertRaisesRegex(Error, "digest"):
+            brief.read(io.BytesIO(raw), "0" * 64)
+        for path, value in (("current_state", "running"), ("permits_execution", 0),
+                            ("submission_sha256", "0" * 64), ("observed.pid", 1234),
+                            ("observed.progress.completed", True), ("observed.progress.total", 1),
+                            ("observed.progress.reused", 1), ("observed.attempt.number", 0),
+                            ("observed.job", "private text"), ("observed.input_receipt", "path"),
+                            ("observed.through_ms", 0), ("observed.state", "completed"),
+                            ("observed.receipt.verification", "passed"), ("observed.receipt", None)):
+            doc = json.loads(raw)
+            target = doc["data"]
+            *parents, field = path.split(".")
+            for parent in parents:
+                target = target[parent]
+            target[field] = value
+            changed = encode(doc) + b"\n"
+            with self.subTest(path=path), self.assertRaises(Error):
+                brief.read(io.BytesIO(changed), digest(changed))
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM records WHERE kind='receipt' AND ref=?", (self.job + ".1",))
+        with self.assertRaises(Error):
+            brief.observe(self.reg, job=self.job)
+
+    def test_brief_requires_an_observed_journal_and_ordered_clock(self):
+        with patch.object(jobs, "now_ms", side_effect=[3, 2, 1]), self.assertRaisesRegex(Error, "interval"):
+            brief.observe(self.reg, job=self.job)
+        with self.reg.db:
+            self.reg.db.execute("UPDATE jobs SET state='running',attempt=1 WHERE id=?", (self.job,))
+        with self.assertRaisesRegex(Error, "unrecorded"):
+            brief.observe(self.reg, job=self.job)
 
     def test_outcome_with_only_the_submit_reply(self):
         key = "not-in-the-ticket"

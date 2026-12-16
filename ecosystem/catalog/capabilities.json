@@ -81,7 +81,7 @@
     "environment": "Python 3.10+、SQLite、jsonschema 和已有本机索引",
     "permissions": "local-read",
     "resources": "CPU，零模型调用",
-    "acceptance": "全部采样和零轴条件符合契约。原会话退出后，接手固定工作单或断点接续仍需原权威索引，见 integrations/codex/README.md#独立接手工作单"
+    "acceptance": "全部采样和零轴条件符合契约。原会话退出后，接手固定工作单或断点接续仍需原权威索引，见 integrations/codex/README.md#独立接手工作单。若只留有历史摘要与独立校验值，可离线查保存时的进度，见 ecosystem/README.md#离线核对历史进度"
   },
   {
     "schema": "pos.capability/1",
