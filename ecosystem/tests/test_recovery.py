@@ -1526,3 +1526,158 @@ jobs.work(reg)
                 with self.assertRaises(Error) as caught:
                     parse(*selectors)
                 self.assertEqual(caught.exception.code, 2)
+
+    def test_open_tasks_pages_only_pending_work_but_counts_all_matches(self):
+        done = jobs.submit(self.reg, self.ref, "done-private", 9, 20, receipt_id=self.original)
+        part = jobs.submit(self.reg, self.ref, "the-paused-secret", 8, 20, receipt_id=self.original)
+        cancelled = jobs.submit(self.reg, self.ref, "cancelled-private", 1, 20)
+        jobs.work(self.reg, expect=done["id"])
+        jobs.work(self.reg, 1, expect=part["id"])
+        jobs.control(self.reg, cancelled["id"], "cancel", "stop-private")
+        zero = dict(completed=0, total=2, reused=0)
+        queued = dict(id=self.job, state="queued", input=self.ref, input_receipt=None,
+                      attempt=None, receipt=None, progress=zero, evidence="checked")
+        paused = dict(queued, id=part["id"], state="paused", input_receipt=self.original,
+                      attempt=dict(id=part["id"] + ".1", state="paused"), progress=dict(zero, completed=1))
+        items = sorted([queued, paused], key=lambda item: item["id"])
+        expected = dict(schema="pos.open-tasks/1", scope="local-index", query="PWM", matched=4,
+                        states=dict(completed=1, cancelled=1, queued=1, paused=1),
+                        total=2, items=items, limit=50, offset=0, more=False)
+        reader = Registry(self.home, readonly=True)
+        with closing(reader.db):
+            self.assertEqual(jobs.open_tasks(reader, "PWM"), expected)
+            for offset in range(3):
+                page = jobs.open_tasks(reader, "PWM", limit=1, offset=offset)
+                self.assertEqual(page, dict(expected, limit=1, offset=offset, more=offset == 0,
+                                            items=items[offset:offset + 1]))
+            query = self.original.upper()
+            self.assertEqual(jobs.open_tasks(reader, query),
+                             dict(expected, query=query, matched=2, states=dict(completed=1, paused=1),
+                                  total=1, items=[paused]))
+            self.assertEqual(jobs.open_tasks(reader, part["id"][:16].upper())["items"], [paused])
+            for needle in ("PWM%", "the-paused-secret"):
+                self.assertEqual(jobs.open_tasks(reader, needle),
+                                 dict(expected, query=needle, matched=0, states={}, total=0, items=[]))
+
+    def test_open_tasks_distinguishes_requeue_from_last_unknown_attempt(self):
+        reader = Registry(self.home, readonly=True)
+        self.addCleanup(reader.db.close)
+        rid = self.job + ".1"
+
+        def check(state, last, receipt):
+            with patch.object(resources, "process_sample", side_effect=AssertionError):
+                page = jobs.open_tasks(reader, self.job.upper())
+            self.assertEqual(page["states"], {state: 1})
+            expected = dict(id=self.job, state=state, input=self.ref, input_receipt=None,
+                            attempt=dict(id=rid, state=last), receipt=receipt,
+                            progress=dict(completed=0, total=2, reused=0), evidence="checked")
+            self.assertEqual(page["items"], [expected])
+
+        jobs.claim(self.reg, expect=self.job)
+        check("running", "running", None)
+        jobs.control(self.reg, self.job, "reconcile", "lost-private")
+        unknown = dict(id=rid, execution="unknown", verification="unknown")
+        check("unknown", "unknown", unknown)
+        jobs.control(self.reg, self.job, "recheck", "recheck-private")
+        check("queued", "unknown", unknown)
+        node.control(self.reg, "pause", "hold-private")
+        check("node_held", "unknown", unknown)
+
+    def test_open_tasks_never_hides_broken_evidence_behind_a_closed_state(self):
+        other = jobs.submit(self.reg, self.ref, "same-input", 6, 30, receipt_id=self.original)
+        duplicate = jobs.submit(self.reg, self.ref, "duplicate", 1, 30)
+        jobs.work(self.reg, expect=self.job)
+        jobs.work(self.reg, expect=other["id"])
+        jobs.control(self.reg, duplicate["id"], "cancel", "cancel-key")
+        reader = Registry(self.home, readonly=True)
+        self.addCleanup(reader.db.close)
+        self.assertEqual(jobs.open_tasks(reader, "PWM")["total"], 0)
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM records WHERE kind='receipt' AND ref IN (?,?)",
+                                (self.original, self.job + ".1"))
+            self.reg.db.execute("INSERT INTO requests SELECT 'other-key',hash,response FROM requests "
+                                "WHERE key='duplicate'")
+        page = jobs.open_tasks(reader, "PWM", limit=2)
+        self.assertEqual(page["total"], 3)
+        self.assertTrue(page["more"])
+        self.assertEqual(page["states"], dict(completed=2, cancelled=1))
+        items = page["items"] + jobs.open_tasks(reader, "PWM", limit=2, offset=2)["items"]
+        self.assertEqual(items, sorted([dict(id=job, state=state, evidence="unconfirmed")
+                                       for job, state in [(self.job, "completed"), (other["id"], "completed"),
+                                                          (duplicate["id"], "cancelled")]],
+                                      key=lambda entry: entry["id"]))
+
+    def test_open_tasks_count_and_items_share_one_read_snapshot(self):
+        jobs.submit(self.reg, self.ref, "second", 1, 20)
+        self.assertEqual(self.reg.db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        reader = Registry(self.home, readonly=True)
+        self.addCleanup(reader.db.close)
+        original = jobs.latest_outcome
+
+        def interleave(reg, row):
+            if not node.policy(self.reg)["paused"]:
+                node.control(self.reg, "pause", "while-reading")
+            return original(reg, row)
+
+        with patch.object(jobs, "latest_outcome", interleave):
+            page = jobs.open_tasks(reader, "PWM")
+        self.assertEqual(page["states"], {"queued": 2})
+        self.assertEqual([r["state"] for r in page["items"]], ["queued", "queued"])
+        self.assertFalse(reader.db.in_transaction)
+        self.assertEqual(jobs.open_tasks(reader, "PWM")["states"], {"node_held": 2})
+
+    def test_open_tasks_marks_legacy_running_attempt_unconfirmed(self):
+        with self.reg.db:
+            self.reg.db.execute("UPDATE jobs SET state='running',attempt=1 WHERE id=?", (self.job,))
+        self.assertEqual(jobs.open_tasks(self.reg, "PWM")["items"],
+                         [dict(id=self.job, state="running", evidence="unconfirmed")])
+
+    def test_open_tasks_does_not_treat_changed_references_as_a_negative_search(self):
+        ticket = jobs.submit(self.reg, self.ref, "pinned", 9, 20, receipt_id=self.original)
+        spec = jobs.get(self.reg, ticket["id"])["spec"]
+        for changed, query in [(dict(spec, input="other@" + "e" * 64), "PWM"),
+                               (dict(spec, input_receipt="sim-" + "e" * 64), self.original)]:
+            with self.reg.db:
+                self.reg.db.execute("UPDATE jobs SET spec=? WHERE id=?", (encode(changed), ticket["id"]))
+            with self.assertRaisesRegex(Error, "cannot reliably exclude"):
+                jobs.open_tasks(self.reg, query)
+            self.assertEqual(jobs.open_tasks(self.reg, ticket["id"])["items"],
+                             [dict(id=ticket["id"], state="queued", evidence="unconfirmed")])
+
+    def test_open_tasks_never_hides_a_wrong_start_or_rolled_back_attempt(self):
+        ticket = jobs.outcome(self.reg, job=self.job)["submission"]
+        claimed = jobs.claim(self.reg, expect=self.job)
+        jobs.control(self.reg, self.job, "cancel", "stop")
+        self.assertTrue(jobs._requested_stop(self.reg, claimed, False))
+        self.assertEqual(jobs.open_tasks(self.reg, "PWM")["total"], 0)
+        start = self.reg.get("work.start", self.job + ".1")
+        bad = encode(dict(start, id=self.job + ".2"))
+        with self.reg.db:
+            self.reg.db.execute("UPDATE records SET body=?,digest=? WHERE kind='work.start'", (bad, digest(bad)))
+        self.assertEqual(jobs.open_tasks(self.reg, "PWM")["items"],
+                         [dict(id=self.job, state="cancelled", evidence="unconfirmed")])
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM records WHERE kind='work.start'")
+            self.reg.db.execute("UPDATE jobs SET attempt=0,state='queued'")
+        self.assertEqual(jobs.open_tasks(self.reg, "PWM")["items"],
+                         [dict(id=self.job, state="queued", evidence="unconfirmed")])
+        with self.assertRaisesRegex(Error, "already recorded"):
+            jobs.outcome(self.reg, ticket=ticket)
+        with self.assertRaisesRegex(Error, "already recorded"):
+            jobs.claim(self.reg, ticket=ticket)
+        self.assertEqual(jobs.get(self.reg, self.job)["attempt"], 0)
+
+    def test_open_tasks_on_cli_is_explicit_and_read_only(self):
+        expected = jobs.open_tasks(self.reg, "PWM")
+        self.assertEqual(self.cli("tasks", "--open", "--query", "PWM"), expected)
+        self.assertEqual(self.cli("--read-only", "tasks", "--query", "PWM"), [jobs.get(self.reg, self.job)])
+        for query in ("", "  ", "p" * 257):
+            with self.assertRaises(Error):
+                jobs.open_tasks(self.reg, query)
+        for size, offset in [(0, 0), (101, 0), (1, -1)]:
+            with self.assertRaises(Error):
+                jobs.open_tasks(self.reg, "PWM", size, offset)
+        with self.reg.db:
+            self.reg.db.execute("UPDATE jobs SET spec=?", (encode({"input": None}),))
+        with self.assertRaises(Error):
+            jobs.open_tasks(self.reg, "PWM")

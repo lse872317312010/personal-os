@@ -112,6 +112,9 @@ def parser():
             control.add_argument("--require-ac", action=argparse.BooleanOptionalAction)
     for name in ("discover", "projects", "capabilities", "assets", "receipts", "tasks"):
         q = sub.add_parser(name)
+        if name == "tasks":
+            q.add_argument("--open", action="store_true",
+                           help="find unfinished or unconfirmed tasks by --query on input, receipt or job ID")
         if name == "discover":
             term = q.add_mutually_exclusive_group(required=True)
             term.add_argument("--query", help="literal text in each manifest")
@@ -226,6 +229,8 @@ def dispatch(reg, a):
         validate_page(a)
     if cmd == "task" and a.control_key is not None:
         return jobs.control_status(reg, a.ref, a.control_key)
+    if cmd == "tasks" and a.open:
+        return jobs.open_tasks(reg, a.query, a.limit, a.offset)
     if cmd in ("task", "tasks", "attempts"):
         # Task rows and their progress journals must describe the same snapshot.
         with reg.db:
@@ -307,6 +312,7 @@ def dispatch(reg, a):
 
 def _open_registry(a):
     if a.read_only or a.cmd in ("discover", "reuse", "handoff", "outcome") or (
+            a.cmd == "tasks" and a.open) or (
             a.cmd == "checkpoint" and a.action in ("status", "preview", "find")) or (
             a.cmd == "node" and a.action in ("status", "plan")):
         return Registry(directory(True), a.timeout, readonly=True)

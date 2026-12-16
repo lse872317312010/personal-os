@@ -2,7 +2,9 @@
 import sqlite3
 import time
 from collections import Counter
+from functools import lru_cache
 from re import fullmatch
+from types import SimpleNamespace
 
 from . import attempts, node, scheduling, verification
 from .core import Error, decode, digest, encode, require, validate, validate_key
@@ -86,11 +88,13 @@ def submitted_job(reg, job, ticket=None):
     return row, saved
 
 
-def latest_outcome(reg, row):
+def latest_outcome(reg, row, *, historical=False):
     """Keep the latest attempt distinct from a subsequent cancel, hold or requeue."""
     state, epoch = row["state"], row["attempt"]
     waiting = ("queued", "node_held", "paused", "cancelled")
     require(type(epoch) is int and epoch >= 0, "invalid attempt number", 4)
+    if not historical:
+        attempts.require_unused(reg, f"{row['id']}.{epoch + 1}")
     if not epoch:
         require(state in waiting and row["receipt"] is None, "invalid unstarted task", 4)
         return None, None
@@ -99,7 +103,8 @@ def latest_outcome(reg, row):
     start = attempts.optional(reg, "work.start", rid)
     end = attempts.optional(reg, "work.end", rid)
     if start is not None:
-        require(start["snapshot"] == attempts.snapshot(row) and start["verifier"] == attempts.VERSION,
+        require(start["id"] == rid and start["snapshot"] == attempts.snapshot(row)
+                and start["verifier"] == attempts.VERSION,
                 "attempt input or verifier changed", 4)
     if state in attempts.ACTIVE:
         require(end is None and row["receipt"] is None and latest["receipt"] is None,
@@ -138,6 +143,71 @@ def latest_outcome(reg, row):
         require(asset["id"] == "pwm.pulse" and asset["verification"] == "verified"
                 and asset["sha256"] == row["checkpoint"], "completed input mismatch", 4)
     return latest, receipt
+
+
+def _open_item(reg, row, requests, matched):
+    # A completed flag alone cannot hide a missing receipt or a broken journal.
+    item = dict(id=row["id"], state=row["state"])
+    spec = row["spec"]
+    try:
+        entry = reg.db.execute("SELECT key,hash,response FROM requests WHERE rowid=?",
+                               (requests.get(digest(encode(spec))),)).fetchone()
+        require(entry, "missing or ambiguous work submission", 4)
+        _check_submission(row, entry["key"], entry["hash"], decode(entry["response"]))
+        if not matched:
+            return None
+        progress = attempts.current(reg, row, now_ms())["progress"]
+        latest, receipt = latest_outcome(reg, row)
+        require(latest is None or not latest["legacy"], "missing attempt journal", 4)
+        if row["state"] in ("completed", "cancelled"):
+            return None
+        return dict(item, evidence="checked", input=spec["input"], input_receipt=spec.get("input_receipt"),
+                    progress=progress, attempt=latest and dict(id=latest["id"], state=latest["state"]),
+                    receipt=receipt and {k: receipt[k] for k in ("id", "execution", "verification")})
+    except (Error, ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError, OverflowError) as exc:
+        # A changed input may itself be the reason this job no longer matches.
+        if not matched:
+            raise Error("cannot reliably exclude a task with inconsistent references", 4) from exc
+        return dict(item, evidence="unconfirmed")
+
+
+def open_tasks(reg, query, limit=50, offset=0):
+    """Reference-only lookup. Do not expose request keys, infer grants or run work."""
+    require(isinstance(query, str) and query.strip() and len(query) <= 256, "expected a reference or topic")
+    require(type(limit) is int and 1 <= limit <= 100 and type(offset) is int and 0 <= offset <= 2147483647,
+            "invalid page")
+    term = query.strip().casefold()
+    items, states = [], Counter()
+    total = 0
+    with reg.db:
+        reg.db.execute("BEGIN")
+        # No persistent index changes. Avoid scanning all requests per job.
+        # Duplicate fingerprints do not identify a unique submission.
+        requests = {}
+        for number, fingerprint in reg.db.execute("SELECT rowid,hash FROM requests"):
+            requests[fingerprint] = None if fingerprint in requests else number
+        # Many jobs can share a verified input. Reuse only checked records
+        # within this one transaction, never across a subsequent page.
+        reader = SimpleNamespace(db=reg.db, get=lru_cache(maxsize=128)(reg.get))
+        for raw in reg.db.execute("SELECT * FROM jobs ORDER BY id"):
+            spec = decode(raw["spec"])
+            require(isinstance(spec, dict) and isinstance(spec.get("input"), str)
+                    and isinstance(spec.get("input_receipt", ""), str)
+                    and isinstance(raw["id"], str) and fullmatch("job-[0-9a-f]{64}", raw["id"])
+                    and raw["state"] in (*attempts.ACTIVE, "queued", "paused", "node_held", "unknown",
+                                         "failed", "completed", "cancelled"), "invalid task reference", 4)
+            refs = (raw["id"], spec["input"], spec.get("input_receipt", ""))
+            matched = any(term in ref.casefold() for ref in refs)
+            item = _open_item(reader, dict(raw, spec=spec), requests, matched)
+            if matched:
+                states[raw["state"]] += 1
+            if item is None:
+                continue
+            if offset <= total < offset + limit:
+                items.append(item)
+            total += 1
+    return dict(schema="pos.open-tasks/1", scope="local-index", query=query, matched=sum(states.values()),
+                states=dict(states), items=items, total=total, offset=offset, limit=limit, more=total > offset + limit)
 
 
 def _admission_request(job, pin, first):
@@ -228,7 +298,7 @@ def past_outcome(reg, task, number):
     end = attempts.optional(reg, "work.end", rid)
     require(end and end["state"] in ("paused", "unknown", "failed"), "resume attempt mismatch", 4)
     earlier = dict(task, attempt=number, state=end["state"], receipt=end["receipt"])
-    return latest_outcome(reg, earlier)
+    return latest_outcome(reg, earlier, historical=True)
 
 
 def outcome(reg, key=None, *, job=None, ticket=None, recorded_cases=False,
@@ -395,6 +465,7 @@ def _start(reg, job, one_shot, pause_on_pressure, *, grant_id=None):
     claimed = _row(reg, job)
     validate("task", claimed["spec"])
     require(claimed["spec"]["id"] == job, "task identity mismatch", 4)
+    attempts.require_unused(reg, attempts.key(claimed))
     attempts.start_attempt(reg, claimed, now_ms(), pause_on_pressure=pause_on_pressure, grant_id=grant_id)
     if one_shot:
         # A dedicated worker can still hold memory while delivering a committed reply.

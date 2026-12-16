@@ -16,6 +16,15 @@ def key(row):
     return f"{row['id']}.{row['attempt']}"
 
 
+def require_unused(reg, ref):
+    # If the task counter moved backwards, its next number may already have
+    # committed evidence. Neither a new claim nor a current summary is safe.
+    found = reg.db.execute("""SELECT 1 FROM records WHERE
+        (kind IN ('work.start','work.end','receipt') AND ref=?) OR
+        (kind='work.step' AND ref IN (?,?)) LIMIT 1""", (ref, ref + ".0", ref + ".1")).fetchone()
+    require(not found, "attempt number already recorded", 4)
+
+
 def optional(reg, kind, ref):
     try:
         return reg.get(kind, ref)
