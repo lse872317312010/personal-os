@@ -54,7 +54,10 @@ def parser():
     lookup.add_argument("--key", help="original submit key")
     lookup.add_argument("--job", help="task ID in this index")
     lookup.add_argument("--from-submit", action="store_true", help="check the full submit reply on stdin")
-    outcome.add_argument("--admission-key", help="also check a past resume-one grant without claiming")
+    admission = outcome.add_mutually_exclusive_group()
+    admission.add_argument("--admission-key", help="also check a past resume-one grant without claiming")
+    admission.add_argument("--admission-snapshot", metavar="SHA256",
+                           help="check that job's resume-one grant by the original snapshot digest")
     outcome.add_argument("--recorded-cases", action="store_true",
                          help="include the two saved case summaries of a completed verification")
     continuation = sub.add_parser("checkpoint", help="One local continuation of a pinned paused check")
@@ -254,7 +257,7 @@ def dispatch(reg, a):
     if cmd == "outcome":
         ticket = read_submission(sys.stdin.buffer, a.timeout) if a.from_submit else None
         return jobs.outcome(reg, a.key, job=a.job, ticket=ticket, recorded_cases=a.recorded_cases,
-                            admission_key=a.admission_key)
+                            admission_key=a.admission_key, admission_snapshot=a.admission_snapshot)
     if cmd == "node" and a.action == "status":
         return node.status(reg, key=a.key, attempt=a.attempt)
     if cmd == "checkpoint" and a.action == "status":

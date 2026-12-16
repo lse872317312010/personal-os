@@ -31,7 +31,7 @@ description: Discover project capabilities, check evidence before research, and 
 
 刚从快照恢复且只获准续办一张单时，不执行整队 `node resume`。按[单次续办条件](../../../docs/LOCAL_RECOVERY.md#仅续办一个断点)核对唯一目录、原提交凭证、回执、暂停来源和所有旧进程。同机跨 Linux 沙箱时，exited_before_backup 仅能补证该次尝试在备份前退出。未获补证的未知项保持暂停。前提都满足且所有者明确授权时，才可用 `node resume-one` 在前台续办指定断点。普通暂停、无断点或结果未知时保持现状。
 
-该次续办回复丢失时，用 `./pos --read-only outcome --key "$SUBMIT_KEY" --admission-key "$ONE_KEY"` 核对原许可的单号、快照摘要和 admitted_attempt。attempt 和 receipt 属于最近尝试。缺少匹配记录时单查工作单，保留许可未知，不重发续办。
+该次续办回复丢失时，在实际续办的恢复目录用 `./pos --read-only outcome --key "$SUBMIT_KEY" --admission-key "$ONE_KEY"`。仅有单号和快照清单摘要时用 `./pos --read-only outcome --job "$JOB" --admission-snapshot "$PIN"`。核对 admission 的单号和快照摘要以及 admitted_attempt。顶层 attempt 和 receipt 属于最近尝试。缺少匹配记录时单查工作单，保留许可未知，不重发或另起恢复副本。
 
 若运行期间也须在内存或磁盘低于预留、供电不满足条件时让出资源，在本次 worker 上加 `--pause-on-pressure`，沿用节点现有门槛。核对进程退出与尝试中的 pause_reasons。未获恢复指令时保留暂停。
 

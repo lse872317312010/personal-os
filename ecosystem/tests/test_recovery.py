@@ -1,6 +1,7 @@
 """Single-node, real simulation and process-level recovery tests."""
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -214,11 +215,14 @@ class Recovery(Local):
             jobs.outcome(copy, "part", recorded_cases=True)
         args = ("node", "resume-one", job, "--from-snapshot", pin, "--key", "once")
         lookup = ("--read-only", "outcome", "--key", "part", "--admission-key", "once")
+        by_pin = ("--read-only", "outcome", "--job", job, "--admission-snapshot", pin)
         self.cli(*lookup, home=copy.home, code=3)
+        self.cli(*by_pin, home=copy.home, code=3)
         self.assertEqual(jobs.get(copy, job)["attempt"], 1)
         self.cli("--read-only", *args, home=copy.home, code=4)
         missing = self.home / "missing"
         self.cli(*args, home=missing, code=3)
+        self.cli(*by_pin, home=missing, code=3)
         self.assertFalse(missing.exists())
         result = self.cli(*args, home=copy.home)
         self.assertFalse(result["replayed"])
@@ -237,6 +241,10 @@ class Recovery(Local):
         before = copy.db.execute("PRAGMA data_version").fetchone()[0]
         self.assertEqual(self.cli(*lookup, home=copy.home),
                          dict(latest, admission=result["admission"], admitted_attempt=latest["attempt"]))
+        by_snapshot = self.cli(*by_pin, home=copy.home)
+        self.assertEqual(by_snapshot, jobs.outcome(copy, "part", admission_key="once"))
+        for key in (b'"part"', b'"once"'):
+            self.assertNotIn(key, encode(by_snapshot))
         self.assertEqual(before, copy.db.execute("PRAGMA data_version").fetchone()[0])
         self.assertEqual(jobs.outcome(copy, job=job, admission_key="once"),
                          jobs.outcome(copy, "part", admission_key="once"))
@@ -275,12 +283,75 @@ class Recovery(Local):
             jobs.resume_one(copy, job, pin, "once")
         with self.assertRaisesRegex(Error, "admission mismatch"):
             jobs.outcome(copy, "part", admission_key="once")
+        with self.assertRaises(Error):
+            jobs.outcome(copy, job=job, admission_snapshot=pin)
         with self.assertRaisesRegex(Error, "admission mismatch"):
             snapshot.save(copy.home, self.home / "mismatch", 20)
         self.assertEqual(jobs.outcome(copy, "part"), latest)
         (copy.home / "private.json").rename(copy.home / "withdrawn")
         with self.assertRaisesRegex(Error, "source unavailable"):
             jobs.outcome(copy, "part", recorded_cases=True)
+
+    @unittest.skipIf(resources.psutil is None, "requires process observation")
+    def test_admission_snapshot_needs_one_matching_request_and_journal_pair(self):
+        copy, job, pin = self._paused_copy()
+        jobs.resume_one(copy, job, pin, "one-private")
+        expected = jobs.outcome(copy, "part", admission_key="one-private")
+        ticket = expected["submission"]
+        for invalid in (dict(admission_snapshot=pin[:32]), dict(admission_snapshot=pin, admission_key="x")):
+            with self.assertRaises(Error) as caught:
+                jobs.outcome(copy, job=job, **invalid)
+            self.assertEqual(caught.exception.code, 2)
+        for other, digest_value, code in ((self.job, pin, 4), (job, "0" * 64, 3)):
+            with self.assertRaises(Error) as caught:
+                jobs.outcome(copy, job=other, admission_snapshot=digest_value)
+            self.assertEqual(caught.exception.code, code)
+        hashed, raw = copy.db.execute("SELECT hash,response FROM requests WHERE key='one-private'").fetchone()
+        with copy.db:
+            copy.db.execute("INSERT INTO requests VALUES(?,?,?)",
+                            ("unrelated", "0" * 64, encode({"nested": expected["admission"]})))
+        self.assertEqual(jobs.outcome(copy, ticket=ticket, admission_snapshot=pin), expected)
+        conflict = encode(dict(expected["admission"], job=self.job))
+        baseline = sqlite3.connect(":memory:")
+        self.addCleanup(baseline.close)
+        copy.db.backup(baseline)
+        for sql, args in (
+            ("INSERT INTO requests VALUES(?,?,?)", ("duplicate", hashed, raw)),
+            ("INSERT INTO requests VALUES(?,?,?)", ("other-job", "a" * 64, conflict)),
+            ("UPDATE requests SET hash=? WHERE key='one-private'", ("0" * 64,)),
+            ("UPDATE requests SET key='renamed' WHERE key='one-private'", ()),
+            ("UPDATE requests SET response=? WHERE key='one-private'", (b"{",)),
+            ("DELETE FROM requests WHERE key='one-private'", ()),
+            ("DELETE FROM records WHERE kind='work.resume'", ()),
+            ("DELETE FROM records WHERE kind='snapshot.restore'", ()),
+        ):
+            with self.subTest(sql=sql):
+                baseline.backup(copy.db)
+                copy.db.execute(sql, args)
+                copy.db.commit()
+                with self.assertRaises(Error) as caught:
+                    jobs.outcome(copy, job=job, admission_snapshot=pin)
+                self.assertEqual(caught.exception.code, 4)
+                self.assertNotIn("one-private", str(caught.exception))
+
+    @unittest.skipIf(resources.psutil is None, "requires process observation")
+    def test_admission_lookup_does_not_mix_a_pause_and_a_concurrent_commit(self):
+        copy, job, pin = self._paused_copy()
+        copy.db.execute("PRAGMA journal_mode=WAL")
+        reader = Registry(copy.home, readonly=True)
+        self.addCleanup(reader.db.close)
+        lookup = jobs._admission_key
+
+        def interleave(reg, selected, snapshot_pin):
+            jobs.resume_one(copy, job, pin, "once")
+            return lookup(reg, selected, snapshot_pin)
+
+        with patch.object(jobs, "_admission_key", interleave), self.assertRaises(Error) as caught:
+            jobs.outcome(reader, job=job, admission_snapshot=pin)
+        self.assertEqual(caught.exception.code, 3)
+        current = jobs.outcome(reader, job=job, admission_snapshot=pin)
+        self.assertEqual(current["admitted_attempt"], current["attempt"])
+        self.assertEqual(current["receipt"]["id"], job + ".2")
 
     def test_fresh_hold_cannot_override_an_existing_owner_pause(self):
         copy, job, pin = self._paused_copy(owner_paused=True)
@@ -309,6 +380,7 @@ jobs.resume_one(Registry(directory()), sys.argv[1], sys.argv[2], "once")
         jobs.control(copy, job, "recheck", "again")
         self.assertEqual(jobs.work(copy, expect=job)["state"], "completed")
         current = jobs.outcome(copy, "part", admission_key="once")
+        self.assertEqual(jobs.outcome(copy, job=job, admission_snapshot=pin), current)
         self.assertEqual(current["admission"], previous["admission"])
         self.assertEqual(current["admitted_attempt"], previous["attempt"])
         self.assertEqual(current["admitted_attempt"]["receipt"], job + ".2")
@@ -387,6 +459,8 @@ jobs.resume_one(Registry(directory()), sys.argv[1], sys.argv[2], "once")
             self.assertEqual(status["active"], [job + ".2"])
             self.assertTrue(jobs.resume_one(operator, job, pin, "one")["replayed"])
             running = jobs.outcome(operator, "part", admission_key="one")
+            self.assertEqual(jobs.outcome(operator, job=job, admission_snapshot=pin)["admitted_attempt"]["state"],
+                             "running")
             self.assertEqual(running["admission"]["attempt"], 2)
             self.assertEqual(running["admitted_attempt"]["state"], "running")
             self.assertEqual(running["task"]["state"], "running")

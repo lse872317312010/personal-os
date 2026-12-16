@@ -14,6 +14,8 @@
 
 原目录失效时，先核实备份后的变化，确认已停用旧执行端且有唯一权威恢复目录。仅在[同机恢复条件](../../docs/LOCAL_RECOVERY.md#仅续办一个断点)全部满足且另获点名授权时才用 `node resume-one`。跨 Linux 沙箱时，exited_before_backup 仅是该次尝试的备份前证据。不能拿它认定此刻资源空闲或领取旧许可。
 
+若无法确认当时是否已经点名续办，回到当时的恢复目录。[按原续办键或原快照 PIN 核对](../../docs/LOCAL_RECOVERY.md#点名续办没有收到回复)。只剩原单号和 PIN 时用 `./pos --read-only outcome --job "$JOB" --admission-snapshot "$PIN"`。看 admission 和 admitted_attempt。任务后来成功不能取代该次尝试的结果。不要重新恢复或发起执行来查询。
+
 ### 只记得研究主题
 
 明确获准查接续许可、唯一权威 POS_HOME 仍在时，新会话可以直接查本机记录。普通研究查询无需查看操作许可。
