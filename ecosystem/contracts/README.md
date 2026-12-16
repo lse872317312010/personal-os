@@ -30,6 +30,8 @@ JSON Schema 2020-12，UTF-8。字段集合及枚举以本目录机器契约为�
 
 [pos.task-brief/1](../brief.py) 是一次 outcome 查询的历史观测。scope 为 historical-only，observed 仅含本机查询时间范围、单号、固定输入、可选原仿真回执号、状态、最近尝试、进度和回执摘要。current_state、worker_present 为空，origin_authenticated、permits_execution 为 false。submission_sha256 覆盖规范的 pos.cli/1 成功提交回复及末尾 LF。离线验证读取最多 8 KiB 的规范成功回复，核对原始字节摘要与完整字段，返回时另附 checked_sha256 和 submission_compared。离线回复不能作为原摘要再次输入。两种格式均无 persisted，不能用作提交回复。
 
+[pos.recovery-status/1](../jobs.py) 在一个读事务中按原 recover 键核对历史批次。新写入的 work.recovery 记录与请求、尝试和回执一同提交，校验值覆盖键、操作指纹、原回复和尝试编号。key_bound 为 true 时，unknown 与 attempts 按单号一一对应，可同为空列表。旧回复缺乏绑定记录时，两项均为 null。scope 为 historical-only，current_state 与 worker_present 为空，permits_execution 为 false。仅核对当前索引中的记录一致性。
+
 [pos.node-plan/1](../scheduling.py) 在本机索引上只读预览。blocked_by 为节点拒绝条件，candidates 分页列出等待中的工作单及每项的首个阻塞原因。selected 是整个队列在当次观测下的首个可领取 ID，也可为 null。范围为本机 Pinned 的 pulse.verify，未签发租约或执行授权。
 
 [pos.node-policy/1](../node.py) 只属于当前本地索引。generation 逐次增加，paused 控制准入，limits 记录并发上限（1–8）、内存和磁盘可用量下限（MiB）与接电要求，watched 保存暂停与结果待核对时仍需观测的尝试引用。pos.node/1 只读观测包含当前策略、活动任务、进程存活证据及资源读数。空值代表未知或不适用。策略和任务状态在同一数据库的写事务内更新。

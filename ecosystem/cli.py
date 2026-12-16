@@ -94,7 +94,7 @@ def portable_command(a, open_store):
 def parser():
     p = Parser(prog="pos")
     p.add_argument("--timeout", type=int, default=10,
-                   help="seconds per DB lock, subprocess, input pipe, worker or portable write reply pipe")
+                   help="seconds per DB lock, subprocess, input pipe or task operation reply pipe")
     p.add_argument("--read-only", action="store_true")
     p.add_argument("--version", action="version", version="pos/1")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -112,6 +112,7 @@ def parser():
     run_worker.add_argument("--pause-on-pressure", action="store_true",
                             help="pause this attempt if configured resource reserves no longer hold")
     recover = sub.add_parser("recover", help="Mark expired local attempts unknown without retrying")
+    recover.add_argument("--status", action="store_true", help="only inspect an earlier recovery by key")
     snapshots = sub.add_parser("snapshot", help="Owner-only local index backups and held restores")
     options = snapshots.add_subparsers(dest="action", required=True)
     for action in ("save", "check", "restore"):
@@ -304,6 +305,8 @@ def read_submission(stream, timeout):
 
 def dispatch(reg, a):
     cmd = a.cmd
+    if cmd == "recover" and a.status:
+        return jobs.recovery_status(reg, a.key)
     paged = hasattr(a, "limit")
     if paged:
         validate_page(a)
@@ -395,6 +398,7 @@ def dispatch(reg, a):
 def _open_registry(a):
     require_sqlite()
     if a.read_only or a.cmd in ("discover", "reuse", "handoff", "outcome") or (
+            a.cmd == "recover" and a.status) or (
             a.cmd == "tasks" and a.open) or (
             a.cmd == "checkpoint" and a.action in ("status", "preview", "find")) or (
             a.cmd == "node" and a.action in ("status", "plan")):
@@ -404,7 +408,7 @@ def _open_registry(a):
     lookup = a.cmd in ("show", "trace", "payload", "receipt", "verify", "task", "attempts")
     once = a.cmd == "node" and a.action == "resume-one"
     targeted = a.cmd == "checkpoint" or (a.cmd == "worker" and (a.expect is not None or a.from_submit))
-    if not lookup and a.cmd not in ("submit", "control") and not once and not targeted:
+    if not lookup and a.cmd not in ("submit", "control", "recover") and not once and not targeted:
         return Registry(directory(), a.timeout)
     home = directory(True, catalog_only=True)
     try:
@@ -472,6 +476,17 @@ def execute(options=None):
         reg.db.close()
 
 
+def _bounded_reply(options):
+    cmd, action = getattr(options, "cmd", None), getattr(options, "action", None)
+    if cmd == "portable":
+        return action in ("submit", "step", "recheck", "cancel", "reconcile")
+    if cmd == "checkpoint":
+        return action in ("grant", "revoke", "run")
+    if cmd == "node":
+        return action in ("pause", "configure", "resume", "resume-one")
+    return cmd in ("worker", "submit", "control", "recover")
+
+
 def respond(operation, *, options=None):
     """Use the same envelope and exit codes in explicit local integrations."""
     os.umask(0o077)
@@ -491,13 +506,7 @@ def respond(operation, *, options=None):
         raw = encode(dict(schema="pos.cli/1", ok=False, code=code, error=message))
     raw += b"\n"
     try:
-        single = (getattr(options, "cmd", None) == "worker" or
-                  (getattr(options, "cmd", None) == "portable" and
-                   getattr(options, "action", None) in ("submit", "step", "recheck", "cancel", "reconcile")) or
-                  (getattr(options, "cmd", None) == "checkpoint" and
-                   getattr(options, "action", None) == "run") or
-                  getattr(options, "action", None) == "resume-one")
-        if single and stat.S_ISFIFO(os.fstat(1).st_mode):
+        if _bounded_reply(options) and stat.S_ISFIFO(os.fstat(1).st_mode):
             if not _worker_reply(raw, max(1, min(options.timeout, 300))):
                 return 5
         else:
