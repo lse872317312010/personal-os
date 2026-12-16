@@ -4,6 +4,8 @@ import platform
 import shutil
 from pathlib import Path
 
+from . import worker_lifetime
+
 try:
     import psutil
 except ImportError:
@@ -21,11 +23,29 @@ def process_birth():
     return None
 
 
-def process_sample(start):
+def process_sample(start, *, home=None):
     """Only inspect the worker recorded for this attempt. A PID can be recycled."""
     unknown = dict(present=None, rss_bytes=None)
-    if psutil is None or not start or start.get("process_birth") is None:
+    if not start:
         return unknown
+    if psutil is None or start.get("process_birth") is None:
+        if worker_lifetime.occupied(home, start) is True:
+            return dict(present=True, rss_bytes=None)
+        return unknown
+    if "pid_scope" in start or (worker_lifetime.LINUX and home is not None):
+        observed = worker_lifetime.scope()
+        if not observed or observed != start.get("pid_scope"):
+            # A PID hidden by a sandbox is not evidence of process exit.
+            return dict(present=worker_lifetime.occupied(home, start), rss_bytes=None)
+    sample = _sample_pid(start, unknown)
+    if sample["present"] is not True and worker_lifetime.occupied(home, start) is True:
+        # A hidden process or a change in the reported boot time must not
+        # override positive lifetime evidence even in the same namespace.
+        return dict(present=True, rss_bytes=None)
+    return sample
+
+
+def _sample_pid(start, unknown):
     try:
         worker = psutil.Process(start["pid"])
         if worker.create_time() != start["process_birth"] or worker.status() == psutil.STATUS_ZOMBIE:

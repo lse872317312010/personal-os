@@ -345,6 +345,35 @@ class Checkpoint(Local):
             checkpoint.run(self.reg, permit["id"])
         self.assertEqual(checkpoint.status(self.reg, key="permit")["state"], "granted")
 
+    @unittest.skipUnless(sys.platform == "linux", "Linux PID namespaces")
+    def test_copy_without_lifetime_evidence_and_failed_lock_creation_do_not_spend_a_grant(self):
+        # The seed worker exited. Its lock is deliberately absent in this copy.
+        key = self.issue("permit")["id"]
+        ref = self.job + ".1"
+        self.assertIn("worker_lock", self.reg.get("work.start", ref))
+        lock = self.home / "worker.lock"
+        with patch("ecosystem.worker_lifetime.scope", return_value=[-1, -1]):
+            view = node.status(self.reg, attempt=ref)
+            self.assertIsNone(view["requested_worker"]["present"])
+            self.assertIn("worker_limit", view["blocked_by"])
+            with self.assertRaisesRegex(Error, "previous worker"):
+                checkpoint.run(self.reg, key)
+            self.assertFalse(lock.exists())
+        # Back in the same namespace a real PID check suffices, but a new
+        # worker needs its own safe lock before committing work.start.
+        lock.write_bytes(b"unrelated")
+        self.cli("checkpoint", "run", key, code=4)
+        self.assertEqual(lock.read_bytes(), b"unrelated")
+        self.assertEqual(checkpoint.status(self.reg, key)["state"], "granted")
+        self.assertEqual(jobs.outcome(self.reg, "target"), self.before)
+        lock.unlink()
+        result = self.cli("checkpoint", "run", key)
+        self.assertEqual(result["claimed_attempt"]["reused"], 1)
+        self.assertEqual(result["claimed_receipt"]["verification"], "passed")
+        with patch("ecosystem.worker_lifetime.scope", return_value=[-1, -1]):
+            view = node.status(self.reg, attempt=self.job + ".2")
+            self.assertIs(view["requested_worker"]["present"], False)
+
     def test_lost_issue_request_cannot_turn_a_replay_into_new_permission(self):
         self.issue("permit")
         node.control(self.reg, "configure", "config", {"max_workers": 2})
