@@ -18,6 +18,8 @@
 
 只有明确指向[公开合成 PWM 接续试验](docs/PORTABLE_PWM.md)时，才使用 portable。新节点先用 `python3 -E -B -S pos --read-only portable check` 预检公开样本和支持版本，无需任务盘。已有获准的唯一独立目录时用 `python3 -B -S pos --read-only portable --store "$STORE" list` 找回单号，再用 status 查具体进度。获授权后只按当前 head 核验所准的一步。若为 claimed 或回复丢失，先只查原记录。必须有独立停机证据和明确授权才能[登记失联尝试](docs/PORTABLE_PWM.md#已领取后失联)，重新核验另需授权。普通本机工作单和实验文件不走此通道。
 
+公开试验采用[固定执行端](docs/PORTABLE_PWM.md#固定执行端接单)时，任务盘只在执行端。获准提交时用 --expect-plan 核对发起端的完整计划摘要。获准核验时用 --expect 和 --group 限定本次版本与组号。提交和执行分开授权。回复失联先查原盘。
+
 若只有该公开试验的[完整历史回复和独立 SHA-256](docs/PORTABLE_PWM.md#只有以前的状态回复)，用 `python3 -E -B -S pos --read-only portable inspect "$SHA256" < "$SAVED"`。有原提交回复摘要时用 --expect-submit，有较晚可信 head 时用 --contains。只报告当时的进度，当前任务和进程未知。禁止从文件领取。
 
 ## 交付与合并

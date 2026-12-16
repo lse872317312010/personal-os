@@ -14,7 +14,9 @@
 
 **原 Codex 已退出，仍有原索引**时，若只记得 PWM 且获准查未结单，运行 `./pos --read-only tasks --open --query PWM`。另获准查断点许可时用 `./pos --read-only checkpoint find --query PWM`。按[独立接手步骤](integrations/codex/README.md#只记得研究主题)核对任务、尝试、许可与进程。查到记录不授予执行权。所有读写端先升级，保留原 POS_HOME 和锁文件。
 
-**原宿主关闭后有完整提交回复**，在原权威索引先用 `./pos --read-only outcome --from-submit < "$TICKET"` 查是否已经领取。按[交接步骤](integrations/codex/README.md#发起宿主关闭后只有提交回复)核对尝试、回执和进程。仅获准首次执行的未领取排队单可按完整凭证领取。沙箱内后台进程可能随宿主退出，回执和已提交进度仍可在保留的索引中查回。
+**原宿主关闭后有完整提交回复**，对 `job-…` 单在原权威索引先用 `./pos --read-only outcome --from-submit < "$TICKET"` 查是否已经领取。按[交接步骤](integrations/codex/README.md#发起宿主关闭后只有提交回复)核对尝试、回执和进程。仅获准首次执行的未领取排队单可按完整凭证领取。沙箱内后台进程可能随宿主退出，回执和已提交进度仍可在保留的索引中查回。
+
+**希望任务独立于发起工作区**时，可先用 `python3 -E -B -S pos --read-only portable check` 预检[公开 PWM 接续试验](docs/PORTABLE_PWM.md)。`pwm-…` 试验单只含两组固定样本。可将任务保留在[固定执行端](docs/PORTABLE_PWM.md#固定执行端接单)，用单号和计划摘要交接。只有预先保存的状态回复时，[离线核对](docs/PORTABLE_PWM.md#只有以前的状态回复)只说明当时的进度。原工作单不迁移，系统不会主动连接另一台机器。
 
 已在使用本机索引，或明确需要初始化一个新索引时，运行以下命令。仅查询已有记录时加 `--read-only`。
 

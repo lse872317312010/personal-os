@@ -12,6 +12,7 @@ JSON Schema 2020-12，UTF-8。字段集合及枚举以本目录机器契约为�
 | [Task](task.v1.json) | 输入锁定资产版本。当前只支持本机固定、零付费、按尝试间隔抢占的解析核验。提交回执携带任务 ID |
 | [公开样本接续试验](../../docs/PORTABLE_PWM.md#记录与证据) | 独立的 pos.portable-pwm/1 限两组固定合成样本，按步骤追加领取与结果。发生 pos.portable-reconcile/1 时返回 pos.portable-status/2，保留失联尝试及所属组，重验产生新编号。拒绝输入 pos.task/1 |
 | [公开样本预检](../../docs/PORTABLE_PWM.md#接入任务盘前) | pos.portable-check/1 只报告本机解释器、已知记录格式、固定样本摘要、引用和点数。未核对任务目录，未重算，无执行许可 |
+| [固定执行端核对计划](../../docs/PORTABLE_PWM.md#固定执行端接单) | --expect-plan 比对单号和本地固定任务重建的完整 pos.cli/1 计划回复 SHA-256。该回复仅包含计划数据 task 和 persisted=false，未生成领取记录。--group 限制下一次获准操作的组号，仍须核对当前版本 |
 | [已保存的试验回复](../../docs/PORTABLE_PWM.md#只有以前的状态回复) | pos.portable-observation/1 只从独立摘要匹配的 pos.cli/1 成功回复核对保存时的历史。首条记录无法重算，可另比对提交回复及历史版本。当前状态和进程未知，无执行许可 |
 | [Receipt](receipt.v1.json) | id 固定，附节点、工具版本、尝试、执行、验收、覆盖、产物及未知项。外部报告只能 pending 或 unknown |
 

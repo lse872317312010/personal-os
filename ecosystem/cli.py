@@ -41,6 +41,10 @@ def portable_commands(group):
     ):
         command = actions.add_parser(action, help=description)
         command.add_argument("job", metavar="ID")
+        if action == "submit":
+            command.add_argument("--expect-plan", help="SHA-256 of the reviewed complete plan reply")
+        if action in ("step", "recheck"):
+            command.add_argument("--group", type=int, choices=(1, 2), help="restrict this call to the approved group")
         if action == "status":
             command.add_argument("--contains", help="require a prior submission or checkpoint head in this history")
         if action in ("step", "cancel", "reconcile", "recheck"):
@@ -72,13 +76,16 @@ def portable_command(a, open_store):
     if a.action == "status":
         return portable.status(open_store(), a.job, contains=a.contains)
     if a.action == "submit":
+        if a.expect_plan is not None:
+            from . import portable_reply
+            portable_reply.check_plan(a.job, a.expect_plan)
         return portable.submit(open_store(), a.job)
     if a.action == "step":
-        return portable.step(open_store(), a.job, a.expect)
+        return portable.step(open_store(), a.job, a.expect, group=a.group)
     if a.action == "reconcile":
         return portable.reconcile(open_store(), a.job, a.expect, confirm_stopped=a.confirm_stopped)
     if a.action == "recheck":
-        return portable.recheck(open_store(), a.job, a.expect)
+        return portable.recheck(open_store(), a.job, a.expect, group=a.group)
     if a.action == "cancel":
         return portable.cancel(open_store(), a.job, a.expect)
     raise Error("unsupported portable operation")
@@ -87,7 +94,7 @@ def portable_command(a, open_store):
 def parser():
     p = Parser(prog="pos")
     p.add_argument("--timeout", type=int, default=10,
-                   help="seconds per DB lock, subprocess, input pipe or worker pipe reply")
+                   help="seconds per DB lock, subprocess, input pipe, worker or portable write reply pipe")
     p.add_argument("--read-only", action="store_true")
     p.add_argument("--version", action="version", version="pos/1")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -486,7 +493,7 @@ def respond(operation, *, options=None):
     try:
         single = (getattr(options, "cmd", None) == "worker" or
                   (getattr(options, "cmd", None) == "portable" and
-                   getattr(options, "action", None) in ("step", "recheck")) or
+                   getattr(options, "action", None) in ("submit", "step", "recheck", "cancel", "reconcile")) or
                   (getattr(options, "cmd", None) == "checkpoint" and
                    getattr(options, "action", None) == "run") or
                   getattr(options, "action", None) == "resume-one")

@@ -1,4 +1,4 @@
-"""Read a pinned, historical CLI reply. No store, import, authority or permission."""
+"""Check canonical plans and historical replies. No store, import, authority or permission."""
 import re
 
 from . import handoff, portable
@@ -14,6 +14,12 @@ def _reply(data):
 def _sha(value):
     require(type(value) is str and re.fullmatch(handoff.HEX, value), "expected lowercase SHA-256")
     return value
+
+
+def check_plan(job, sha256):
+    """No plan file needs to cross nodes. A matching digest is not authorization."""
+    require(_sha(sha256) == digest(_reply(portable.proposal(job))),
+            "different planned task or version", 4)
 
 
 def _suffix(data, job, first):
