@@ -113,6 +113,18 @@ python3 -B integrations/codex/answer.py check --from-git "$STORE" \
 
 检查器不分析自然语言解释。它不能凭一份答案证明是谁读取了文件、由哪个会话写作、是否重跑、是否由人补充或是否自动发现 Skill。即使全部字段相符，origin_authenticated 仍为 false，session_separation 和 model_rerun 仍为 not_checked。必须另外看对话和执行记录，并人工审核 interpretation。禁止把原始答案放到公开仓库。
 
+## 复验两个原生宿主的接手
+
+在 Linux 上从仓库根目录运行一次。需本机 Git、Bash、[POS 与仿真依赖](../../ecosystem/README.md)、含固定版本的本地 OEAL 检出，以及支持 `sandbox`、App Server stdio 和 `thread/shellCommand` 的官方 Codex CLI。已测 0.172.0-alpha.2。使用普通用户和可信程序。临时目录须可写。
+
+```sh
+python3 -B integrations/codex/native_handoff.py --oeal "$OEAL"
+```
+
+试验端新建临时合成归档和本机索引，先用固定 OEAL 做一次仿真。第一个宿主只提交，完全退出后试验端检查队列。第二个宿主只凭完整提交输出领取一次。两端各用空用户目录和独立临时线程，前一端的配置目录在后一端启动前清除。指定命令由外层 `codex sandbox` 限制写入和网络，不能只靠线程的 sandbox 设置。未请求模型推理，客户端仍可能尝试预连接。
+
+成功须退出 0、`ok=true`、`hosts_exited=2`、`attempts=1`、`verification=passed` 且 `worker_exited=true`。失败时按 stage 排查依赖、沙箱、协议与索引检查。只输出摘要，不保留临时任务、账号或原始事件。不会接手环境变量指定的真实 POS_HOME。协议不兼容时保留失败，不降低隔离或替换宿主。见[本机验收范围](../../docs/ACCEPTANCE.md#双宿主接手的复验)。
+
 ## 原生 CLI 对照
 
 下列试验会按官方账号实际能力调用模型，仅适用于获准交给该宿主的资料。
