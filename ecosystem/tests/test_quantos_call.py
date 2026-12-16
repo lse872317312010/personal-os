@@ -14,6 +14,115 @@ from integrations import quantos_call as calls
 from integrations.quantos_costs import review
 
 
+class ReservationLookup(Local):
+    """Opening an existing reservation needs neither the project nor its engine."""
+    def setUp(self):
+        super().setUp()
+        self.out = self.home.with_name(self.home.name + "-missing") / "离线 01.json"
+
+    def reserve(self, key, profile="standard"):
+        call = calls.request(key, profile, calls._destination(self.out)[1])
+        return self.reg.transaction(key, call, lambda: call)
+
+    def test_exact_lookup_without_a_file_never_returns_a_key_or_opens_the_report(self):
+        original = self.reserve("private-first")
+        # A reference in another request does not reserve this location.
+        self.reg.transaction("unrelated", [], lambda: dict(nested=original, id=original["id"]))
+        expected = calls.status(self.reg, "private-first")
+        self.assertEqual(expected["execution"], "unknown")
+        self.assertIsNone(expected["receipt"])
+        before = (self.home / "registry.db").read_bytes()
+        reader = Registry(self.home, readonly=True)
+        self.addCleanup(reader.db.close)
+        with patch.object(calls, "launch", side_effect=AssertionError), \
+                patch.object(calls, "report_bytes", side_effect=AssertionError):
+            self.assertEqual(calls.status(reader, call_id=original["id"]), expected)
+            self.assertEqual(calls.status(reader, output=self.out), expected)
+            self.assertNotIn(b"private-first", encode(expected))
+            self.assertNotIn(self.out.name.encode(), encode(expected))
+            with self.assertRaises(Error):
+                calls.status(reader, call_id=original["id"][:-1])
+            with self.assertRaises(Error):
+                calls.status(reader, "private-first", output=self.out)
+            with self.assertRaisesRegex(Error, "unknown call"):
+                calls.status(reader, output=self.out.with_name("other.json"))
+        self.assertEqual((self.home / "registry.db").read_bytes(), before)
+        self.assertFalse(self.out.parent.exists())
+
+    def test_cli_never_creates_an_index_or_relaxes_the_execution_inputs(self):
+        missing = self.home / "empty"
+        key = "qrun-" + "0" * 64
+        for args, expected in ((["status", "--output", self.out], 3),
+                               (["status", "--call", key], 3),
+                               (["status", "--call", key, "--output", self.out], 2),
+                               (["run", "--call", key, "--output", self.out, "--quantos", self.home,
+                                 "--profile", "standard"], 2)):
+            result = subprocess.run([sys.executable, "integrations/quantos_call.py", *args],
+                                    env={**os.environ, "POS_HOME": str(missing)}, capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, expected, result)
+            self.assertFalse(decode(result.stdout)["ok"])
+        self.assertFalse(missing.exists())
+        self.assertFalse(self.out.parent.exists())
+
+    def test_older_indices_can_have_two_reservations_for_one_location(self):
+        first = self.reserve("private-first")
+        second = self.reserve("private-second", "fee-limit")
+        with self.assertRaisesRegex(Error, "ambiguous"):
+            calls.status(self.reg, output=self.out)
+        for call in (first, second):
+            self.assertEqual(calls.status(self.reg, call_id=call["id"])["call"], call)
+        with self.reg.db:
+            self.reg.db.execute("UPDATE requests SET hash='bad' WHERE key='private-second'")
+        with self.assertRaisesRegex(Error, "ambiguous"):
+            calls.status(self.reg, output=self.out)
+        with self.assertRaisesRegex(Error, "invalid request"):
+            calls.status(self.reg, call_id=second["id"])
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM requests WHERE key='private-first'")
+        with self.assertRaisesRegex(Error, "invalid request"):
+            calls.status(self.reg, output=self.out)
+        with self.reg.db:
+            self.reg.db.execute("UPDATE requests SET hash=?, key='swapped'", (digest(encode(second)),))
+        with self.assertRaisesRegex(Error, "invalid request"):
+            calls.status(self.reg, output=self.out)
+
+    def test_status_uses_one_read_transaction_across_a_concurrent_finish(self):
+        original = self.reserve("first")
+        self.reg.db.execute("PRAGMA journal_mode=WAL")
+        reader = Registry(self.home, readonly=True)
+        self.addCleanup(reader.db.close)
+        reserved = calls.reserved
+
+        def interleave(reg, key):
+            result = reserved(reg, key)
+            if reg is reader:
+                calls.finish(self.reg, key, original, None, None, "native timeout")
+            return result
+
+        with patch.object(calls, "reserved", side_effect=interleave):
+            reading = calls.status(reader, output=self.out)
+        self.assertIsNone(reading["receipt"])
+        self.assertFalse(reader.db.in_transaction)
+        after = calls.status(reader, call_id=original["id"])
+        self.assertEqual(after["receipt"], original["id"])
+        self.assertEqual(after["execution"], "unknown")
+        self.assertEqual(after["failure"], "native timeout")
+
+    def test_orphans_cannot_supply_a_recovered_result(self):
+        original = self.reserve("first")
+        calls.finish(self.reg, "first", original, None, None, "native timeout")
+        for kind in (calls.CAP, "receipt"):
+            with self.assertRaisesRegex(Error, "incomplete call receipt"), self.reg.db:
+                self.reg.db.execute("DELETE FROM records WHERE kind=?", (kind,))
+                calls.status(self.reg, output=self.out)
+        with self.reg.db:
+            self.reg.db.execute("DELETE FROM requests")
+        with self.assertRaisesRegex(Error, "lost reservation"):
+            calls.status(self.reg, call_id=original["id"])
+        with self.assertRaisesRegex(Error, "unknown call"):
+            calls.status(self.reg, output=self.out)
+
+
 @unittest.skipUnless(os.getenv("QUANTOS_ROOT"), "requires reviewed QuantOs and Backtrader")
 class Call(Local):
     def setUp(self):
@@ -28,8 +137,9 @@ class Call(Local):
         return calls.run(self.reg, key, self.root, profile, out or self.out)
 
     def test_cli_replay_and_receipt_by_key_without_original_tree(self):
-        def cli(*args):
-            p = subprocess.run([sys.executable, "integrations/quantos_call.py", *args, "--key", "test"],
+        def cli(*args, by_key=True):
+            key = ["--key", "test"] if by_key else []
+            p = subprocess.run([sys.executable, "integrations/quantos_call.py", *args, *key],
                                env={**os.environ, "POS_HOME": str(self.home)}, capture_output=True,
                                timeout=60, check=True)
             return decode(p.stdout)["data"]
@@ -47,7 +157,11 @@ class Call(Local):
         self.assertNotIn(b'"equity"', before)
         self.assertNotIn(str(self.out).encode(), before)
         self.assertEqual(result, cli("status"))
+        self.assertEqual(result, cli("status", "--output", self.out, by_key=False))
+        self.assertEqual(result, cli("status", "--call", result["receipt"], by_key=False))
         observed = cli("inspect", "--quantos", self.root, "--output", self.out)
+        self.assertEqual(observed, cli("inspect", "--quantos", self.root, "--output", self.out,
+                                       "--call", result["receipt"], by_key=False))
         self.assertEqual(observed["receipt"], result["receipt"])
         self.assertEqual(observed["check"], result["check"])
         self.assertEqual(observed["file_sha256"], digest(report))
@@ -130,6 +244,9 @@ class Call(Local):
         self.assertFalse(report["file_origin_authenticated"])
         self.assertEqual(report["check"]["status"], "complete")
         self.assertEqual(calls.status(self.reg, "test"), pending)
+        self.assertEqual(calls.status(self.reg, output=self.out), pending)
+        self.assertEqual(calls.inspect_report(self.reg, None, self.root, self.out,
+                                              call_id=pending["call"]["id"]), report)
         self.assertEqual((self.home / "registry.db").read_bytes(), original)
         self.assertEqual(self.reg.status()["records"], {calls.CHECKED: 1})
 
@@ -194,6 +311,11 @@ class Call(Local):
         other = self.submit("second", out=self.folder / "separate.json")
         self.assertEqual(other["asset"], first["asset"])
         self.assertNotEqual(other["receipt"], first["receipt"])
+        self.assertEqual(calls.status(self.reg, output=self.out), first)
+        self.assertEqual(calls.status(self.reg, output=self.folder / "separate.json"), other)
+        with self.assertRaisesRegex(Error, "destination"):
+            calls.inspect_report(self.reg, None, self.root, self.folder / "separate.json",
+                                 call_id=first["call"]["id"])
 
     def test_prior_reservation_without_receipt_or_output_still_blocks_another_key(self):
         target = calls.digest(encode(os.path.normcase(str(self.out.resolve()))))

@@ -10,7 +10,7 @@
 
 **查哪个项目能做这件事**时，在全新检出运行 `python3 -B pos --read-only discover --project 回测` 即可找到 [QuantOs](docs/QUANTOS.md)。也可以查“接单”“成片”或“微信”。仅查随版本发布的公共目录时无需安装第三方库。若 index 为 missing，本机历史未知。查询不授予执行权限。
 
-**执行中断**时，有原提交键就先[查回工作单](ecosystem/README.md#命令断开后查询)。QuantOs 前台回放单独用 [status 和 inspect](docs/QUANTOS.md#已有报告但没收到结果)核对原报告。若索引损坏，按[本机恢复说明](docs/LOCAL_RECOVERY.md)检查已有快照。结果仍未知时保留现场，避免重复执行。
+**执行中断**时，有原提交键就先[查回工作单](ecosystem/README.md#命令断开后查询)。QuantOs 前台回放单独用 [status 和 inspect](docs/QUANTOS.md#换会话后没有调用键)按原键、调用号或输出位置查回。若索引损坏，按[本机恢复说明](docs/LOCAL_RECOVERY.md)检查已有快照。结果仍未知时保留现场，避免重复执行。
 
 **原 Codex 已退出，仍有原索引**时，若只记得 PWM 且获准查询本机断点许可，运行 `./pos --read-only checkpoint find --query PWM`。获准核对该次进程和仿真结果时，用 `./pos --read-only checkpoint status --grant "$GRANT" --evidence`。按[独立接手步骤](integrations/codex/README.md#独立接手工作单)区分待办、已领取与核验通过。查到记录不授予执行权。所有读写端先升级，保留原 POS_HOME 和锁文件。
 
