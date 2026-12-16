@@ -90,7 +90,7 @@
     "invoke": "./pos --read-only portable --store DIR list",
     "inputs": "仅公开的合成 PWM 双组样本及所有者指定的独立任务目录。不接收原节点工作单或任意文件",
     "outputs": "原会话结束后，新工作区可接手此可移交试验单，按版本核对断点和逐步回执",
-    "environment": "Python 3.10+，本地独立保存的唯一任务目录",
+    "environment": "Python 3.10+，本地独立保存的唯一任务目录。精简 ARM64 与 x86_64 Linux 节点可先用 python3 -B -S pos --read-only portable check 离线预检，无需 Git 或 SQLite",
     "permissions": "按次授权查询或明确执行一步，创建记录只用未占位置",
     "resources": "每次前台复核 501 个点，无模型、网络或付费调用",
     "acceptance": "仅作独立任务接续试验。两组仿真都通过才完成，领取后失联或断电保留未知。确认旧执行端停止后可登记未知，另获授权才能重验该组。见 docs/PORTABLE_PWM.md"

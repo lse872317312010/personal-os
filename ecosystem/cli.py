@@ -1,7 +1,6 @@
 """Versioned machine interface. No prompts or automatic provider selection."""
 import argparse
 import os
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -9,7 +8,8 @@ from itertools import islice
 from pathlib import Path
 
 from . import brief, checkpoint, handoff, jobs, node, scheduling
-from .core import Catalog, Error, Registry, decode, directory, encode, require, validate_key
+from .core import (DATABASE_ERRORS, Catalog, Error, Registry, decode, directory, encode,
+                   require, require_sqlite, validate_key)
 from .reuse import reuse
 from .study import study
 from .verification import replay
@@ -22,6 +22,7 @@ class Parser(argparse.ArgumentParser):
 
 def portable_commands(group):
     actions = group.add_subparsers(dest="action", required=True)
+    actions.add_parser("check", help="Check the public fixture and supported formats without a task directory")
     actions.add_parser("plan", help="Choose a fresh ID for the fixed public sample, without submitting")
     listing = actions.add_parser("list", help="List IDs in this authority only")
     listing.add_argument("--limit", type=int, default=50)
@@ -47,6 +48,9 @@ def portable_commands(group):
 
 def portable_command(a, open_store):
     from . import portable
+    if a.action == "check":
+        require(a.store is None, "portable check does not inspect a store")
+        return portable.check()
     if a.action == "plan":
         return portable.plan()
     require(not a.read_only or a.action in ("list", "status"), "read-only portable command", 4)
@@ -81,7 +85,7 @@ def parser():
     for name in ("intent", "status"):
         sub.add_parser(name)
     portable = sub.add_parser("portable", help="Independent public PWM trial, separate from pinned jobs")
-    portable.add_argument("--store", type=Path, help="dedicated local authority, required except for plan")
+    portable.add_argument("--store", type=Path, help="dedicated local authority, unnecessary for plan or check")
     portable_commands(portable)
     run_worker = sub.add_parser("worker")
     run_worker.add_argument("--max-steps", type=int, choices=(1, 2), default=2)
@@ -373,6 +377,7 @@ def dispatch(reg, a):
 
 
 def _open_registry(a):
+    require_sqlite()
     if a.read_only or a.cmd in ("discover", "reuse", "handoff", "outcome") or (
             a.cmd == "tasks" and a.open) or (
             a.cmd == "checkpoint" and a.action in ("status", "preview", "find")) or (
@@ -414,9 +419,10 @@ def execute(options=None):
         require(a.expect_submit is None, "--expect-submit requires --from-brief")
     if a.cmd == "portable":
         from .portable_store import Directory
-        require(a.action == "plan" or a.store is not None, "provide --store before the portable action")
+        require(a.action in ("plan", "check") or a.store is not None, "provide --store before the portable action")
         return portable_command(a, lambda: Directory(a.store))
     if a.cmd == "snapshot":
+        require_sqlite()
         from . import snapshot
         return snapshot.execute(a)
     if a.cmd == "reuse" and a.from_stdin is not None:
@@ -460,7 +466,7 @@ def respond(operation, *, options=None):
         code, message = exc.code, str(exc)
     except subprocess.TimeoutExpired:
         code, message = 5, "tool timed out"
-    except (subprocess.CalledProcessError, OSError, sqlite3.Error):
+    except (subprocess.CalledProcessError, OSError, *DATABASE_ERRORS):
         code, message = 5, "local tool, file or database unavailable"
     except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
         code, message = 2, "invalid input data"

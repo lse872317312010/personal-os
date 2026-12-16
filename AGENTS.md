@@ -16,7 +16,7 @@
 
 只有代码和“继续路线图”的请求时，在干净检出运行 `python3 -B -S pos --read-only intent`。也可以使用 discover 已返回的 intent。按 priority 找到[路线图](docs/ROADMAP.md)中的证据、未通过项和下一步。区分继续项目研发与接手一张实际工作单。版本内的目标不能证明有任务在运行，也不增加执行、外发或持续研究权限。用户有新指示时以本次授权范围为准。
 
-只有明确指向[公开合成 PWM 接续试验](docs/PORTABLE_PWM.md)和唯一独立任务目录时，才使用 portable。用 `python3 -B -S pos --read-only portable --store "$STORE" list` 找回单号，再用 status 查具体进度。获授权后只按当前 head 核验所准的一步。若为 claimed 或回复丢失，先只查原记录。必须有独立停机证据和明确授权才能[登记失联尝试](docs/PORTABLE_PWM.md#已领取后失联)，重新核验另需授权。普通本机工作单和实验文件不走此通道。
+只有明确指向[公开合成 PWM 接续试验](docs/PORTABLE_PWM.md)时，才使用 portable。新节点先用 `python3 -E -B -S pos --read-only portable check` 预检公开样本和支持版本，无需任务盘。已有获准的唯一独立目录时用 `python3 -B -S pos --read-only portable --store "$STORE" list` 找回单号，再用 status 查具体进度。获授权后只按当前 head 核验所准的一步。若为 claimed 或回复丢失，先只查原记录。必须有独立停机证据和明确授权才能[登记失联尝试](docs/PORTABLE_PWM.md#已领取后失联)，重新核验另需授权。普通本机工作单和实验文件不走此通道。
 
 ## 交付与合并
 

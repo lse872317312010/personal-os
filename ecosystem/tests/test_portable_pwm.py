@@ -120,9 +120,12 @@ class Portable(unittest.TestCase):
         with patch.object(portable, "SAMPLE") as file:
             file.read_bytes.return_value = raw + b" "
             with self.assertRaises(Error):
+                portable.check()
+            with self.assertRaises(Error):
                 portable.step(self.store, self.job, current["head"])
             self.assertEqual(len(self.store.read(self.job)), 1)
             file.read_bytes.return_value = raw.replace(b"\n", b"\r\n")
+            self.assertEqual(portable.check()["fixture_sha256"], current["task"]["fixture_sha256"])
             self.assertEqual(portable.status(self.store, self.job), current)
 
     def test_failures_are_distinct_from_lost_replies(self):
@@ -139,6 +142,22 @@ class Portable(unittest.TestCase):
             self.assertFalse(result["result_unknown"])
             with self.assertRaises(Error):
                 portable.step(self.store, job, result["head"])
+
+    def test_check_never_reads_a_store_or_runs_a_group(self):
+        with patch("ecosystem.cli._open_registry", side_effect=AssertionError), \
+                patch("ecosystem.portable_store.Directory", side_effect=AssertionError), \
+                patch.object(verification, "verify_case", side_effect=AssertionError):
+            command = ["pos", "--read-only", "portable"]
+            with patch.object(sys, "argv", [*command, "check"]):
+                result = cli.execute()
+            with patch.object(sys, "argv", [*command, "--store", str(self.root), "check"]), \
+                    self.assertRaises(Error):
+                cli.execute()
+        task = portable.plan()["task"]
+        self.assertEqual(result["task_schema"], task["schema"])
+        for key in ("input", "input_receipt", "version", "fixture_sha256"):
+            self.assertEqual(result[key], task[key])
+        self.assertEqual(list(self.root.iterdir()), [])
 
     def test_cli_has_no_registry_fallback(self):
         missing = self.root / "unrelated"

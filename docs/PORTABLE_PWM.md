@@ -4,6 +4,16 @@
 
 旧的 `job-…` 工作单仍固定在原节点。不要把旧单、SQLite、实验副本或快照放进这个目录。查旧单遵循[原节点接手规则](../integrations/codex/README.md#独立接手工作单)。普通研究复核可直接走[已有实验](../ecosystem/README.md#已有实验的只读复用)，无需建立可接续的工作。
 
+## 接入任务盘前
+
+在可信检出或[已核对的离线包](#精简节点离线交接)根目录运行。若只想检查这个接手端，不用提供任务目录。
+
+```sh
+python3 -E -B -S pos --read-only portable check
+```
+
+确认返回 pos.portable-check/1、points 为 [501, 501]、status_schemas 包含 pos.portable-status/1 和 pos.portable-status/2，reconcile_schema 为 pos.portable-reconcile/1。核对固定样本的 fixture_sha256、input 和 input_receipt。命令读取随代码分发的合成样本并校验其摘要，不重算、不预留单号，不检查存储的真实性、可写性或剩余空间。store_checked、recomputed、permits_execution 均为 false。若缺少此命令、样本错误或不支持现有记录版本，保留原盘，先换用受信任的兼容版本。不能从 `pos --version` 或生成计划推断支持失联记录。
+
 ## 只负责接手
 
 须由所有者指定同一份可信、唯一且保留完整历史的目录 `STORE`。原工作区可以消失，目录本身必须保留。仅限本地文件系统，同时只允许一台机器挂载任务盘。已验证在同一宿主上将唯一的 ext4 试验盘依次交给不同的 Linux 虚拟机。必须先确认前一台已关机、盘已释放且文件系统正常。不要把副本作为新权威，不要同时运行两个同步副本。
@@ -79,3 +89,39 @@ python3 -B -S pos portable --store "$STORE" submit "$JOB"
 * 普通回复沿用 pos.portable-status/1。首次登记 pos.portable-reconcile/1 后返回 pos.portable-status/2，保留 lost_attempts 和 recheck_available。每次重验另记一次领取，最多四次尝试和十条记录（含最终取消）。旧端不能解释扩展记录，使用此功能后须保留新版本和原目录。若尚未登记未知，可停用新增命令，旧历史无需迁移。
 * 只有当前进程独占创建领取记录且读回确认成功，才进入计算。两个执行者争同一位置时只有一个能创建。已存在的位置不覆盖。遇到未知领取时不会重派。每次查询核对完整前缀、尝试编号、回执及引用，额外保留的旧摘要可发现缺失后缀或同号错库。摘要不能认证作者，无法防止能改写整个目录的管理者伪造、回滚或复制出第二个写端。
 * 目录不可用时停止，不能靠空目录证明原单不存在。若不再需要此试验，停止调用并保留目录。跨物理主机的唯一领取和云电脑回收仍需在单独获准、支持条件写入的独立存储上验收。见[已测范围](ACCEPTANCE.md#脱离原工作区的公开核验)。
+
+## 精简节点离线交接
+
+已有可信检出时直接预检。接收端没有 Git 时，发送端可用已有的 Git 归档功能，只取固定版本的 23 个公开文件。REVIEWED 为事先核实的 personal-os 完整提交 ID，使用含本节的版本。下列 Bash 命令只在本地新目录写一个 ZIP。没有任务、凭据、工作树改动或个人设置。传输需符合所有者指定的范围。
+
+```bash
+(
+  set -eu
+  umask 077
+  [[ "$REVIEWED" =~ ^[0-9a-f]{40}$ ]]
+  test "$(git rev-parse --verify "$REVIEWED^{commit}")" = "$REVIEWED"
+  dir=$(mktemp -d)
+  git archive --format=zip --prefix=pos-offline/ "$REVIEWED" \
+    pos docs/PORTABLE_PWM.md \
+    ecosystem/{__init__,archive,attempts,brief,checkpoint,cli,core,handoff,jobs,node,oeal,portable,portable_store,resources,reuse,scheduling,snapshot_exits,study,verification,worker_lifetime}.py \
+    ecosystem/tests/synthetic_5ms_linux.json > "$dir/pos.zip"
+  sha256sum "$dir/pos.zip"
+)
+```
+
+先在发送端核对文件清单。通过受信任的独立渠道保留此次归档的 SHA-256 和提交 ID。接收端需要含 zipfile、zlib 的 Python 3.10+。在一个新的空目录中，先用系统自带的 Python 核对归档，匹配后才解包。以下 ZIP 为文件路径，EXPECTED_ZIP 为独立取得的 64 位小写校验值。不能运行来历不明的代码让它自证来源。
+
+```sh
+python3 -I -B -S -c '
+import hashlib, io, pathlib, sys, zipfile
+raw = pathlib.Path(sys.argv[1]).read_bytes()
+if hashlib.sha256(raw).hexdigest() != sys.argv[2]:
+    sys.exit("archive digest mismatch")
+with zipfile.ZipFile(io.BytesIO(raw)) as kit:
+    kit.extractall()
+' "$ZIP" "$EXPECTED_ZIP" &&
+cd pos-offline &&
+python3 -E -B -S pos --read-only portable check
+```
+
+离线包仅供本手册的 portable 操作。其他手册链接、公共目录、数据库契约与专业项目未随包分发。核对任务、停机证据及本次操作授权时仍遵守[接手步骤](#只负责接手)。任务盘单独保留且一次仅交给一个节点，无需随包复制。接收端不依赖 SQLite 扩展。完整 POS 的索引和快照命令仍须 SQLite。见[跨架构离线试验](ACCEPTANCE.md#两种处理器架构间的离线接手)。
