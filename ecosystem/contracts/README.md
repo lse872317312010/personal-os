@@ -20,7 +20,7 @@ JSON Schema 2020-12，UTF-8。字段集合及枚举以本目录机器契约为�
 
 对启用[运行中资源复查](../README.md#领取后资源不足时暂停)的单次尝试，work.start 增记 pause_on_pressure 为 true。因资源不足暂停时 work.end 另记 pause_reasons 列表，沿用节点的内存、磁盘或供电原因码。attempts 和 outcome 中对应的尝试可查这两个可选字段。状态、请求键与检查点格式不变。恢复是否再次启用取决于新尝试。
 
-[pos.outcome/1](../jobs.py) 以原工作单提交键只读查询。单一数据库读事务关联 submission、task、attempt 和 receipt。提交凭证保留原 ID 与输入，不随状态变化。工作单可选的 input_receipt 指明原始仿真执行，同时进入提交凭证、请求指纹和检查点。省略时保留原格式和按内容核验的语义。attempt 和 receipt 允许 null。当前任务可能已重新排队或被取消，回执仍只描述对应尝试。旧版缺过程日志时不补造检查点。
+[pos.outcome/1](../jobs.py) 以原工作单提交键、工作单号或完整提交回复只读查询。单一数据库读事务关联 submission、task、attempt 和 receipt。提交凭证保留原 ID 与输入，不随状态变化。工作单可选的 input_receipt 指明原始仿真执行，同时进入提交凭证、请求指纹和检查点。省略时保留原格式和按内容核验的语义。attempt 和 receipt 允许 null。当前任务可能已重新排队或被取消，回执仍只描述对应尝试。旧版缺过程日志时不补造检查点。
 
 显式请求 `--recorded-cases` 时，已完成且日志和来源仍可核对的单另有 recorded 字段，包含仿真范围、条件、容差、按顺序记录的两组摘要和 recomputed=false。无此选项时输出不变。节点在恢复后的初始保护暂停下可另有 initial_hold，包含清单摘要 snapshot 和原节点暂停标记 source_paused。缺失或 null 时不得推定原节点在接单。
 
@@ -32,7 +32,7 @@ JSON Schema 2020-12，UTF-8。字段集合及枚举以本目录机器契约为�
 
 [pos.resume-admission/1](../jobs.py) 记录所有者在新恢复目录点名续办的尝试。admission 含 persisted、job、snapshot（原清单摘要）、attempt（新尝试编号）和 generation（初始保护暂停代次）。领取与 work.resume 校验摘要同时提交。恢复时只记录暂停版本与进程证据，不授予执行权限。普通观察名单之外尚需补查的旧进程在 node status 的可选 recovery_workers 中单列。任务状态、原回执与结果仍按 outcome 核对。重放键不会重新执行。详见[恢复约束](../../docs/LOCAL_RECOVERY.md#仅续办一个断点)。
 
-仅在 `outcome` 指定 --admission-key 时，成功结果另含 admission 和 admitted_attempt。前者为已绑定的原续办凭证，后者为该编号的尝试摘要，receipt 为回执引用或 null。两项和最近尝试在同一只读事务中核对。即使后来另有新尝试，也不改写当时的许可。未指定时保留原有输出。
+在 `outcome` 指定 --admission-key 或 --admission-snapshot 时，成功结果另含 admission 和 admitted_attempt。两种选择互斥。按原清单 SHA-256 查询时须找到与该单匹配的唯一点名请求及 work.resume 记录，不返回请求键。admission 为已绑定的原续办凭证，admitted_attempt 为该编号的尝试摘要，其 receipt 为回执引用或 null。两项和最近尝试在同一只读事务中核对。即使后来另有新尝试，也不改写当时的许可。未指定时保留原有输出。
 
 摘要采用 SHA-256。文件用原始字节，结构化投影用 Python JSON 的 UTF-8、键排序、无多余空格、非 ASCII 不转义表示。Git 对象保留完整提交和相对路径。内置实验的证据记录原索引与 OCR 摘要、媒体摘要、行号、时刻；实验存模型文件摘要、环境版本、六列轨迹与独立校验。列顺序为秒、d/q 电流 A、机械角速度 rad/s、角度 rad、电磁转矩 Nm。摘要用于发现损坏，不能替代签名。
 

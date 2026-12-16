@@ -143,9 +143,39 @@ def latest_outcome(reg, row):
 def check_admission(key, fingerprint, reply, proof):
     """Match the saved resume-one request, its response and the journal binding."""
     require(isinstance(reply, dict) and reply.get("schema") == "pos.resume-admission/1" and
+            set(reply) == {"schema", "persisted", "job", "snapshot", "attempt", "generation"} and
+            type(reply["attempt"]) is int and type(reply["generation"]) is int and
             reply.get("persisted") is True and proof == digest(encode([key, reply])) and
             fingerprint == digest(encode(["resume-one/1", reply["job"], reply["snapshot"]])),
             "resume admission mismatch", 4)
+
+
+def _admission_key(reg, job, pin):
+    """Find a single local request. Never infer admission from task progress."""
+    require(isinstance(pin, str) and fullmatch("[0-9a-f]{64}", pin),
+            "expected the snapshot manifest SHA-256")
+    expected = digest(encode(["resume-one/1", job, pin]))
+    found = None
+    # A hold is usable once across ALL jobs. Also inspect replies mentioning
+    # the pin, so another job or a damaged request hash cannot hide a conflict.
+    for key, fingerprint, raw in reg.db.execute(
+            "SELECT key,hash,response FROM requests WHERE hash=? OR instr(response,?)>0",
+            (expected, pin)):
+        try:
+            reply = decode(raw)
+        except (Error, ValueError, TypeError, RecursionError) as exc:
+            raise Error("invalid stored admission", 4) from exc
+        matches = (isinstance(reply, dict) and reply.get("schema") == "pos.resume-admission/1"
+                   and reply.get("snapshot") == pin)
+        if fingerprint == expected or matches:
+            require(found is None and matches and fingerprint == expected and reply.get("job") == job
+                    and isinstance(key, str) and key.strip() and len(key) <= 128,
+                    "missing or ambiguous resume admission", 4)
+            found = key
+    if found is None:
+        require(attempts.optional(reg, "work.resume", pin) is None, "missing resume request", 4)
+        raise Error("unknown resume admission", 3)
+    return found
 
 
 def _recorded_admission(reg, task, latest, key):
@@ -187,9 +217,11 @@ def past_outcome(reg, task, number):
     return latest_outcome(reg, earlier)
 
 
-def outcome(reg, key=None, *, job=None, ticket=None, recorded_cases=False, admission_key=None):
+def outcome(reg, key=None, *, job=None, ticket=None, recorded_cases=False,
+            admission_key=None, admission_snapshot=None):
     """One read transaction. Never repeat a submission or grant a new lease."""
     require(sum(x is not None for x in (key, job, ticket)) == 1, "need one submission selector")
+    require(admission_key is None or admission_snapshot is None, "use only one admission selector")
     with reg.db:
         reg.db.execute("BEGIN")
         if key is not None:
@@ -207,6 +239,8 @@ def outcome(reg, key=None, *, job=None, ticket=None, recorded_cases=False, admis
         latest, receipt = latest_outcome(reg, task)
         answer = dict(schema="pos.outcome/1", submission=saved, task=task, attempt=latest,
                       receipt=receipt)
+        if admission_snapshot is not None:
+            admission_key = _admission_key(reg, task["id"], admission_snapshot)
         if admission_key is not None:
             answer["admission"], answer["admitted_attempt"] = _recorded_admission(
                 reg, task, latest, admission_key)
