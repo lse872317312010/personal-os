@@ -77,6 +77,10 @@ def start_attempt(reg, row, now, *, pause_on_pressure=False):
     reg._store("work.start", key(row), record)
 
 
+def _expired(lease, now):
+    return not lease["heartbeat_ms"] <= now < lease["expires_ms"]
+
+
 def current(reg, row, now):
     start = optional(reg, "work.start", key(row)) if row["attempt"] else None
     if start is None:
@@ -90,18 +94,23 @@ def current(reg, row, now):
     if row["state"] in ACTIVE:
         expires = min(last + LEASE_MS, start["deadline_ms"] + GRACE_MS)
         lease = dict(epoch=row["attempt"], pid=start["pid"], started_ms=start["started_ms"],
-                     heartbeat_ms=last, expires_ms=expires, expired=not last <= now < expires)
+                     heartbeat_ms=last, expires_ms=expires)
+        lease["expired"] = _expired(lease, now)
     return dict(progress=dict(completed=len(results), total=STEPS, reused=len(start["restored"])),
                 lease=lease)
 
 
 def checkpoint(reg, row, index, summary, now):
+    # The clock can cross either bound after the worker read the locked row.
+    require(not _expired(row["lease"], now), "expired or invalid lease", 4)
     reg._store("work.step", key(row) + "." + str(index),
                dict(attempt=key(row), snapshot=snapshot(row), step=index, at_ms=now,
                     summary=summary))
 
 
 def close(reg, row, state, receipt, now, expected=None, *, pause_reasons=None):
+    if state != "unknown":
+        require(not _expired(row["lease"], now), "expired or invalid lease", 4)
     start = optional(reg, "work.start", key(row))
     if start is None:
         require(state == "unknown", "missing attempt", 4)

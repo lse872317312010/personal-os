@@ -97,7 +97,11 @@ class Study(Local):
         return reg, result["asset"]
 
     def test_real_engine_and_fresh_process(self):
-        reg, ref = self.experiment()
+        executable = sys.executable
+        if os.name == "posix":
+            executable = os.path.relpath(executable)
+        with patch.object(oeal, "sys", SimpleNamespace(executable=executable)):
+            reg, ref = self.experiment()
         self.assertEqual(self.cli("--read-only", "verify", ref), replay(reg, ref))
         data = reg.payload(ref)
         self.assertEqual(data["revision"], oeal.REV)
