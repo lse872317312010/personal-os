@@ -55,7 +55,19 @@ def _load(reg, grant_id=None, *, key=None):
     return data
 
 
-def _inspect(reg, ticket, *, key=None):
+def _issued(reg):
+    """Check both sides even beyond a page. A lost row can hide a second candidate."""
+    count, = reg.db.execute("""
+        SELECT count(*) FROM requests WHERE CASE WHEN json_valid(CAST(response AS TEXT))
+        THEN json_extract(CAST(response AS TEXT), '$.schema') END = ?""", (SCHEMA,)).fetchone()
+    for ref, in reg.db.execute("SELECT ref FROM records WHERE kind='work.grant' ORDER BY rowid"):
+        # _load proves each distinct grant ID maps to its own request.
+        yield _load(reg, ref)
+        count -= 1
+    require(count == 0, "missing checkpoint grant proof", 4)
+
+
+def _inspect(reg, ticket):
     require(isinstance(ticket, dict) and ticket.get("persisted") is True and "input_receipt" in ticket,
             "expected a pinned submission", 4)
     row, _ = jobs.submitted_job(reg, ticket.get("id"), ticket)
@@ -65,13 +77,12 @@ def _inspect(reg, ticket, *, key=None):
     scheduling.require_checkpoint_input(reg, row)
     version = _version(reg, row, policy)
     revoked = []
-    for ref, proof in reg.records("work.grant", ""):
-        require(proof["key"] != key, "missing checkpoint grant request", 4)
-        if proof["version"] == version:
-            require(_decision(reg, _load(reg, ref)) == "revoked", "checkpoint already granted", 4)
-            revoked.append(ref)
+    for issued in _issued(reg):
+        if issued["version"] == version:
+            require(_decision(reg, issued) == "revoked", "checkpoint already granted", 4)
+            revoked.append(issued["id"])
     return dict(schema="pos.checkpoint-preview/1", task=row, attempt=last, generation=policy["generation"],
-                version=version, expected=digest(encode([version, revoked])))
+                version=version, expected=digest(encode([version, sorted(revoked)])))
 
 
 def preview(reg, ticket):
@@ -87,7 +98,7 @@ def grant(reg, ticket, expected, key):
             "expected the checkpoint preview digest")
 
     def issue():
-        reviewed = _inspect(reg, ticket, key=key)
+        reviewed = _inspect(reg, ticket)
         require(reviewed["expected"] == expected, "stale checkpoint preview", 4)
         row = reviewed["task"]
         ref = "grant-" + secrets.token_hex(32)
@@ -136,8 +147,15 @@ def _matches(reg, data, row):
             and _version(reg, row, current) == data["version"])
 
 
-def _status(reg, data):
-    row, _ = jobs.submitted_job(reg, data["job"], _ticket(data))
+def _status(reg, data, *, submissions=None):
+    job = data["job"]
+    if submissions is not None and job in submissions:
+        row, saved = submissions[job]
+        require(encode(saved) == encode(_ticket(data)), "checkpoint submission mismatch", 4)
+    else:
+        row, saved = jobs.submitted_job(reg, job, _ticket(data))
+        if submissions is not None:
+            submissions[job] = row, saved
     state = _decision(reg, data)
     claimed = receipt = None
     if state == "claimed":
@@ -158,6 +176,33 @@ def status(reg, grant_id=None, *, key=None):
     with reg.db:
         reg.db.execute("BEGIN")
         return _status(reg, _load(reg, grant_id, key=key))
+
+
+def find(reg, query, limit=50, offset=0):
+    """Only local grant references. Never infer the owner's choice or release a task."""
+    require(isinstance(query, str) and query.strip() and len(query) <= 256, "expected a reference or topic")
+    require(type(limit) is int and 1 <= limit <= 100 and type(offset) is int and 0 <= offset <= 2147483647,
+            "invalid page")
+    term = query.casefold()
+    fields = ("id", "job", "input", "input_receipt")
+    items = []
+    total = 0
+    with reg.db:
+        reg.db.execute("BEGIN")
+        # Multiple grants can refer to the same task. Reuse its checked
+        # submission only within this one page and one read transaction.
+        submissions = {}
+        for data in _issued(reg):
+            if not any(term in data[name].casefold() for name in fields):
+                continue
+            if offset <= total < offset + limit:
+                detail = _status(reg, data, submissions=submissions)
+                refs = {name: data[name] for name in fields}
+                items.append(dict(**refs, attempt=data["attempt"], state=detail["state"],
+                                  task_state=detail["task"]["state"]))
+            total += 1
+    return dict(schema="pos.checkpoint-list/1", scope="local-index", query=query, items=items,
+                total=total, offset=offset, limit=limit, more=total > offset + limit)
 
 
 def _claim(reg, data):
