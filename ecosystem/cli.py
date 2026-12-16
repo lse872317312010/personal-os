@@ -24,6 +24,10 @@ def portable_commands(group):
     actions = group.add_subparsers(dest="action", required=True)
     actions.add_parser("check", help="Check the public fixture and supported formats without a task directory")
     actions.add_parser("plan", help="Choose a fresh ID for the fixed public sample, without submitting")
+    saved = actions.add_parser("inspect", help="Check a saved POS portable status on stdin, historical only")
+    saved.add_argument("sha256", help="independently saved SHA-256 of the complete CLI reply")
+    saved.add_argument("--expect-submit", help="SHA-256 of the complete original submission reply")
+    saved.add_argument("--contains", help="require a prior head in the saved history")
     listing = actions.add_parser("list", help="List IDs in this authority only")
     listing.add_argument("--limit", type=int, default=50)
     listing.add_argument("--offset", type=int, default=0)
@@ -51,6 +55,11 @@ def portable_command(a, open_store):
     if a.action == "check":
         require(a.store is None, "portable check does not inspect a store")
         return portable.check()
+    if a.action == "inspect":
+        require(a.store is None, "portable inspect does not inspect a store")
+        from . import portable_reply
+        return portable_reply.read(sys.stdin.buffer, a.sha256, expected=a.expect_submit,
+                                   contains=a.contains, timeout=a.timeout)
     if a.action == "plan":
         return portable.plan()
     require(not a.read_only or a.action in ("list", "status"), "read-only portable command", 4)
@@ -85,7 +94,7 @@ def parser():
     for name in ("intent", "status"):
         sub.add_parser(name)
     portable = sub.add_parser("portable", help="Independent public PWM trial, separate from pinned jobs")
-    portable.add_argument("--store", type=Path, help="dedicated local authority, unnecessary for plan or check")
+    portable.add_argument("--store", type=Path, help="dedicated local authority for task operations")
     portable_commands(portable)
     run_worker = sub.add_parser("worker")
     run_worker.add_argument("--max-steps", type=int, choices=(1, 2), default=2)
@@ -419,7 +428,8 @@ def execute(options=None):
         require(a.expect_submit is None, "--expect-submit requires --from-brief")
     if a.cmd == "portable":
         from .portable_store import Directory
-        require(a.action in ("plan", "check") or a.store is not None, "provide --store before the portable action")
+        require(a.action in ("plan", "check", "inspect") or a.store is not None,
+                "provide --store before the portable action")
         return portable_command(a, lambda: Directory(a.store))
     if a.cmd == "snapshot":
         require_sqlite()

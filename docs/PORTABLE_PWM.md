@@ -14,6 +14,38 @@ python3 -E -B -S pos --read-only portable check
 
 确认返回 pos.portable-check/1、points 为 [501, 501]、status_schemas 包含 pos.portable-status/1 和 pos.portable-status/2，reconcile_schema 为 pos.portable-reconcile/1。核对固定样本的 fixture_sha256、input 和 input_receipt。命令读取随代码分发的合成样本并校验其摘要，不重算、不预留单号，不检查存储的真实性、可写性或剩余空间。store_checked、recomputed、permits_execution 均为 false。若缺少此命令、样本错误或不支持现有记录版本，保留原盘，先换用受信任的兼容版本。不能从 `pos --version` 或生成计划推断支持失联记录。
 
+## 只有以前的状态回复
+
+任务盘暂时不可用时，若已获准读取完整的 CLI 成功回复及独立保留的文件 SHA-256，可以离线说明当时记录了什么。只接受此公开试验的 pos.portable-status/1 或 /2，保留外层 pos.cli/1、原始字节和结尾换行。提交、查询或操作后返回上述格式的回复都可核对。不接受截图、重新排版的 JSON、单张回执、历史摘要或计划。
+
+在原节点有权读取和另存时，可以用以下只读查询留存本单回复。使用本人的独占目录和新文件名。保存后核对命令成功、单号与进度，通过独立的可信渠道保留摘要。即使输入是公开样本，任务状态和校验值也只在批准的范围内保存。没有外发步骤。
+
+```sh
+(
+  set -euC
+  umask 077
+  python3 -E -B -S pos --read-only portable --store "$STORE" status "$JOB" > "$SAVED"
+  sha256sum "$SAVED"
+)
+```
+
+在另一工作区使用此前独立保留的 SHA256，仅将原文件送到标准输入。第二条还检查两份历史依据，有相应依据时优先使用。两种可选参数均可单独提供。
+
+```sh
+python3 -E -B -S pos --read-only portable inspect "$SHA256" < "$SAVED"
+python3 -E -B -S pos --read-only portable inspect "$SHA256" --expect-submit "$SUBMIT_SHA" --contains "$PRIOR" < "$SAVED"
+```
+
+| 参数 | 从哪里取得 | 能核对什么 |
+|---|---|---|
+| SHA256 | 这份完整回复文件的独立 SHA-256 | 文件字节、固定任务、样本、回执、进度及提交之后的摘要链是否一致 |
+| SUBMIT_SHA | 首次成功提交时完整回复的 SHA-256 | 从单号和 submitted_head 还原的提交回复是否与原回复相同。同名独立提交可据此区分 |
+| PRIOR | 另一次可信状态查到的 head 字段 | 所指版本是否属于这份回复的前缀。若保留有较晚版本，优先核对较晚的值。相同提交可以有不同后续历史 |
+
+三个参数都是 64 位小写十六进制。**回复文件摘要和 head 不可混用。** 提交回复不含第一条记录的随机实例，无法重算首条原始字节，first_record_checked 为 false。没有独立提交摘要时，submission_compared 为 false。核对单个前缀不能排除其后的回滚、分叉或伪造。文件与校验值若都来自同一份未知材料，无法确认来源。
+
+结果 pos.portable-observation/1 的 observed 仅描述保存的历史。查看 state、progress、attempts、receipts 和 lost_attempts。旧文件可能仍是 1/2，原盘已经 2/2。此命令不读目录、不重算、不证明操作人身份或停机，current_state 与 worker_present 均为空，permits_execution 为 false。证据不符、管道未结束或文件超过 8,192 字节时停止。任何续办都须回到唯一任务目录，[重新只读核对](#只负责接手)和确认授权。参见[固定执行端试验](ACCEPTANCE.md#发起机退出后固定执行端继续)。
+
 ## 只负责接手
 
 须由所有者指定同一份可信、唯一且保留完整历史的目录 `STORE`。原工作区可以消失，目录本身必须保留。仅限本地文件系统，同时只允许一台机器挂载任务盘。已验证在同一宿主上将唯一的 ext4 试验盘依次交给不同的 Linux 虚拟机。必须先确认前一台已关机、盘已释放且文件系统正常。不要把副本作为新权威，不要同时运行两个同步副本。
@@ -92,7 +124,7 @@ python3 -B -S pos portable --store "$STORE" submit "$JOB"
 
 ## 精简节点离线交接
 
-已有可信检出时直接预检。接收端没有 Git 时，发送端可用已有的 Git 归档功能，只取固定版本的 23 个公开文件。REVIEWED 为事先核实的 personal-os 完整提交 ID，使用含本节的版本。下列 Bash 命令只在本地新目录写一个 ZIP。没有任务、凭据、工作树改动或个人设置。传输需符合所有者指定的范围。
+已有可信检出时直接预检。接收端没有 Git 时，发送端可用已有的 Git 归档功能，只取固定版本的 24 个公开文件。REVIEWED 为事先核实的 personal-os 完整提交 ID，使用含 portable inspect 的版本。下列 Bash 命令只在本地新目录写一个 ZIP。没有任务、凭据、工作树改动或个人设置。传输需符合所有者指定的范围。
 
 ```bash
 (
@@ -103,7 +135,7 @@ python3 -B -S pos portable --store "$STORE" submit "$JOB"
   dir=$(mktemp -d)
   git archive --format=zip --prefix=pos-offline/ "$REVIEWED" \
     pos docs/PORTABLE_PWM.md \
-    ecosystem/{__init__,archive,attempts,brief,checkpoint,cli,core,handoff,jobs,node,oeal,portable,portable_store,resources,reuse,scheduling,snapshot_exits,study,verification,worker_lifetime}.py \
+    ecosystem/{__init__,archive,attempts,brief,checkpoint,cli,core,handoff,jobs,node,oeal,portable,portable_reply,portable_store,resources,reuse,scheduling,snapshot_exits,study,verification,worker_lifetime}.py \
     ecosystem/tests/synthetic_5ms_linux.json > "$dir/pos.zip"
   sha256sum "$dir/pos.zip"
 )
