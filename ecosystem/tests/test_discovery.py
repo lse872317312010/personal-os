@@ -13,6 +13,16 @@ from ecosystem.tests.test_registry import Local, candidate
 
 
 class Discovery(Local):
+    def test_handoff_terms_distinguish_pinned_work_from_the_public_trial(self):
+        catalog = Catalog(self.home, lookup_only=True)
+        for term in ("接手", "接续", "原会话", "断点"):
+            report = dispatch(catalog, parser().parse_args(["discover", "--query", term]))
+            self.assertEqual(report["index"], "missing")
+            self.assertIsNone(report["assets"])
+            matches = {c["id"]: c for c in report["capabilities"]}
+            self.assertIn("原权威索引", matches["pulse.verify"]["acceptance"])
+            self.assertIn("合成", matches["pulse.portable"]["inputs"])
+
     def test_public_catalog_pin_matches_fully_validated_manifests(self):
         # Local constructs a regular Registry without a private overlay. Validate
         # every item even if the CLI would recognize this exact distribution.

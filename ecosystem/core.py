@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 # Canonical public manifests + their schemas. CI validates the exact set against
 # Draft 2020-12 before release. Only read-only discovery may use this result.
-PUBLIC_CATALOG_SHA256 = "1fb9da77cc96a92109069a727d483587860b5283b84d0ce3cd85f640006c6c1d"
+PUBLIC_CATALOG_SHA256 = "87435056724b5975c2d325499ff69e30ff49997a071ca2ca8f87245071eca135"
 
 
 class Error(Exception):

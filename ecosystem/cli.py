@@ -20,6 +20,48 @@ class Parser(argparse.ArgumentParser):
         raise Error(message)
 
 
+def portable_commands(group):
+    actions = group.add_subparsers(dest="action", required=True)
+    actions.add_parser("plan", help="Choose a fresh ID for the fixed public sample, without submitting")
+    listing = actions.add_parser("list", help="List IDs in this authority only")
+    listing.add_argument("--limit", type=int, default=50)
+    listing.add_argument("--offset", type=int, default=0)
+    for action, description in (
+        ("submit", "Create a new public-sample job for the planned ID"),
+        ("status", "Inspect committed progress without claiming"),
+        ("step", "Claim and verify exactly one group in the foreground"),
+        ("cancel", "Cancel a queued or paused job"),
+    ):
+        command = actions.add_parser(action, help=description)
+        command.add_argument("job", metavar="ID")
+        if action == "status":
+            command.add_argument("--contains", help="require a prior submission or checkpoint head in this history")
+        if action in ("step", "cancel"):
+            command.add_argument("--expect", required=True, help="full head from reviewed status")
+
+
+def portable_command(a, open_store):
+    from . import portable
+    if a.action == "plan":
+        return portable.plan()
+    require(not a.read_only or a.action in ("list", "status"), "read-only portable command", 4)
+    if a.action == "list":
+        validate_page(a)
+        jobs = open_store().ids()
+        end = a.offset + a.limit
+        return dict(schema="pos.portable-list/1", ids=jobs[a.offset:end], total=len(jobs),
+                    offset=a.offset, limit=a.limit, more=end < len(jobs))
+    if a.action == "status":
+        return portable.status(open_store(), a.job, contains=a.contains)
+    if a.action == "submit":
+        return portable.submit(open_store(), a.job)
+    if a.action == "step":
+        return portable.step(open_store(), a.job, a.expect)
+    if a.action == "cancel":
+        return portable.cancel(open_store(), a.job, a.expect)
+    raise Error("unsupported portable operation")
+
+
 def parser():
     p = Parser(prog="pos")
     p.add_argument("--timeout", type=int, default=10,
@@ -29,6 +71,9 @@ def parser():
     sub = p.add_subparsers(dest="cmd", required=True)
     for name in ("intent", "status"):
         sub.add_parser(name)
+    portable = sub.add_parser("portable", help="Independent public PWM trial, separate from pinned jobs")
+    portable.add_argument("--store", type=Path, help="dedicated local authority, required except for plan")
+    portable_commands(portable)
     run_worker = sub.add_parser("worker")
     run_worker.add_argument("--max-steps", type=int, choices=(1, 2), default=2)
     target = run_worker.add_mutually_exclusive_group()
@@ -342,6 +387,10 @@ def _open_registry(a):
 def execute(options=None):
     a = parser().parse_args(namespace=options)
     require(1 <= a.timeout <= 300, "timeout must be 1..300 seconds")
+    if a.cmd == "portable":
+        from .portable_store import Directory
+        require(a.action == "plan" or a.store is not None, "provide --store before the portable action")
+        return portable_command(a, lambda: Directory(a.store))
     if a.cmd == "snapshot":
         from . import snapshot
         return snapshot.execute(a)
@@ -395,6 +444,7 @@ def respond(operation, *, options=None):
     raw += b"\n"
     try:
         single = (getattr(options, "cmd", None) == "worker" or
+                  getattr(options, "action", None) == "step" or
                   (getattr(options, "cmd", None) == "checkpoint" and
                    getattr(options, "action", None) == "run") or
                   getattr(options, "action", None) == "resume-one")

@@ -19,6 +19,8 @@ python3 -B -S -m unittest -v ecosystem.tests.portable_study
 
 ## 独立接手工作单
 
+若所有者指定的是独立任务目录中的公开 PWM 接续试验，按[专用步骤](../../docs/PORTABLE_PWM.md#只负责接手)查询。只有该试验使用 `pwm-…` 单号与 portable 命令。以下原节点规则仍适用于所有 `job-…` 工作单。
+
 新对话需要原权威 POS_HOME 和当前操作范围。无需旧对话正文、提交者的模型状态或专业项目源码来查已有记录。须已有[本地索引依赖](../../ecosystem/README.md)。有原提交文件时先运行以下命令。
 
 ```sh

@@ -81,7 +81,19 @@
     "environment": "Python 3.10+、SQLite、jsonschema 和已有本机索引",
     "permissions": "local-read",
     "resources": "CPU，零模型调用",
-    "acceptance": "全部采样和零轴条件符合契约"
+    "acceptance": "全部采样和零轴条件符合契约。原会话退出后，接手固定工作单或断点接续仍需原权威索引，见 integrations/codex/README.md#独立接手工作单"
+  },
+  {
+    "schema": "pos.capability/1",
+    "id": "pulse.portable",
+    "project": "personal-os",
+    "invoke": "./pos --read-only portable --store DIR list",
+    "inputs": "仅公开的合成 PWM 双组样本及所有者指定的独立任务目录。不接收原节点工作单或任意文件",
+    "outputs": "原会话结束后，新工作区可接手此可移交试验单，按版本核对断点和逐步回执",
+    "environment": "Python 3.10+，本地独立保存的唯一任务目录",
+    "permissions": "按次授权查询或明确执行一步，创建记录只用未占位置",
+    "resources": "每次前台复核 501 个点，无模型、网络或付费调用",
+    "acceptance": "仅作独立任务接续试验。两组仿真都通过才完成，领取后结果丢失时保留未知。见 docs/PORTABLE_PWM.md"
   },
   {
     "schema": "pos.capability/1",
