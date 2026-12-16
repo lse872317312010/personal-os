@@ -6,12 +6,24 @@ from threading import Event
 from unittest.mock import DEFAULT, patch
 
 from ecosystem import portable, verification
-from ecosystem.core import Error
+from ecosystem.core import Error, digest
 from ecosystem.tests.test_portable_interruptions import JOB, Store
 
 
 def reconcile(store, job, head):
     return portable.reconcile(store, job, head, confirm_stopped=True)
+
+
+def advance_after(store, slot, action):
+    """Commit a successor before the original writer reads back its slot."""
+    append = store.append
+
+    def publish(job, index, raw, *, expected):
+        append(job, index, raw, expected=expected)
+        if index == slot:
+            action(store, job, digest(raw))
+
+    return patch.object(store, "append", publish)
 
 
 class RecoveryRaces(unittest.TestCase):
@@ -43,6 +55,30 @@ class RecoveryRaces(unittest.TestCase):
         winner = replies[0] or replies[1]
         self.assertEqual(portable.status(store, JOB), winner)
         return replies[1] is not None, winner
+
+    def test_reconciled_before_claim_readback_never_computes(self):
+        store = Store()
+        head = portable.submit(store, JOB)["head"]
+        for attempt, action in enumerate((portable.step, portable.recheck), 1):
+            with self.subTest(action=action.__name__):
+                with advance_after(store, len(store.slots), reconcile), self.assertRaises(Error) as caught:
+                    action(store, JOB, head)
+                self.assertEqual(caught.exception.code, 4)
+                info = portable.status(store, JOB, contains=head)
+                self.assertEqual((info["state"], info["attempts"]), ("unknown", attempt))
+                self.verify.assert_not_called()
+                head = info["head"]
+
+    def test_cancel_before_result_readback_preserves_the_first_reply(self):
+        store = Store()
+        start = portable.submit(store, JOB)
+        with advance_after(store, 2, portable.cancel):
+            reply = portable.step(store, JOB, start["head"])
+        self.assertEqual(reply["head"], digest(store.slots[2]))
+        current = portable.status(store, JOB, contains=reply["head"])
+        self.assertEqual((reply["state"], current["state"]), ("paused", "cancelled"))
+        self.assertEqual(current["receipts"], reply["receipts"])
+        self.verify.assert_called_once()
 
     def test_result_and_reconciliation_compete_for_one_slot(self):
         store, computing = Store(), Event()

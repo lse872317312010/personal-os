@@ -7,7 +7,8 @@ from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
-from ecosystem.core import Error
+from ecosystem import portable
+from ecosystem.core import Error, digest
 from ecosystem.portable_store import Directory, _publish
 
 JOB = "pwm-" + "a" * 32
@@ -37,7 +38,8 @@ class Storage(unittest.TestCase):
         self.assertEqual(self.store.read(JOB), [])
         history = [b"a" * 4096, b"b", b"c", b"d", b"e"]
         for index, raw in enumerate(history):
-            self.assertIsNone(self.store.append(JOB, index, raw))
+            prefix = tuple(digest(row) for row in history[:index])
+            self.assertIsNone(self.store.append(JOB, index, raw, expected=prefix))
         self.store.append(OTHER, 0, b"new")
         self.assertEqual(self.store.ids(), [OTHER, JOB])
         self.assertEqual(Directory(self.root).read(JOB), history)
@@ -60,6 +62,66 @@ class Storage(unittest.TestCase):
             self.rejects(4, self.store.append, JOB, 0, raw)
         self.assertEqual(self.store.read(JOB), [b"old"])
 
+    def test_exact_prefix_is_required_even_if_the_last_slot_matches(self):
+        self.store.append(JOB, 0, b"one\n")
+        self.store.append(JOB, 1, b"two\n", expected=(digest(b"one\n"),))
+        for prior in ((), (digest(b"two\n"),), (digest(b"one"), digest(b"two\n"))):
+            with self.subTest(prior=prior), self.assertRaises(Error) as caught:
+                self.store.append(JOB, 2, b"three", expected=prior)
+            self.assertEqual(caught.exception.code, 4)
+            self.assertEqual(self.store.read(JOB), [b"one\n", b"two\n"])
+
+    def test_wrong_destination_must_remain_readable(self):
+        # A delayed request arrives at an equally long history of the same ID.
+        for action in (portable.step, portable.cancel):
+            for slot in (1, 3):
+                with self.subTest(action=action.__name__, slot=slot):
+                    self.check_delivery(action, slot)
+        self.check_delivery(portable.step, 2)
+
+    def test_writer_does_not_use_a_cached_observation_as_its_own_check(self):
+        portable.submit(self.store, JOB)
+        kept = self.store.read(JOB)
+        with tempfile.TemporaryDirectory() as folder:
+            elsewhere = Directory(Path(folder))
+            earlier = portable.submit(elsewhere, JOB)
+            with patch.object(self.store, "read", return_value=elsewhere.read(JOB)):
+                self.rejects(4, portable.cancel, self.store, JOB, earlier["head"])
+        self.assertEqual(self.store.read(JOB), kept)
+
+    def check_delivery(self, action, slot):
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            source, other = Directory(Path(a)), Directory(Path(b))
+            head = portable.submit(source, JOB)["head"]
+            if slot == 1:
+                portable.submit(other, JOB)
+            else:
+                # Shared submission but different attempts at the two destinations.
+                other.append(JOB, 0, source.read(JOB)[0])
+                if slot == 2:
+                    with patch.object(portable, "_run", side_effect=OSError("lost")), self.assertRaises(OSError):
+                        portable.step(other, JOB, head)
+                else:
+                    portable.step(other, JOB, head)
+                    head = portable.step(source, JOB, head)["head"]
+            original = portable.status(other, JOB)
+            saved = other.read(JOB)
+            append = source.append
+
+            def deliver(job, index, raw, *, expected):
+                target = other.append if index == slot else append
+                target(job, index, raw, expected=expected)
+
+            with patch.object(source, "append", deliver), patch.object(portable, "_run", wraps=portable._run) as run:
+                self.rejects(4, action, source, JOB, head)
+                self.assertEqual(run.call_count, int(slot == 2))
+            self.assertEqual(len(saved), slot)
+            self.assertEqual(other.read(JOB), saved)
+            self.assertEqual(portable.status(other, JOB), original)
+            if slot == 2:
+                self.assertEqual(original["state"], "claimed")
+                self.assertEqual(portable.status(source, JOB)["state"], "claimed")
+
     def test_fail_closed_for_broken_history(self):
         self.store.append(OTHER, 0, b"independent")
         for index, raw in ((2, b"gap"), ("00", b"alias"), (10, b"bad"), ("-1", b"bad"),
@@ -77,7 +139,7 @@ class Storage(unittest.TestCase):
 
     def test_duplicate_slot_and_sparse_directory_listing(self):
         self.store.append(JOB, 0, b"first")
-        self.store.append(JOB, 1, b"second")
+        self.store.append(JOB, 1, b"second", expected=(digest(b"first"),))
         with patch("ecosystem.portable_store.os.listdir", return_value=[self.slot(1).name]):
             self.assertEqual(self.store.read(JOB), [b"first", b"second"])
         with patch("ecosystem.portable_store.os.listdir", return_value=[self.slot(0).name] * 2):
@@ -131,7 +193,7 @@ class Storage(unittest.TestCase):
 
         def claim(raw):
             try:
-                Directory(self.root).append(JOB, 1, raw)
+                Directory(self.root).append(JOB, 1, raw, expected=(digest(b"submitted"),))
                 return raw
             except Error as exc:
                 return exc.code
