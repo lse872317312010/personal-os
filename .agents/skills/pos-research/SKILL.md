@@ -9,7 +9,7 @@ description: Discover project capabilities, check evidence before research, and 
 
 研究结束检查 `archive` 及自动生成的卡片。现有授权内有尚未收录的复用价值时，使用 `vault save --finding` 归档精选的去敏结论、反例、方法或问题，逐条关联已核对的原件。仅凭目录标题、Site 或摘要不能替代原始证据。只读、暂停、授权或隐私不清时不写。
 
-按 `match_total` 判断总命中数。`more=true` 时在同一提交用只读 `vault recall --commit "$COMMIT" --offset "$NEXT" --query "$TOPIC"` 续查，NEXT 取 `next_offset`，TOPIC 保持相同。只有末页一项仍可能有多项匹配。`more_findings` 时可用同一提交的 `vault list --evidence "$SHA256"` 查关联目录，明确范围后按需复核原件。不要用当前页代替全库。
+按 `match_total` 判断总命中数。`more=true` 时在同一提交用只读 `vault recall --commit "$COMMIT" --offset "$NEXT" --query "$TOPIC"` 续查，NEXT 取 `next_offset`，TOPIC 和每页条数保持相同。若只需核对末页，将 `--offset "$NEXT"` 换成 `--last`。末页只剩一项仍可能有多项匹配。`more_findings` 时可用同一提交的 `vault list --evidence "$SHA256"` 查关联目录，明确范围后按需复核原件。不要用当前页代替全库。
 
 已确认新增且有 `view_update` 时，在本人已授权持续展示、工作区绑定有效、Sites 原生工具可用的前提下，按[宿主刷新步骤](../../../integrations/codex/OWNER_SITE.md)自动刷新一次私有目录。固定的查看器只替换当前导航。须回读确认，不能把私库写入成功当作站点已刷新。
 

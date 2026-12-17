@@ -303,7 +303,7 @@ class Vault:
                                files=self.files, previous=self.manifest)
         return _directory(self.rows, self.grant), {}
 
-    def info(self, *, entries=False, offset=0, limit=32, evidence=None):
+    def info(self, *, entries=False, offset=0, limit=32, evidence=None, last=False):
         doc = self.manifest if self.manifest and not self.pending else self._projection()[0]
         report = dict(schema="pos.owner-vault/1", repository=f"{self.store.login}/personal-os-assets",
                       commit=self.base, catalog_sha256=digest(serialize(doc)), total=len(self.rows),
@@ -313,8 +313,9 @@ class Vault:
                 require(_hex(evidence) and evidence in self.rows and self.rows[evidence]["kind"] != "finding",
                         "unknown primary evidence", 3)
             source = [r for r in self.rows.values() if evidence is None or evidence in r["evidence"]]
-            report.update(pages.window(len(source), offset, limit), entry_total=len(source),
-                          entries=source[offset:offset+limit])
+            window = pages.window(len(source), offset, limit, last=last)
+            start = window["offset"]
+            report.update(window, entry_total=len(source), entries=source[start:start+limit])
         return report
 
     def export(self):
@@ -408,7 +409,7 @@ class Vault:
                                          catalog_sha256=status["catalog_sha256"], deployed=False)
         return status
 
-    def recall(self, *, query=None, sha=None, check_matches=False, offset=0, limit=32):
+    def recall(self, *, query=None, sha=None, check_matches=False, offset=0, limit=32, last=False):
         """Search locally at the pinned revision. A query never goes to GitHub."""
         require((query is None) != (sha is None), "choose a question or a file digest")
         require(not check_matches or query is not None, "--check-matches requires --query")
@@ -420,11 +421,12 @@ class Vault:
         else:
             from .owner_search import select
             hits, excluded = select(self.rows, query)
-        result.update(pages.window(len(hits), offset, limit), match_total=len(hits))
+        result.update(pages.window(len(hits), offset, limit, last=last), match_total=len(hits))
         if not hits:
             return dict(result, state="no_match", matches=[])
         hits.sort()
-        choices = [self.rows[h] for h in hits[offset:offset+limit]]
+        start = result["offset"]
+        choices = [self.rows[h] for h in hits[start:start+limit]]
         if len(hits) > 1:
             if check_matches:
                 result["checked"] = []

@@ -261,8 +261,7 @@ class OwnerStore(unittest.TestCase):
         self.assertEqual(store.publish(BASE, writes), NEXT)
         target = GIT + "trees/" + self.new_tree
         self.assertEqual([u for u, _ in self.requests if u.startswith(GIT + "trees/")],
-                         [root + "?recursive=1", root, child + "?recursive=1", child,
-                          kind + "?recursive=1"] + [target + "?recursive=1", target] * 2)
+                         [root + "?recursive=1", root, child, kind + "?recursive=1", target, target])
         self.assertEqual(sum(u == UPDATE for u, _ in self.requests), 1)
 
     def test_large_single_type_tree_needs_one_request_per_complete_first_level_bucket(self):
@@ -275,9 +274,12 @@ class OwnerStore(unittest.TestCase):
         store = Store()
         self.assertEqual(store.files(BASE).keys(), files.keys())
         self.assertEqual(store.read(BASE, next(iter(files))), next(iter(files.values())))
-        # Root, records and finding each require two requests. Each of 16
-        # first-level subtrees fits in one recursive response.
-        self.assertEqual(sum(p.startswith(GIT + "trees/") for p, _ in self.requests), 22)
+        # Only the root receives a partial response. Walk records and finding
+        # directly, then fetch the 16 complete first-level subtrees.
+        calls = [p for p, _ in self.requests if p.startswith(GIT + "trees/")]
+        self.assertEqual(len(calls), 20)
+        self.assertEqual([p for p in calls if self.replies[p]["truncated"]],
+                         [GIT + "trees/" + self.tree + "?recursive=1"])
         self.assertFalse(self.writes())
 
     def test_broken_fallback_never_returns_partial_files(self):

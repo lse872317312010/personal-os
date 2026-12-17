@@ -37,11 +37,15 @@ python3 -B -S pos --read-only vault audit
 ```sh
 # 把首次回执中的 commit 和 next_offset 分别设为 COMMIT 和 NEXT。保持原问题一致。
 python3 -B -S pos --read-only vault recall --commit "$COMMIT" --offset "$NEXT" --query "$TOPIC"
+# 若只需末页，保留相同的提交、问题与每页条数
+python3 -B -S pos --read-only vault recall --commit "$COMMIT" --query "$TOPIC" --last
 # 当 more_findings 为真时，用原件的完整文件摘要定位关联卡片
 python3 -B -S pos --read-only vault list --commit "$COMMIT" --evidence "$SHA256" --limit 32
 ```
 
 有后续时 `more=true`，用返回的 `next_offset` 续页，不以当前页的长度推断是否唯一。非零偏移必须提供初始 `--commit`。原件与卡片同名时，按原件题名保留其全部版本。点名卡片可写“找《完整题名》这张卡片”。依赖跨页仍逐一核对。列出某份证据的卡片不等于允许读取它们引用的其他资料。
+
+`last_offset` 是同样条数下末页的起点，空集和只有一页时为零。`recall`、`list`、`audit` 可用 `--last` 直接取末页，不能与 `--offset` 同用。一次调用只需校验一份查询目录，避免为中间页反复下载。当问题只问末页时，可直接查询当前快照。接续既有查询时加原 `--commit`，保留全部筛选条件和 `--limit`。末页按当前排列定义，不表示最新版本。
 
 `list` 只核对目录和 Git 树。`audit` 还逐项读取本页原件和依赖。`complete=true` 仅指一次覆盖整个目录。多页审计必须在同一提交、同一目录摘要上从零连续走到 `more=false`，逐页成功、累计 `rechecked` 与全部唯一文件摘要数均等于 `total`，才能报告全量复核。流量与核对范围有关，例行提问不必全库审计。历史提交和文件摘要是两种标识。PWM 的文件名还可能是实验版本。分清文件复核、来源身份、原执行回执和专业验收。
 
