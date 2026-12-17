@@ -155,6 +155,7 @@ class Store:
         self._cache = None
         self._subtrees = {}
         self._cached_entries = 0
+        self._split_root = False
         self.guard = None
         self.write_attempted = False
 
@@ -196,20 +197,28 @@ class Store:
                 and type(result.get("behind_by")) is int and result["behind_by"] == 0,
                 "owner commit outside main history", 4)
 
-    def _page(self, sha, root):
+    def _page(self, sha, prefix):
         # Always fetch the root. Only immutable subtrees are shared between
         # the base, staging and confirmation reads in this Store instance.
+        root = not prefix
         if not root and sha in self._subtrees:
             return self._subtrees[sha]
         url = f"{self._route}/git/trees/{sha}"
-        for recursive in (True, False):
+        # After a truncated root, walk the record types and finding buckets
+        # directly. Repeating the large failed recursive request at every
+        # ancestor can download megabytes that must be discarded. During a
+        # write still refetch the complete root for each independent check.
+        direct = prefix in ("records/", "records/finding/") or (root and self._split_root and self.write_attempted)
+        for recursive in ((False,) if direct else (True, False)):
             result = _api(url + ("?recursive=1" if recursive else ""))
             rows = result.get("tree")
             require(result.get("sha") == sha and type(result.get("truncated")) is bool
                     and type(rows) is list and len(rows) <= MAX_ENTRIES, "invalid Git tree response", 4)
             if result["truncated"]:
-                # Drop the entire partial listing. Even recursive=0 enables
-                # recursion on GitHub, so the second request omits the field.
+                # Even recursive=0 enables recursion on GitHub. A direct
+                # request omits that field. Never use rows from a partial tree.
+                if root and recursive:
+                    self._split_root = True
                 del result, rows
                 continue
             page = recursive, _checked_tree(sha, rows, recursive)
@@ -226,7 +235,7 @@ class Store:
 
         def visit(oid, prefix):
             nonlocal directories
-            recursive, page = self._page(oid, root=not prefix)
+            recursive, page = self._page(oid, prefix)
             for relative, item in page:
                 path = prefix + relative
                 if prefix:

@@ -170,9 +170,40 @@ class OwnerWindow(unittest.TestCase):
                 self.assertNotIn(b'"receipt"', wire)
                 self.assert_directory_only(read)
 
+    def test_direct_tail_is_the_same_window_without_traversing_other_replies(self):
+        first = self.call("recall", "--query", "研究卡片", "--limit", "15")
+        self.assertEqual((first["match_total"], first["last_offset"]), (46, 45))
+        self.store.history.append(self.history[-1])
+        with patch.object(self.store, "read", wraps=self.store.read) as read:
+            query = ["recall", "--query", "研究卡片", "--limit", "15", "--commit", first["commit"],
+                     "--check-matches"]
+            with patch.object(self.store, "files", wraps=self.store.files) as files:
+                last = self.call(*query, "--last")
+                self.assertEqual(files.call_count, 2)  # current policy and one pinned directory
+            self.assertEqual(self.call(*query, "--offset", "45"), last)
+            self.assertEqual(len(last["matches"]), 1)
+            self.assertEqual((last["state"], last["selected"], last["checked"]), ("multiple", None, []))
+            self.assertEqual((last["more"], last["next_offset"]), (False, None))
+            self.assert_directory_only(read)
+
+    def test_direct_tail_counts_filtered_rows_and_never_overstates_coverage(self):
+        linked = self.call("list", "--last", "--evidence", self.primary, "--limit", "5")
+        self.assertEqual((linked["entry_total"], linked["offset"], len(linked["entries"])), (10, 5, 5))
+        self.assertEqual(keys(linked["entries"]), self.linked[5:])
+        for args in [("list", "--evidence", self.uncited), ("recall", "--query", "不匹配的不存在项目")]:
+            page = self.call(*args, "--last")
+            self.assertEqual((page["offset"], page["last_offset"], page["more"]), (0, 0, False))
+        tail = self.call("audit", "--last", "--limit", "16")
+        self.assertEqual((tail["offset"], tail["rechecked"], tail["complete"]), (48, 1, False))
+        small = self.call("audit", "--last", "--limit", "49")
+        self.assertEqual((small["offset"], small["rechecked"], small["complete"]), (0, 49, True))
+
     def test_bad_windows_never_turn_into_an_unpinned_or_empty_continuation(self):
         for args in (("list",), ("audit",), ("recall", "--query", "PWM")):
             with self.subTest(args=args), patch.object(owner_session, "Store", side_effect=AssertionError):
+                for conflict in (("--last", "--offset", "0"), ("--offset", "0", "--last")):
+                    with self.assertRaises(Error):
+                        self.call(*args, *conflict)
                 with self.assertRaisesRegex(Error, "requires the original --commit"):
                     self.call(*args, "--offset", "1")
                 for option, value in (("--limit", "0"), ("--limit", "129"), ("--offset", "-1")):

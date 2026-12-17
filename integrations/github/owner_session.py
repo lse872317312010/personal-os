@@ -193,6 +193,7 @@ def execute(args):
             "read-only owner vault command", 4)
     offset = getattr(args, "offset", 0)
     limit = getattr(args, "limit", 32)
+    last = getattr(args, "last", False)
     require(0 <= offset and 1 <= limit <= 128, "invalid catalog page range")
     require(not offset or getattr(args, "commit", None), "continuation requires the original --commit")
     if action in ("recall", "start"):
@@ -260,18 +261,18 @@ def execute(args):
         return dict(vault.publish(), selected=sha)
     if action in ("recall", "start"):
         result = vault.recall(query=args.query, sha=args.id, check_matches=check_matches,
-                              offset=offset, limit=limit)
+                              offset=offset, limit=limit, last=last)
         if action == "start":
             result["capture_enabled"] = _bind(vault)
         return result
     if action == "export":
         return vault.export()
-    page = vault.info(entries=True, offset=offset, limit=limit, evidence=getattr(args, "evidence", None))
+    page = vault.info(entries=True, offset=offset, limit=limit, last=last, evidence=getattr(args, "evidence", None))
     if action == "audit":
         for row in page["entries"]:
             vault.inspect(row["sha256"])
         page.update(rechecked=len(page["entries"]), execution_performed=False,
-                    complete=offset == 0 and not page["more"])
+                    complete=page["offset"] == 0 and not page["more"])
     return page
 
 

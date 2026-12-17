@@ -101,9 +101,13 @@ def read(doc, policy, files, read_file, read_batch=None):
     return entries
 
 
-def window(total, offset, limit):
+def window(total, offset, limit, *, last=False):
     require(type(offset) is int and type(limit) is int and 0 <= offset <= max(0, total - 1)
-            and 1 <= limit <= 128, "invalid catalog page range")
+            and 1 <= limit <= 128 and type(last) is bool and not (last and offset),
+            "invalid catalog page range")
+    tail = max(0, total - 1) // limit * limit
+    if last:
+        offset = tail
     end = min(total, offset + limit)
-    return {"offset": offset, "limit": limit, "more": end < total,
+    return {"offset": offset, "limit": limit, "last_offset": tail, "more": end < total,
             "next_offset": end if end < total else None}

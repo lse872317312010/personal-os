@@ -35,7 +35,10 @@ def vault_commands(parser):
             cmd.add_argument("--commit", help="full Git commit for a historical read")
         if name in ("list", "audit", "recall"):
             cmd.add_argument("--limit", type=int, default=32, help="directory items per reply (1-128)")
-            cmd.add_argument("--offset", type=int, default=0, help="continue at this offset with --commit")
+            seek = cmd.add_mutually_exclusive_group()
+            seek.add_argument("--offset", type=int, default=argparse.SUPPRESS,
+                              help="continue at this offset with --commit")
+            seek.add_argument("--last", action="store_true", help="return the final page of this snapshot")
         if name == "list":
             cmd.add_argument("--evidence", help="list only cards citing this original SHA-256")
         if name in ("start", "recall"):
