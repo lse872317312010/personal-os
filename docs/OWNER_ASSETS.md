@@ -78,7 +78,7 @@ python3 -B -S pos vault stop
 python3 -B -S pos vault resume
 ```
 
-`status` 仅看本机。`stop` 对当前 POS_HOME 持久生效，包括首次绑定之前。以后 `start` 不会解除暂停。暂停不撤销在途提交或影响其他工作区，仍允许已授权的只读检查。全局撤销需由所有者停用远端策略或收回访问权。工作单核对仍走[原索引](../integrations/codex/README.md#独立接手工作单)。
+`status` 仅看本机。`stop` 对当前 POS_HOME 持久生效，包括首次绑定之前。以后 `start` 不会解除暂停。每次暂停都有独立标记，核对期间再暂停会阻止旧恢复请求。尚未绑定且尚未开通私库时，所有者可用 `python3 -B -S pos vault resume --local-only` 只解除本机的暂停。该选项既不开通私库也不启用归档。暂停不撤销在途提交或影响其他工作区，仍允许已授权的只读检查。全局撤销需由所有者停用远端策略或收回访问权。工作单核对仍走[原索引](../integrations/codex/README.md#独立接手工作单)。
 
 ## 仅所有者首次开通
 

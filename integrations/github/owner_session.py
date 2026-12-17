@@ -4,8 +4,11 @@ The marker binds this POS_HOME to one grant. It is never a GitHub credential,
 and is not included in a POS database recovery snapshot.
 """
 import os
+import re
 import stat
 import sys
+import tempfile
+from contextlib import contextmanager
 
 from ecosystem import handoff
 from ecosystem.core import DATABASE_ERRORS, Error, decode, digest, directory, require
@@ -14,6 +17,7 @@ from .vault import Vault, pulse, serialize
 
 MARKER = "owner-vault.json"
 PAUSE = "owner-vault.paused"
+LOCK = "owner-vault.lock"
 
 
 def _paused(home):
@@ -22,6 +26,63 @@ def _paused(home):
         return True
     except FileNotFoundError:
         return False
+
+
+@contextmanager
+def _pause_lock(home):
+    """Lock a stable, empty file, never the pause file that gets replaced."""
+    path = home / LOCK
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_size == 0 and info.st_nlink == 1
+                and os.path.samestat(path.lstat(), info), "invalid pause lock", 4)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # The OS releases the lock on close or process exit.
+
+
+def _generation(home):
+    path = home / PAUSE
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= 64,
+            "unexpected pause marker", 4)
+    raw = path.read_bytes()
+    # The legacy empty marker is a real pause. Only absence means active.
+    require(len(raw) == info.st_size and (not raw or re.fullmatch(rb"pos\.owner-pause/1 [0-9a-f]{32}\n", raw)),
+            "unexpected pause marker", 4)
+    return raw
+
+
+def _stop(home):
+    with _pause_lock(home):
+        _generation(home)  # Refuse to replace anything except a valid pause.
+        tmp = tempfile.NamedTemporaryFile(dir=home, prefix=".owner-pause-", delete=False)
+        try:
+            with tmp:
+                tmp.write(b"pos.owner-pause/1 " + os.urandom(16).hex().encode() + b"\n")
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp.name, home / PAUSE)
+        except OSError:
+            os.unlink(tmp.name)
+            raise
+        return _local_status(home)
+
+
+def _local_status(home):
+    marker, paused = _marker(home), _paused(home)
+    return dict(schema="pos.owner-local/1", capture_enabled=marker is not None and not paused,
+                paused=paused, binding=marker, remote_checked=False)
 
 
 def _binding(vault):
@@ -70,17 +131,34 @@ def _check_binding(vault, marker):
     require(marker == _binding(vault), "private repository or grant changed; capture is blocked", 4)
 
 
-def _bind(vault):
-    home = directory()
-    if _paused(home):
-        return False
+def _write_binding(home, vault):
     path, binding = home / MARKER, _binding(vault)
     try:
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
             f.write(serialize(binding))
     except FileExistsError:
         _check_binding(vault, _marker(home))
+
+
+def _bind(vault):
+    home = directory()
+    if _paused(home):
+        return False
+    _write_binding(home, vault)
     return not _paused(home)
+
+
+def _release(home, generation, marker, vault=None):
+    """Only release the exact pause seen before the remote check."""
+    with _pause_lock(home):
+        require(generation is not None and _generation(home) == generation and _marker(home) == marker,
+                "pause or binding changed during resume", 4)
+        if vault is not None:
+            _write_binding(home, vault)
+        else:
+            require(marker is None, "bound capture requires an online resume", 4)
+        (home / PAUSE).unlink()
+        return _local_status(home)
 
 
 def _input(args):
@@ -111,25 +189,23 @@ def execute(args):
     require(not args.read_only or action in ("status", "list", "audit", "recall") or dry,
             "read-only owner vault command", 4)
     home = directory(True, catalog_only=True)
-    if action in ("status", "stop"):
-        marker = _marker(home)
-        if action == "stop" and not _paused(home):
-            home = directory()
-            try:
-                os.close(os.open(home / PAUSE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-            except FileExistsError:
-                pass
-        paused = _paused(home)
-        return dict(schema="pos.owner-local/1", capture_enabled=marker is not None and not paused,
-                    paused=paused, binding=marker, remote_checked=False)
+    if action == "status":
+        return _local_status(home)
+    if action == "stop":
+        return _stop(directory())
     if action in ("init", "save") and not dry:
         require(not _paused(home), "owner capture is paused", 4)
     if action == "save":
         kind, payload = _input(args)
     current = _marker(home)
     if action == "resume":
-        flag = home / PAUSE
-        paused_at_start = flag.lstat() if _paused(home) else None
+        paused_at_start = None
+        if _paused(home):
+            with _pause_lock(home):
+                paused_at_start = _generation(home)
+        if getattr(args, "local_only", False):
+            require(paused_at_start is not None, "no local pause to clear", 4)
+            return _release(home, paused_at_start, current)
         require(current is not None or paused_at_start is not None,
                 "use start to activate capture for this workspace", 4)
     store = _store(current)
@@ -144,13 +220,11 @@ def execute(args):
         _check_binding(vault, current)
     if action == "resume":
         if paused_at_start is not None:
-            info = flag.lstat()
-            require(os.path.samestat(paused_at_start, info) and paused_at_start.st_ctime_ns == info.st_ctime_ns
-                    and stat.S_ISREG(info.st_mode) and info.st_size == 0 and info.st_nlink == 1
-                    and _marker(home) == current,
-                    "unexpected pause marker", 4)
-            flag.unlink()
-        return dict(vault.info(), capture_enabled=_bind(vault))
+            local = _release(home, paused_at_start, current, vault)
+        else:
+            local = _local_status(home)
+            require(local["binding"] == current, "local capture binding changed", 4)
+        return dict(vault.info(), capture_enabled=local["capture_enabled"])
     if action == "save":
         sha = vault.stage(kind, payload)
         if dry:

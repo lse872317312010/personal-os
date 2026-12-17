@@ -26,7 +26,9 @@ def vault_commands(parser):
     init.add_argument("--site", help="owner-private chatgpt.site origin, no path")
     sub.add_parser("status", help="Show local opt-in only; no network or credentials")
     sub.add_parser("stop", help="Disable local automatic capture until explicit resume")
-    sub.add_parser("resume", help="Recheck the local account binding and lift its pause")
+    resume = sub.add_parser("resume", help="Recheck the local account binding and lift its pause")
+    resume.add_argument("--local-only", action="store_true",
+                        help="Only clear an unbound workspace's pause, without online access or activation")
     for name in ("list", "audit", "recall", "start"):
         cmd = sub.add_parser(name)
         if name != "start":

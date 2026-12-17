@@ -210,3 +210,74 @@ class OwnerVault(Local):
             self.assertTrue(self.call("stop")["paused"])
             self.assertFalse(self.call("start", "--query", "PWM")["capture_enabled"])
             self.assertTrue(self.call("resume")["capture_enabled"])
+
+    def test_newer_stop_wins_during_remote_resume_check(self):
+        self.call("start", "--query", "PWM")
+        self.call("stop")
+        flag = self.home / owner_session.PAUSE
+        first = flag.read_bytes()
+        head = self.store.head
+
+        def overlap():
+            self.assertTrue(self.call("stop")["paused"])
+            return head()
+
+        with patch.object(self.store, "head", side_effect=overlap), \
+                self.assertRaisesRegex(Error, "changed during resume"):
+            self.call("resume")
+        self.assertNotEqual(first, flag.read_bytes())
+        status = self.call("status", read=True)
+        self.assertTrue(status["paused"])
+        self.assertFalse(status["capture_enabled"])
+        self.assertTrue(self.call("resume")["capture_enabled"])
+
+    def test_unbound_local_resume_does_not_contact_remote_or_enable_capture(self):
+        fresh = self.home / "fresh"
+        with patch.dict(os.environ, POS_HOME=str(fresh)):
+            with patch.object(owner_session, "Store", side_effect=AssertionError("unexpected network")):
+                self.call("stop")
+                with self.assertRaises(Error):
+                    self.call("init")
+                with self.assertRaises(Error):
+                    self.call("resume", "--local-only", read=True)
+                self.assertTrue(self.call("status")["paused"])
+                local = self.call("resume", "--local-only")
+                self.assertEqual(local, dict(schema="pos.owner-local/1", capture_enabled=False, paused=False,
+                                             binding=None, remote_checked=False))
+                self.assertEqual(self.call("status"), local)
+                with self.assertRaises(Error):
+                    self.call("resume", "--local-only")
+            self.assertFalse((fresh / "registry.db").exists())
+            self.assertFalse((fresh / owner_session.MARKER).exists())
+            with patch.object(owner_session, "Store", return_value=Memory()):
+                self.assertTrue(self.call("init")["changed"])
+                self.assertFalse(self.call("status")["capture_enabled"])
+
+    def test_legacy_empty_pause_and_no_offline_reactivation_of_bound_capture(self):
+        flag = self.home / owner_session.PAUSE
+        flag.touch(mode=0o600)
+        self.assertFalse(self.call("start", "--query", "PWM")["capture_enabled"])
+        self.assertTrue(self.call("resume")["capture_enabled"])
+        flag.touch(mode=0o600)
+        self.call("stop")
+        generation = flag.read_bytes()
+        self.assertTrue(generation)
+        with patch.object(owner_session, "Store", side_effect=AssertionError("unexpected network")), \
+                self.assertRaisesRegex(Error, "online resume"):
+            self.call("resume", "--local-only")
+        self.assertEqual(flag.read_bytes(), generation)
+        self.assertFalse(self.call("status")["capture_enabled"])
+
+    def test_failed_stop_replacement_preserves_previous_pause(self):
+        self.call("stop")
+        flag = self.home / owner_session.PAUSE
+        previous = flag.read_bytes()
+        with patch.object(os, "replace", side_effect=PermissionError), self.assertRaises(PermissionError):
+            self.call("stop")
+        self.assertEqual(flag.read_bytes(), previous)
+        self.assertFalse(list(self.home.glob(".owner-pause-*")))
+        flag.write_bytes(b"unexpected")
+        for args in (("stop",), ("resume",), ("resume", "--local-only")):
+            with self.subTest(args=args), self.assertRaisesRegex(Error, "unexpected pause marker"):
+                self.call(*args)
+            self.assertEqual(flag.read_bytes(), b"unexpected")
