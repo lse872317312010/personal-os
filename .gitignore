@@ -25,3 +25,7 @@ apps/personal_os_app/web/fonts/*.ttf
 
 # Local ecosystem registry, evidence and receipts
 /.pos/
+
+# Locally exported private asset navigation
+owner-catalog.json
+owner-catalog-*.json

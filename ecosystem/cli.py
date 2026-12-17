@@ -29,10 +29,15 @@ def vault_commands(parser):
     resume = sub.add_parser("resume", help="Recheck the local account binding and lift its pause")
     resume.add_argument("--local-only", action="store_true",
                         help="Only clear an unbound workspace's pause, without online access or activation")
-    for name in ("list", "audit", "recall", "start"):
+    for name in ("list", "audit", "recall", "start", "export"):
         cmd = sub.add_parser(name)
         if name != "start":
             cmd.add_argument("--commit", help="full Git commit for a historical read")
+        if name in ("list", "audit", "recall"):
+            cmd.add_argument("--limit", type=int, default=32, help="directory items per reply (1-128)")
+            cmd.add_argument("--offset", type=int, default=0, help="continue at this offset with --commit")
+        if name == "list":
+            cmd.add_argument("--evidence", help="list only cards citing this original SHA-256")
         if name in ("start", "recall"):
             by = cmd.add_mutually_exclusive_group(required=True)
             by.add_argument("--query", help="question searched locally in the pinned catalog")
@@ -41,6 +46,7 @@ def vault_commands(parser):
                              help="Also check up to four matching originals without picking a winner")
     view = sub.add_parser("view", help="Prepare typed navigation for a pinned owner-only Site, no deployment")
     view.add_argument("--expect", required=True, help="exact private main commit from the confirmed archive")
+    view.add_argument("--snapshot", action="store_true", help="Include binary navigation for the trusted host")
     save = sub.add_parser("save", help="Publish only the selected, rechecked projection")
     kind = save.add_mutually_exclusive_group(required=True)
     kind.add_argument("--pulse", metavar="REF")
