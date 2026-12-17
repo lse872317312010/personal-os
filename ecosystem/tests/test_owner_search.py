@@ -73,6 +73,17 @@ class Match(unittest.TestCase):
         self.assertEqual(match(ROWS, "研究问题卡"), [])
         self.assertEqual(match({"f": ROWS["f"]}, "不看费用上限，看回测"), [])
 
+    def test_card_titles_narrow_both_positive_and_negative_requests(self):
+        self.assertEqual(match(ROWS, "找第一组可能的误差这张卡片"), ["a"])
+        self.assertCountEqual(match(ROWS, "研究卡片，不看第一组可能的误差这张卡片"), ["b", "c", "d"])
+        self.assertCountEqual(match(ROWS, "找第一组可能的误差和成本归因这两张卡片"), ["a", "b"])
+        self.assertEqual(match(ROWS, "找回测中第一组可能的误差这张卡片"), [])
+        self.assertEqual(match(ROWS, "找成本归因这张反例卡"), [])
+        extra = {**ROWS, "x": record("finding", "新方法适用吗", "question", "p2")}
+        self.assertEqual(match(extra, "给我新方法适用吗这张卡片"), ["x"])
+        extra["y"] = record("finding", "新方法适用吗", "question", "p1")
+        self.assertCountEqual(match(extra, "找新方法适用吗这张卡片"), ["x", "y"])
+
     def test_unrelated_work_does_not_expand_to_all_notes(self):
         for q in ("之前拍摄的镜头有什么研究结论？", "研究一下周末安排", "会议结论", "清理空仓库",
                   "CI pipeline", "smart home", "获客成本", "音频波形降噪", "不查回测", "结"):

@@ -108,8 +108,15 @@ def _matches(rows, q):
     # Preserve ambiguity between originals. Their linked notes are read separately.
     originals = {h for h in hits if rows[h]["kind"] != "finding"}
     if cards:
-        kinds = {v for word, v in _NOTES.items() if word in q}
+        # Card titles already matched above narrow a card request, including
+        # when it is an exclusion. Words in a title need not be its type.
+        named = set(hits) - originals
+        hints = q
+        for h in sorted(named):
+            hints = hints.replace(_normalize(rows[h]["title"]), " ")
+        kinds = {v for word, v in _NOTES.items() if word in hints}
         return [key for key, row in rows.items() if row["kind"] == "finding"
+                and (not named or key in named)
                 and (not kinds or row["variant"] in kinds)
                 and (not (topics or profiles) or originals.intersection(row["evidence"]))]
     return [h for h in hits if h in originals or not originals.issuperset(rows[h]["evidence"])]
