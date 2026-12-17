@@ -6,7 +6,7 @@
 
 在本仓库根目录使用原生 Codex 或直接调用 CLI。Python 3.10+，依赖见 [操作手册](ecosystem/README.md)。
 
-**个人研究先查[唯一私有资产库](docs/OWNER_ASSETS.md)**。在已开通的工作区，问“上次回测落后，都是手续费造成的吗？”即可。Codex 先按问题找回证据，按授权归档新增结果。私库首页可在个人 Site 查看来源、候选和复用方法。纯只读可运行 `python3 -B -S pos --read-only vault recall --query 手续费`，无需原索引。
+**个人研究先查[唯一私有资产库](docs/OWNER_ASSETS.md)**。在已开通的工作区，问“上次回测落后，都是手续费造成的吗？”即可。Codex 先按问题找回证据，按授权归档新增结果。私库首页可在个人 Site 查看来源、候选和复用方法。纯只读可运行 `python3 -B -S pos --read-only vault recall --check-matches --query 手续费`，无需原索引。
 
 **新会话只剩代码，想继续研发**时，先看[本版目标和可复验的步骤](integrations/codex/README.md#只有公开代码时继续研发)。可以直接对 Codex 说“从 personal-os 主线接续 V2.0，核对现有证据，离线复验争领与失联。未提供原索引或任务盘时，不补提旧单，不查私库。” 在完整检出运行 `python3 -B -S pos --read-only intent` 即可找回优先级。只凭代码无法知道个人工作单是否已完成。
 

@@ -2,7 +2,7 @@
 
 ## 按主题接手个人研究
 
-已开通的个人研究用[唯一私库](../docs/OWNER_ASSETS.md)。`python3 -B -S pos vault start --query "去敏主题"` 核对已授权的个人目录并绑定当前 POS_HOME。只查历史用 `python3 -B -S pos --read-only vault recall --query "去敏主题"`。`./pos vault stop` 可在当前工作区持久暂停自动归档。原生项目保留各自的执行和专业验收。工作单、恢复目录和私人索引仍在原节点。
+已开通的个人研究用[唯一私库](../docs/OWNER_ASSETS.md)。`python3 -B -S pos vault start --check-matches --query "去敏主题"` 核对已授权的个人目录并绑定当前 POS_HOME。只查历史用 `python3 -B -S pos --read-only vault recall --check-matches --query "去敏主题"`。`./pos vault stop` 可在当前工作区持久暂停自动归档。原生项目保留各自的执行和专业验收。工作单、恢复目录和私人索引仍在原节点。
 
 ## 已有实验的只读复用
 

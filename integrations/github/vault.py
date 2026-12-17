@@ -12,14 +12,8 @@ SITE = r"https://[a-z0-9][a-z0-9-]{0,62}\.[a-z0-9][a-z0-9-]{0,62}\.chatgpt\.site
 LIMIT = 512
 CATALOG = "catalog.json"
 POLICY = "policy.json"
-TYPES = {
-    "pwm.pulse": ("PWM 单周期电流仿真", ("pwm", "占空比", "脉宽", "电流仿真", "单周期", "波形", "脉冲", "oeal")),
-    "quantos.costs": ("QuantOs 成本对账", ("quantos", "回测", "成本", "策略", "基准", "空仓", "均线", "滑点",
-                                         "手续费", "回撤", "交易费", "量化", "持仓", "交易", "sma")),
-    "pipeline.demo": ("接单审核示例", ("pipeline", "接单", "订单", "交付", "审核", "报价")),
-    "pipeline.pulse": ("仿真与台架验收差异", ("pipeline", "接单", "交付", "验收", "台架", "实物", "实测", "硬件")),
-    "finding": ("研究摘要", ("结论", "研究", "反例", "方法", "待研究", "发现")),
-}
+TYPES = {"pwm.pulse": "PWM 单周期电流仿真", "quantos.costs": "QuantOs 成本对账",
+         "pipeline.demo": "接单审核示例", "pipeline.pulse": "仿真与台架验收差异", "finding": "研究摘要"}
 # These codes are also used by the private, read-only directory viewer.
 VARIANTS = {"pwm.pulse": ("simulation",), "quantos.costs": ("standard", "insufficient-cash", "fee-limit"),
             "pipeline.demo": ("demo",), "pipeline.pulse": ("comparison",),
@@ -59,7 +53,7 @@ def _inspect(kind, raw, ref=None):
     require(type(payload) is dict and raw == serialize(payload), "noncanonical owner asset", 4)
     parents = []
     status = "candidate"
-    title = TYPES[kind][0]
+    title = TYPES[kind]
     if kind == "pwm.pulse":
         ref = ref or payload["data"]["receipt"]["artifacts"][1]
         value = handoff.read_record(raw, None, ref, None)
@@ -114,7 +108,7 @@ def _parse_index(doc, grant, files):
         require(type(k) is str and k in TYPES and r["variant"] in VARIANTS[k] and _hex(sha) and sha not in rows
                 and type(r["title"]) is str and 0 < len(r["title"]) <= 160
                 and r["state"] == ("verified" if k == "pwm.pulse" else "candidate"), "invalid entry", 4)
-        title = checked_title(r["title"]) if k == "finding" else TYPES[k][0]
+        title = checked_title(r["title"]) if k == "finding" else TYPES[k]
         if k == "quantos.costs":
             title += " · " + TITLES[r["variant"]]
         require(title == r["title"], "unexpected catalog title", 4)
@@ -166,7 +160,7 @@ def _readme(grant, doc):
     lines.extend(["[下载或核对目录文件](catalog.json) · [核对归档范围](policy.json)", "",
                   "| 类别 | 用途 | 验收范围 | 文件校验值前 12 位 |", "|---|---|---|---|"])
     for row in doc["entries"]:
-        name = TYPES[row["kind"]][0]
+        name = TYPES[row["kind"]]
         status = "仅仿真通过" if row["state"] == "verified" else "候选"
         desc = TITLES.get(row["variant"], name)
         lines.append(f"| [{name}]({row['path']}) | {desc} | {status} | " + chr(96) +
@@ -332,44 +326,40 @@ class Vault:
                                          catalog_sha256=status["catalog_sha256"], deployed=False)
         return status
 
-    def recall(self, *, query=None, sha=None):
+    def recall(self, *, query=None, sha=None, check_matches=False):
         """Search locally at the pinned revision. A query never goes to GitHub."""
         require((query is None) != (sha is None), "choose a question or a file digest")
+        require(not check_matches or query is not None, "--check-matches requires --query")
         result = dict(self.info(), reexecuted=False, origin_authenticated=False)
+        excluded = set()
         if sha is not None:
             require(_hex(sha) and sha in self.rows, "unknown asset digest", 3)
             hits = [sha]
         else:
-            require(type(query) is str and 1 <= len(query.strip()) <= 512, "invalid research question")
-            q = query.strip().casefold()
-            variants = {v for v, terms in (
-                ("standard", ("标准成本", "标准回放", "standard")),
-                ("fee-limit", ("费用上限", "费率上限", "fee-limit")),
-                ("insufficient-cash", ("资金不足", "本金不足", "insufficient-cash")),
-            ) if any(term in q for term in terms)}
-            hits = []
-            for key, row in self.rows.items():
-                k = row["kind"]
-                if k == "quantos.costs" and variants:
-                    if row["variant"] in variants:
-                        hits.append(key)
-                elif (q == key or q in row["title"].casefold() or k in q
-                      or any(word in q for word in TYPES[k][1]) or row["title"].casefold() in q):
-                    hits.append(key)
-            # A derived note is attached to its primary evidence below.
-            originals = {h for h in hits if self.rows[h]["kind"] != "finding"}
-            if originals:
-                hits = [h for h in hits if h in originals or not originals.issuperset(self.rows[h]["evidence"])]
+            from .owner_search import select
+            hits, excluded = select(self.rows, query)
         if not hits:
             return dict(result, state="no_match", matches=[])
         hits.sort()
         choices = [self.rows[h] for h in hits]
         if len(hits) > 1:
+            if check_matches:
+                result["checked"] = []
+                if len(hits) <= 4 and all(r["kind"] != "finding" for r in choices):
+                    result.update(checked=self._results(hits), **self._linked(hits, excluded))
             return dict(result, state="multiple", matches=choices, selected=None)
         key = hits[0]
         value = self.inspect(key)
-        notes = [r for r in self.rows.values() if key in r["evidence"]]
         return dict(result, state="rechecked", matches=choices, selected=key, result=value,
-                    supporting=[dict(sha256=h, result=self.inspect(h)) for h in self.rows[key]["evidence"]],
-                    findings=[dict(sha256=r["sha256"], result=self.inspect(r["sha256"])) for r in notes[:8]],
-                    more_findings=len(notes) > 8)
+                    supporting=self._results(self.rows[key]["evidence"]),
+                    **self._linked(hits, excluded))
+
+    def _linked(self, hits, excluded):
+        # Never widen an original lookup through a card that also cites other sources.
+        matched = set(hits)
+        linked = [r for h, r in self.rows.items() if h not in excluded and matched.intersection(r["evidence"])]
+        notes = [r for r in linked if matched.issuperset(r["evidence"])][:8]
+        return {"findings": self._results(r["sha256"] for r in notes), "more_findings": len(linked) > len(notes)}
+
+    def _results(self, keys):
+        return [{"sha256": h, "result": self.inspect(h)} for h in keys]

@@ -112,7 +112,7 @@ python3 -B -S -m unittest -v ecosystem.tests.portable_study
 
 ## 换到新网页工作区
 
-已有所有者的[统一私库](../../docs/OWNER_ASSETS.md)和研究授权时，让新会话只接收研究问题。仓库指引要求先运行 `python3 -B -S pos vault start --query "去敏主题"`，从当前账号的 `personal-os-assets` 核对证据，按既有策略在本工作区启用有限归档。只想核对时用 `python3 -B -S pos --read-only vault recall --query "去敏主题"`。这一步不依赖旧磁盘。用户指定只看公开代码时跳过。普通网页对话若没有加载本仓库的指引和 GitHub 连接，无法保证自动复用。
+已有所有者的[统一私库](../../docs/OWNER_ASSETS.md)和研究授权时，让新会话只接收研究问题。仓库指引要求先运行 `python3 -B -S pos vault start --check-matches --query "去敏主题"`，从当前账号的 `personal-os-assets` 核对证据，按既有策略在本工作区启用有限归档。只想核对时用 `python3 -B -S pos --read-only vault recall --check-matches --query "去敏主题"`。这一步不依赖旧磁盘。用户指定只看公开代码时跳过。普通网页对话若没有加载本仓库的指引和 GitHub 连接，无法保证自动复用。
 
 本批研究完成后，如有新增成果且已绑定私有 Site，按[目录刷新规则](OWNER_SITE.md)处理。读取既有成果不产生部署。
 
