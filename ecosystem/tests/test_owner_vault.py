@@ -80,7 +80,7 @@ class OwnerVault(Local):
             self.assertFalse(fresh.exists())
             self.assertEqual(self.call("recall", "--query", "音频", read=True)["state"], "no_match")
             self.assertTrue(self.call("start", "--query", "PWM")["capture_enabled"])
-            self.assertEqual([f.name for f in fresh.iterdir()], [owner_session.MARKER])
+            self.assertEqual({f.name for f in fresh.iterdir()}, {owner_session.MARKER, owner_session.LOCK})
 
     def test_only_ancestors_with_the_current_grant_are_readable(self):
         old = self.store.head()
@@ -230,6 +230,39 @@ class OwnerVault(Local):
         self.assertTrue(status["paused"])
         self.assertFalse(status["capture_enabled"])
         self.assertTrue(self.call("resume")["capture_enabled"])
+
+    def test_binding_checks_and_activation_share_the_pause_lock(self):
+        from contextlib import contextmanager
+
+        inside = False
+        original = owner_session._pause_lock
+        write = owner_session._write_binding
+
+        @contextmanager
+        def monitored(home):
+            nonlocal inside
+            with original(home):
+                inside = True
+                try:
+                    yield
+                finally:
+                    inside = False
+
+        activation_pauses = []
+
+        def check(home, grant):
+            self.assertTrue(inside)
+            activation_pauses.append(owner_session._paused(home))
+            return write(home, grant)
+
+        with patch.object(owner_session, "_pause_lock", monitored), \
+                patch.object(owner_session, "_write_binding", check):
+            self.assertTrue(self.call("start", "--query", "PWM")["capture_enabled"])
+            self.call("stop")
+            self.assertFalse(self.call("start", "--query", "PWM")["capture_enabled"])
+            self.assertTrue(self.call("resume")["capture_enabled"])
+        # Resume rechecks the binding before it removes the accepted pause.
+        self.assertEqual(activation_pauses, [False, True])
 
     def test_unbound_local_resume_does_not_contact_remote_or_enable_capture(self):
         fresh = self.home / "fresh"

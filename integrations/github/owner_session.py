@@ -142,10 +142,13 @@ def _write_binding(home, vault):
 
 def _bind(vault):
     home = directory()
-    if _paused(home):
-        return False
-    _write_binding(home, vault)
-    return not _paused(home)
+    # Serialize activation with stop and local-only release. Otherwise the
+    # latter could remove a pause while a stale start is creating the binding.
+    with _pause_lock(home):
+        if _paused(home):
+            return False
+        _write_binding(home, vault)
+        return True
 
 
 def _release(home, generation, marker, vault=None):
