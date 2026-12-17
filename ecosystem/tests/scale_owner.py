@@ -12,7 +12,7 @@ import tempfile
 import time
 from unittest.mock import patch
 
-from ecosystem import cli
+from ecosystem import cli, portable
 from ecosystem.core import digest, encode, require
 from ecosystem.tests.test_owner_vault import Memory, SITE, sample
 from ecosystem.tests.test_owner_view import current
@@ -78,8 +78,13 @@ def run(total):
         require(tail["match_total"] == cards and len(tail["matches"]) == 1 and not tail["more"]
                 and tail["state"] == "multiple" and not tail["checked"] and tail["selected"] is None
                 and not any(p.startswith(("records/", "experiments/")) for p in store.reads), "unsafe selection")
+        store.reads.clear()
+        original = query("recall", "--ref", portable.ASSET)
+        require(original["selected"] == sources[0] and original["result"]["receipt"] == portable.ORIGINAL
+                and original["result"]["asset"] == portable.ASSET and not original["reexecuted"]
+                and not any(p.startswith("records/pwm.pulse/") for p in store.reads), "wrong Site original")
         linked = query("list", "--evidence", sources[0], "--limit", "8")
-        require(linked["entry_total"] >= cards * 0.7 and len(linked["entries"]) == 8
+        require(linked["entry_total"] == original["finding_total"] >= cards * 0.7 and len(linked["entries"]) == 8
                 and linked["more"] and not missing.exists() and not store.writes, "incomplete search")
     reader = vault.Vault(store)
     result = owner_view.prepare(reader, commit, current())
@@ -96,7 +101,8 @@ def run(total):
     return dict(offline=True, rows=total, pages=len(manifest["pages"]),
                 page_bytes=sum(p["size"] for p in manifest["pages"]), cold_lookup_ms=round(1000*elapsed),
                 record_reads=reads, reply_bytes=len(encode(hit)), related=linked["entry_total"],
-                snapshot_bytes=result["snapshot_bytes"], append_files=len(files), history_checked=True)
+                snapshot_bytes=result["snapshot_bytes"], append_files=len(files), history_checked=True,
+                site_reference_checked=True)
 
 
 if __name__ == "__main__":

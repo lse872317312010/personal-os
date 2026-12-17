@@ -107,6 +107,33 @@ class OwnerVault(Local):
         with self.assertRaises(Error):
             vault.Vault(self.store, commit=old).stage("pwm.pulse", sample())
 
+    def test_wrong_experiment_cannot_bind_a_fresh_workspace_or_substitute_an_unrelated_file(self):
+        fresh = self.home / "new"
+        absent = "pwm.pulse@" + "0" * 64
+        with patch.dict(os.environ, POS_HOME=str(fresh)):
+            with self.assertRaisesRegex(Error, "study not found"):
+                self.call("start", "--ref", absent)
+            self.assertFalse(fresh.exists())
+            # Even a directory and README that agree on the wrong filename
+            # must not make different experiment contents pass inspection.
+            reader = vault.Vault(self.store)
+            other = PATH.replace(portable.ASSET.split("@")[1], "0" * 64)
+            reader.rows[next(iter(reader.rows))]["path"] = other
+            root = vault._directory(reader.rows, reader.grant)
+            files = self.store.history[-1].copy()
+            files[other] = files.pop(PATH)
+            files[vault.CATALOG] = vault.serialize(root)
+            files["README.md"] = vault._readme(reader.grant, root)
+            self.store.history.append(files)
+            with self.assertRaisesRegex(Error, "owner asset differs from catalog"):
+                self.call("start", "--ref", absent)
+            self.assertFalse(fresh.exists())
+            self.store.history.pop()
+            self.assertTrue(self.call("start", "--ref", portable.ASSET)["capture_enabled"])
+            self.call("stop")
+            self.assertFalse(self.call("start", "--ref", portable.ASSET)["capture_enabled"])
+            self.assertEqual(self.store.writes, 1)
+
     def test_notes_require_valid_primary_evidence_and_only_ids_in_the_site_link(self):
         v = vault.Vault(self.store)
         parent = v.stage("pipeline.pulse", engineering_asset.from_comparison(public_comparison()))

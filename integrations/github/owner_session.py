@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from ecosystem import handoff
 from ecosystem.core import DATABASE_ERRORS, Error, decode, digest, directory, require
 from .owner_store import Store, Unconfirmed
-from .vault import Vault, pulse, serialize
+from .vault import Vault, pulse, serialize, validate_lookup
 
 MARKER = "owner-vault.json"
 PAUSE = "owner-vault.paused"
@@ -197,11 +197,8 @@ def execute(args):
     require(0 <= offset and 1 <= limit <= 128, "invalid catalog page range")
     require(not offset or getattr(args, "commit", None), "continuation requires the original --commit")
     if action in ("recall", "start"):
-        from .owner_search import validate
         check_matches = getattr(args, "check_matches", False)
-        require(not check_matches or args.query is not None, "--check-matches requires --query")
-        if args.query is not None:
-            validate(args.query)
+        validate_lookup(args.query, args.id, args.ref, check_matches)
     home = directory(True, catalog_only=True)
     if action == "status":
         return _local_status(home)
@@ -260,7 +257,7 @@ def execute(args):
         _guard_writes(store, home, current)
         return dict(vault.publish(), selected=sha)
     if action in ("recall", "start"):
-        result = vault.recall(query=args.query, sha=args.id, check_matches=check_matches,
+        result = vault.recall(query=args.query, sha=args.id, ref=args.ref, check_matches=check_matches,
                               offset=offset, limit=limit, last=last)
         if action == "start":
             result["capture_enabled"] = _bind(vault)

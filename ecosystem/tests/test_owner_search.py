@@ -28,9 +28,18 @@ ROWS = {
 
 
 class Match(unittest.TestCase):
+    def test_a_bare_digest_cannot_fall_back_to_a_similar_title(self):
+        sha = "a" * 64
+        only = {"p1": ROWS["p1"], "a": record("finding", sha, "method", "p1")}
+        self.assertEqual(select(only, sha), ([], set()))
+        self.assertEqual(select({**only, sha: ROWS["p2"]}, sha.upper()), ([sha], set()))
+        with self.assertRaisesRegex(Error, "--ref or --id"):
+            select(only, "核对 PWM，文件 SHA-256 为 " + sha)
+
     def test_full_question_ignores_generic_research_words_without_losing_versions(self):
         for q in ("以前研究的电流末值怎么样了？", "怎么核对首周期和稳态均值？", "脉宽 反例",
-                  "ＰＷＭ研究方法", "is the duty cycle constant?", "OEAL 结论", "波形"):
+                  "ＰＷＭ研究方法", "is the duty cycle constant?", "OEAL 结论", "波形",
+                  "之前 PWM 的实验版本是什么？", "电流实验版本是哪个？"):
             with self.subTest(q=q):
                 self.assertCountEqual(match(ROWS, q), ["p1", "p2"])
         self.assertCountEqual(match(ROWS, "只核对回测研究的手续费和滑点"), ["s", "f"])

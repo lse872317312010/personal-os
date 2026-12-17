@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ecosystem import cli
+from ecosystem import cli, portable
 from ecosystem.core import Error, digest, encode
 from ecosystem.tests.test_owner_pages import note
 from ecosystem.tests.test_owner_vault import Memory, PATH, sample
@@ -129,6 +129,54 @@ class OwnerWindow(unittest.TestCase):
         for key in (self.linked[0], "0" * 64):
             with self.subTest(key=key), self.assertRaisesRegex(Error, "unknown primary evidence"):
                 self.call("list", "--evidence", key)
+
+    def test_site_reference_selects_the_original_across_versions_and_other_receipts(self):
+        self.store.history.append(self.history[-1])
+        for commit in (self.legacy, self.commit, self.store.head()):
+            with self.subTest(commit=commit), patch.object(self.store, "read", wraps=self.store.read) as read:
+                found = self.call("recall", "--ref", portable.ASSET, "--commit", commit)
+                self.assertEqual(found["selected"], self.primary)
+                self.assertEqual(found["state"], "rechecked")
+                self.assertEqual(found["commit"], commit)
+                self.assertEqual(found["result"]["asset"], portable.ASSET)
+                self.assertEqual(found["result"]["receipt"], portable.ORIGINAL)
+                self.assertEqual(found["result"]["file"], PATH)
+                self.assertFalse(found["reexecuted"])
+                self.assertFalse(any(c.args[1].startswith("records/pwm.pulse/") for c in read.call_args_list))
+                self.assertEqual(found, self.call("recall", "--id", self.primary, "--commit", commit))
+        self.assertEqual(self.call("recall", "--query", "PWM")["match_total"], 4)
+        other = self.call("recall", "--id", self.uncited)
+        self.assertEqual(other["result"]["asset"], portable.ASSET)
+        self.assertNotEqual(other["result"]["receipt"], portable.ORIGINAL)
+
+    def test_absent_reference_never_selects_a_similar_experiment_or_filename(self):
+        for commit in (self.legacy, self.commit):
+            with self.subTest(commit=commit), patch.object(self.store, "read", wraps=self.store.read) as read:
+                for value in ("0" * 64, self.primary, self.uncited):
+                    with self.assertRaisesRegex(Error, "study not found"):
+                        self.call("recall", "--ref", "pwm.pulse@" + value, "--commit", commit)
+                with self.assertRaisesRegex(Error, "unknown asset digest"):
+                    self.call("recall", "--id", portable.ASSET.split("@")[1], "--commit", commit)
+                self.assert_directory_only(read)
+
+    def test_invalid_or_mixed_site_locators_stop_before_access(self):
+        ref, sha = portable.ASSET, self.primary
+        with patch.object(owner_session, "Store", side_effect=AssertionError):
+            for args in (("--ref", ref, "--id", sha), ("--ref", ref, "--query", "PWM"),
+                         ("--ref", ref, "--check-matches"), ("--ref", ref, "--ref", ref),
+                         ("--ref", ref, "--commit", self.commit, "--commit", self.legacy),
+                         ("--id", sha, "--id", self.uncited), ("--query", "PWM", "--query", "回测"),
+                         ("--ref", ref[:-1]), ("--ref", ref + "0"), ("--ref", ref.replace(".", "/")),
+                         ("--ref", sha), ("--id", ref), ("--id", sha[:12]),
+                         ("--query", "找出 PWM，实验版本为 " + ref), ("--query", "PWM.PULSE＠123"),
+                         ("--query", "核对 PWM，实验版本为 pwm.pulse"), ("--query", "核对电流，文件 SHA-256"),
+                         ("--query", "核对电流，实验版本为 000000000000"),
+                         ("--query", "核对电流。文件 SHA-256 为 " + sha[:12]),
+                         ("--query", "请核对电流 " + sha)):
+                with self.subTest(args=args), self.assertRaises(Error):
+                    self.call("recall", *args)
+            with self.assertRaisesRegex(Error, "choose one"):
+                self.call("list", "--evidence", sha, "--evidence", self.uncited)
 
     def test_audit_counts_only_the_requested_rows_and_checks_their_dependencies(self):
         first = self.call("audit", "--limit", "1")

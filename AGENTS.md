@@ -2,7 +2,9 @@
 
 先读[项目宪法](CONSTITUTION.md)和[当前路线图](docs/ROADMAP.md)。本仓库是生态总控工作区。按需加载领域指引及[研究 Skill](.agents/skills/pos-research/SKILL.md)。通常先用 `./pos --read-only discover --query 主题` 查目标、项目、能力与本地历史。检查 index 与 more。无索引时不能断言没有历史。专业验收由原项目负责。仅按需提交持久工作单。不要把私有清单、正文、授权、客户资料、令牌或原始会话日志提交到仓库。
 
-**在所有者的个人 POS 研究工作区，新会话先复用。** 收到研究问题，已有所有者的私库复用授权时，从仓库根运行 `python3 -B -S pos vault start --check-matches --query "去敏主题"`。只给主题即可，不要让用户找旧会话、回执或文件。命令核对当前账号的唯一私库 `personal-os-assets` 与既有策略，查回原件，在本工作区绑定获准的自动归档。只读任务改用 `python3 -B -S pos --read-only vault recall --check-matches --query "去敏主题"`。按[私有资产手册](docs/OWNER_ASSETS.md)处理多项、来源、证据和待验项。优先使用匹配的原始证据，摘要为候选。失败时说明缺口。禁止静默初始化、恢复暂停、切换账号或重跑。仅出现专业词不触发私库访问。翻译、选购、客户任务、公共源码工作、一般项目查询或无授权时跳过。
+**收到本人 Site 复制的带版本问题，先按标识只读查回。** 已有相应私库复用授权时，取出完整标识。写有“实验版本为 pwm.pulse@…”时运行 `python3 -B -S pos --read-only vault recall --ref "$REF"`，保留前缀。写有“文件 SHA-256 为…”时改用 `--id "$SHA256"`。按[手册](docs/OWNER_ASSETS.md#从-site-复制的问题)核对原件和回执。不要把整段话交给主题搜索。标识缺失、无法核对或条件冲突时说明缺口，不换用同主题资料，不启动归档。
+
+**在所有者的个人 POS 研究工作区，新会话先复用。** 研究问题未指定标识且已有所有者的私库复用授权时，从仓库根运行 `python3 -B -S pos vault start --check-matches --query "去敏主题"`。只给主题即可，不要让用户找旧会话、回执或文件。命令核对当前账号的唯一私库 `personal-os-assets` 与既有策略，查回原件，在本工作区绑定获准的自动归档。只读任务改用 `python3 -B -S pos --read-only vault recall --check-matches --query "去敏主题"`。按[私有资产手册](docs/OWNER_ASSETS.md)处理多项、来源、证据和待验项。优先使用匹配的原始证据，摘要为候选。失败时说明缺口。禁止静默初始化、恢复暂停、切换账号或重跑。仅出现专业词不触发私库访问。翻译、选购、客户任务、公共源码工作、一般项目查询或无授权时跳过。
 
 按全目录的 `match_total` 判断歧义。`more=true` 时用只读 `vault recall`、相同问题和最初的 `--commit` 续查，保持每页条数不变。顺序翻页把 `next_offset` 传给 `--offset`。只看末页直接用 `--last`，无须遍历中间页。即使末页只剩一项，多项仍保留分歧。核对同一提交的 `checked` 与匹配项是否一一对应，按需用完整摘要分别查回。`more_findings` 表示还有关联卡片，可用同一提交的 `vault list --evidence` 核对。不要把排除项带入检索或按最新项猜答案。
 
