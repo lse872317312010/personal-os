@@ -112,6 +112,10 @@ python3 -B -S -m unittest -v ecosystem.tests.portable_study
 
 ## 换到新网页工作区
 
+已有所有者的[统一私库](../../docs/OWNER_ASSETS.md)和研究授权时，让新会话只接收研究问题。仓库指引要求先运行 `python3 -B -S pos vault start --query "去敏主题"`，从当前账号的 `personal-os-assets` 核对证据，按既有策略在本工作区启用有限归档。只想核对时用 `python3 -B -S pos --read-only vault recall --query "去敏主题"`。这一步不依赖旧磁盘。用户指定只看公开代码时跳过。普通网页对话若没有加载本仓库的指引和 GitHub 连接，无法保证自动复用。
+
+### 只有早期 PWM 单项授权
+
 使用已连接个人 GitHub 的干净主线检出。实验必须已获授权保存在同一账号的私有资产库。新对话只给研究问题，例如“继续 personal-os 主线，读取我私有资产库中的 PWM 实验。复核来源、两组结果和未知项，不重新采集或仿真。”题面不提供任何答案。由当前 Codex 执行以下命令，无需再次启动模型。
 
 ```sh

@@ -2,7 +2,11 @@
 
 先读[项目宪法](CONSTITUTION.md)和[当前路线图](docs/ROADMAP.md)。本仓库是生态总控工作区。按需加载领域指引及[研究 Skill](.agents/skills/pos-research/SKILL.md)。通常先用 `./pos --read-only discover --query 主题` 查目标、项目、能力与本地历史。检查 index 与 more。无索引时不能断言没有历史。专业验收由原项目负责。仅按需提交持久工作单。不要把私有清单、正文、授权、客户资料、令牌或原始会话日志提交到仓库。
 
-在新的 Codex 网页工作区，若用户明确要求读取自己的私有 PWM 实验，直接运行 `python3 -B integrations/github/reuse.py --query PWM`。只需 Python 3.10+ 和已有 GitHub 只读访问。无需安装依赖、创建空索引或嵌套启动 Codex。遇到多版本，先用 `--list`，按用户指定的条件选择固定引用；无法区分时保留分歧。按[复核规则](integrations/codex/README.md)报告来源、假设、两组结果及未知项。一般项目查询不触发私有访问。
+**在所有者的个人 POS 研究工作区，新会话先复用。** 收到研究问题，已有所有者的私库复用授权时，从仓库根运行 `python3 -B -S pos vault start --query "去敏主题"`。只给主题即可，不要让用户找旧会话、回执或文件。命令核对当前账号的唯一私库 `personal-os-assets` 与既有策略，查回原件，在本工作区绑定获准的自动归档。只读任务改用 `python3 -B -S pos --read-only vault recall --query "去敏主题"`。按[私有资产手册](docs/OWNER_ASSETS.md)处理多项、来源、证据和待验项。优先使用匹配的原始证据，摘要为候选。失败时说明缺口。禁止静默初始化、恢复暂停、切换账号或重跑。无私库授权、公共源码工作、客户任务和一般项目查询不触发此流程。
+
+支持的研究操作成功后检查 `archive`。值得复用的新结论、方法、反例和待研究问题，若在既有授权内，按手册自动整理为最小卡片、核对证据后归档，已生成的卡片不重复写。返回核实过的状态和私有目录入口。只读、隐私不明或暂停时不写，未知结果只查回。
+
+仅有此前单项授权、尚未开通统一目录的私有 PWM 实验时，直接运行 `python3 -B integrations/github/reuse.py --query PWM`。只需 Python 3.10+ 和已有 GitHub 只读访问。无需安装依赖、创建空索引或嵌套启动 Codex。遇到多版本，先用 `--list`，按用户指定的条件选择固定引用；无法区分时保留分歧。按[复核规则](integrations/codex/README.md)报告来源、假设、两组结果及未知项。一般项目查询不触发私有访问。
 
 接手已有工作单，先确认原权威 `POS_HOME`。若只有 submit 的完整成功回复，运行 `./pos --read-only outcome --from-submit < "$TICKET"`。仅有工作单号时用 `./pos --read-only outcome --job "$JOB"`，仅报告当前索引的证据。不要猜提交键或重新提交。凭证只证明已提交，不授予执行权。见[独立接手](integrations/codex/README.md#独立接手工作单)。
 

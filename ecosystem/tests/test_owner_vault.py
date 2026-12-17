@@ -1,0 +1,212 @@
+"""Chained, content-addressed owner records without any live GitHub calls."""
+import base64
+import os
+import sys
+from unittest.mock import patch
+
+from ecosystem import cli, handoff, portable
+from ecosystem.core import Error, decode, require
+from ecosystem.study import pulse_receipt
+from ecosystem.tests.test_engineering_asset import public_comparison, register_demo
+from ecosystem.tests.test_registry import Local
+from integrations.github import engineering_asset, finding, owner_session, vault
+from integrations.github.owner_store import Unconfirmed
+
+SITE = "https://lab.owner.chatgpt.site"
+PATH = f"{handoff.FOLDER}/{portable.ASSET.split('@')[1]}.json"
+
+
+def sample(receipt=portable.ORIGINAL):
+    doc = dict(portable._sample(), schema=handoff.FORMAT, audience="owner-private",
+               receipt=pulse_receipt(receipt, engineering_asset.FRAMES, portable.ASSET))
+    return dict(schema="pos.cli/1", ok=True, data=doc)
+
+
+class Memory:
+    login = "owner"
+    owner_id = 1
+    repo_id = 10
+
+    def __init__(self):
+        self.history = [{PATH: vault.serialize(sample())}]
+        self.writes = 0
+
+    def head(self):
+        return f"{len(self.history):040x}"
+
+    def require_history(self, commit, main):
+        require(0 < int(commit, 16) <= int(main, 16), "not on main", 4)
+
+    def files(self, commit):
+        return {p: dict(sha=vault._blob(raw), size=len(raw)) for p, raw in
+                self.history[int(commit, 16)-1].items()}
+
+    def read(self, commit, path):
+        return self.history[int(commit, 16)-1][path]
+
+    def publish(self, base, writes):
+        assert base == self.head()
+        self.writes += 1
+        self.history.append(self.history[-1] | writes)
+        return self.head()
+
+
+class OwnerVault(Local):
+    def setUp(self):
+        super().setUp()
+        self.store = Memory()
+        for obj in (patch.object(owner_session, "Store", return_value=self.store),
+                    patch.dict(os.environ, POS_HOME=str(self.home))):
+            obj.start()
+            self.addCleanup(obj.stop)
+        self.call("init", "--site", SITE)
+
+    def call(self, *args, read=False):
+        with patch.object(sys, "argv", ["pos"] + (["--read-only"] if read else []) + ["vault", *args]):
+            return cli.execute()
+
+    def test_bootstrap_is_immutable_and_reads_need_no_original_workspace(self):
+        self.assertEqual(self.store.read(self.store.head(), PATH), self.store.history[0][PATH])
+        self.assertFalse(self.call("init", "--site", SITE)["changed"])
+        self.assertEqual(self.store.writes, 1)
+        fresh = self.home / "new"
+        with patch.dict(os.environ, POS_HOME=str(fresh)):
+            info = self.call("recall", "--query", "上周的 PWM 占空比", read=True)
+            self.assertEqual(info["result"]["receipt"], portable.ORIGINAL)
+            self.assertEqual(info["state"], "rechecked")
+            self.assertEqual(info["result"]["commit"], info["commit"])
+            self.assertEqual(info["result"]["file"], PATH)
+            self.assertFalse(info["reexecuted"])
+            self.assertFalse(fresh.exists())
+            self.assertEqual(self.call("recall", "--query", "音频", read=True)["state"], "no_match")
+            self.assertTrue(self.call("start", "--query", "PWM")["capture_enabled"])
+            self.assertEqual([f.name for f in fresh.iterdir()], [owner_session.MARKER])
+
+    def test_only_ancestors_with_the_current_grant_are_readable(self):
+        old = self.store.head()
+        with self.assertRaisesRegex(Error, "not on main"):
+            self.call("list", "--commit", "a"*40, read=True)
+        self.store.history.append(self.store.history[-1] | {"policy.json": b"{}"})
+        with self.assertRaisesRegex(Error, "current policy"):
+            self.call("list", "--commit", old, read=True)
+
+    def test_multiple_run_receipts_require_selection_without_replacing_first(self):
+        old = self.store.head()
+        v = vault.Vault(self.store)
+        receipt = "sim-" + "1"*64
+        key = v.stage("pwm.pulse", sample(receipt))
+        saved = v.publish()
+        self.assertEqual(saved["added"], [key])
+        wire = saved["site"].split("#assets/")[-1]
+        nav = decode(base64.urlsafe_b64decode(wire + "="*(-len(wire) % 4)))
+        self.assertIn([10, key, []], nav[2])
+        self.assertEqual(self.store.history[-1][PATH], self.store.history[0][PATH])
+        self.assertEqual(self.call("recall", "--query", "PWM")["state"], "multiple")
+        self.assertEqual(self.call("recall", "--id", key)["result"]["receipt"], receipt)
+        self.assertEqual(self.call("recall", "--query", "PWM", "--commit", old)["state"], "rechecked")
+        with self.assertRaises(Error):
+            vault.Vault(self.store, commit=old).stage("pwm.pulse", sample())
+
+    def test_notes_require_valid_primary_evidence_and_only_ids_in_the_site_link(self):
+        v = vault.Vault(self.store)
+        parent = v.stage("pipeline.pulse", engineering_asset.from_comparison(public_comparison()))
+        after = v.publish()
+        self.assertEqual(len(after["added"]), 2)
+        report = self.call("recall", "--query", "台架实测", read=True)
+        self.assertEqual(report["selected"], parent)
+        self.assertIsNone(report["result"]["bench_review"])
+        self.assertEqual(report["findings"][0]["result"]["verification"], "candidate")
+        note = report["findings"][0]["sha256"]
+        self.assertEqual(self.call("recall", "--id", note)["supporting"][0]["sha256"], parent)
+        wire = after["site"].split("#assets/")[-1]
+        decoded = base64.urlsafe_b64decode(wire + "="*(-len(wire) % 4))
+        self.assertEqual(decode(decoded)[1], after["catalog_sha256"])
+        self.assertNotIn(b"receipt", decoded)
+        self.assertNotIn("台架".encode(), decoded)
+        for missing in ("1"*64, note):
+            data = dict(kind="question", title="补充测量", statement="后续验证", limits="未验收",
+                        next="核对", conditions="固定样例", evidence=[missing])
+            with self.assertRaises(Error):
+                v.stage("finding", finding.capture(data))
+        self.assertEqual(self.call("audit", read=True)["rechecked"], 3)
+
+    def test_auto_hook_follows_exact_registration_and_lost_reply_is_recoverable(self):
+        register_demo(self.reg, "a")
+        b = register_demo(self.reg, "b")
+        self.assertEqual(owner_session.after(self.home, "pipeline.demo", b), b)
+        self.call("start", "--query", "接单")
+        with patch.object(self.store, "publish", side_effect=Unconfirmed("a"*40)):
+            result = owner_session.after(self.home, "pipeline.demo", b)
+        self.assertEqual(result["receipt"], b["receipt"])
+        attempt = result["archive"]
+        self.assertEqual(attempt["state"], "unconfirmed")
+        self.assertIn(attempt["selected"], attempt["check"])
+        self.assertEqual(attempt["target"], "a"*40)
+        self.assertEqual(self.store.writes, 1)
+        self.assertEqual(self.call("recall", "--query", "接单")["state"], "no_match")
+        plan = self.call("save", "--demo", "--receipt", b["receipt"], "--dry-run")
+        self.assertEqual(plan["selected"], attempt["selected"])
+        confirmed = owner_session.after(self.home, "pipeline.demo", b)["archive"]
+        self.assertEqual(confirmed["state"], "confirmed")
+        self.assertEqual(confirmed["selected"], attempt["selected"])
+        self.assertEqual(self.call("recall", "--id", confirmed["selected"])["result"]["original_receipt"],
+                         b["receipt"])
+        self.assertFalse(owner_session.after(self.home, "pipeline.demo", b)["archive"]["changed"])
+        self.assertEqual(self.store.writes, 2)
+
+    def test_local_pause_holds_across_starts_and_account_switches_do_not_export(self):
+        result = register_demo(self.reg, "demo")
+        self.call("start", "--query", "PWM")
+        self.assertTrue(self.call("stop")["paused"])
+        self.assertFalse(self.call("start", "--query", "PWM")["capture_enabled"])
+        with patch.object(owner_session, "Store", side_effect=AssertionError):
+            self.assertEqual(owner_session.after(self.home, "pipeline.demo", result), result)
+        self.call("resume")
+        self.store.owner_id = 12
+        with patch.object(self.store, "head", side_effect=AssertionError("read other repository")):
+            report = owner_session.after(self.home, "pipeline.demo", result)
+            for action in ("start", "recall"):
+                with self.assertRaisesRegex(Error, "different GitHub owner"):
+                    self.call(action, "--query", "接单")
+        self.assertEqual(report["archive"]["state"], "not_sent")
+        self.assertEqual(self.store.writes, 1)
+
+    def test_fails_closed_on_tampering_or_untracked_assets(self):
+        for path, raw in ((PATH, b"{}"), (vault.POLICY, b"{}"), ("README.md", b"owner edit"),
+                          ("records/pulse/x.json", b"{}"), (vault.CATALOG, b"{}")):
+            self.store.history.append(self.store.history[1] | {path: raw})
+            with self.subTest(path=path), self.assertRaises(Error):
+                self.call("audit")
+        self.assertEqual(self.store.writes, 1)
+
+    def test_dry_run_and_explicit_read_only_have_no_side_effects(self):
+        register_demo(self.reg, "a")
+        plan = self.call("save", "--demo", "--dry-run", read=True)
+        self.assertFalse(plan["published"])
+        self.assertEqual(plan["files"][:2], ["README.md", "catalog.json"])
+        with patch.object(owner_session, "Store", side_effect=AssertionError):
+            for cmd in (["stop"], ["resume"], ["save", "--demo"], ["init"], ["start", "--query", "x"]):
+                with self.subTest(cmd=cmd), self.assertRaises(Error):
+                    self.call(*cmd, read=True)
+        self.assertFalse(self.call("status", read=True)["capture_enabled"])
+        self.assertEqual(self.store.writes, 1)
+
+    def test_reject_untrusted_title_in_the_directory_itself(self):
+        self.store.history[-1]["catalog.json"] = self.store.history[-1]["catalog.json"].replace(
+            "PWM 单周期电流仿真".encode(), b"unexpected text")
+        with self.assertRaisesRegex(Error, "unexpected catalog title"):
+            self.call("list")
+
+    def test_invalid_input_is_local_only(self):
+        self.call("start", "--query", "PWM")
+        with patch.object(owner_session, "Store", side_effect=AssertionError):
+            reply = owner_session.after(self.home, "pipeline.demo", dict(receipt="invalid"))
+        self.assertEqual(reply["archive"]["state"], "not_sent")
+        self.assertEqual(reply["archive"]["phase"], "local")
+        self.assertIsNone(reply["archive"]["check"])
+
+    def test_pause_before_first_start(self):
+        with patch.dict(os.environ, POS_HOME=str(self.home / "fresh")):
+            self.assertTrue(self.call("stop")["paused"])
+            self.assertFalse(self.call("start", "--query", "PWM")["capture_enabled"])
+            self.assertTrue(self.call("resume")["capture_enabled"])

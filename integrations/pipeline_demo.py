@@ -44,5 +44,9 @@ if __name__ == "__main__":
     p.add_argument("review", type=Path)
     p.add_argument("--key", required=True)
     a = p.parse_args()
-    print(json.dumps(register(Registry(directory()), decode(a.plan.read_bytes()),
-                              decode(a.review.read_bytes()), a.key)))
+    from contextlib import closing
+    from integrations.github.owner_session import after
+    reg = Registry(directory())
+    with closing(reg.db):
+        saved = register(reg, decode(a.plan.read_bytes()), decode(a.review.read_bytes()), a.key)
+    print(json.dumps(after(reg.home, "pipeline.demo", saved)))

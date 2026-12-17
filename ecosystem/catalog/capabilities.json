@@ -238,5 +238,17 @@
     "permissions": "application-only",
     "resources": "本地磁盘",
     "acceptance": "仅应用内预览和恢复到空白网关，禁止自动导入 POS"
+  },
+  {
+    "schema": "pos.capability/1",
+    "id": "research.vault",
+    "project": "personal-os",
+    "invoke": "python3 -B -S pos --read-only vault recall --query TOPIC",
+    "inputs": "问题、主题或目录中完整的 SHA-256。仅在所有者授权的 POS 研究中查私库",
+    "outputs": "pos.owner-vault/1，固定提交、匹配项、复核结果和依赖。跨会话检索不接管旧任务",
+    "environment": "Python 3.10+、gh 和当前用户本人已有的私有 personal-os-assets",
+    "permissions": "owner-private-read。start 只绑定当前工作区。已授权并绑定后的限定研究自动归档，stop 可暂停",
+    "resources": "仅连接 GitHub 私库，目录在进程内匹配，不发送问题，不调用模型或重跑专业工具",
+    "acceptance": "核对归属与私有性、不可变原件、证据及分歧。区分只读复用、候选、仿真与实测。无结果不补发。"
   }
 ]
