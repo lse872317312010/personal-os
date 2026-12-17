@@ -20,6 +20,14 @@ class Parser(argparse.ArgumentParser):
         raise Error(message)
 
 
+class _OwnerSelector(argparse.Action):
+    """A repeated selector must not silently discard the first identifier."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        require(getattr(namespace, self.dest, None) is None, "choose one owner lookup")
+        setattr(namespace, self.dest, values)
+
+
 def vault_commands(parser):
     sub = parser.add_subparsers(dest="action", required=True)
     init = sub.add_parser("init", help="Owner: enroll an existing private personal-os-assets repository")
@@ -32,7 +40,7 @@ def vault_commands(parser):
     for name in ("list", "audit", "recall", "start", "export"):
         cmd = sub.add_parser(name)
         if name != "start":
-            cmd.add_argument("--commit", help="full Git commit for a historical read")
+            cmd.add_argument("--commit", action=_OwnerSelector, help="full Git commit for a historical read")
         if name in ("list", "audit", "recall"):
             cmd.add_argument("--limit", type=int, default=32, help="directory items per reply (1-128)")
             seek = cmd.add_mutually_exclusive_group()
@@ -40,11 +48,13 @@ def vault_commands(parser):
                               help="continue at this offset with --commit")
             seek.add_argument("--last", action="store_true", help="return the final page of this snapshot")
         if name == "list":
-            cmd.add_argument("--evidence", help="list only cards citing this original SHA-256")
+            cmd.add_argument("--evidence", action=_OwnerSelector, help="list only cards citing this original SHA-256")
         if name in ("start", "recall"):
             by = cmd.add_mutually_exclusive_group(required=True)
-            by.add_argument("--query", help="question searched locally in the pinned catalog")
-            by.add_argument("--id", help="exact SHA-256 from the owner catalog")
+            by.add_argument("--query", action=_OwnerSelector, help="topic searched locally in the pinned catalog")
+            by.add_argument("--id", action=_OwnerSelector, help="exact file SHA-256 from the owner catalog")
+            by.add_argument("--ref", action=_OwnerSelector,
+                            help="exact pwm.pulse@version original from the Site, excluding separate receipts")
             cmd.add_argument("--check-matches", action="store_true",
                              help="Also check up to four matching originals without picking a winner")
     view = sub.add_parser("view", help="Prepare typed navigation for a pinned owner-only Site, no deployment")

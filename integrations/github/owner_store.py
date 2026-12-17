@@ -93,8 +93,10 @@ def _checked_tree(sha, rows, recursive):
     return ordered
 
 
-def _api(endpoint, method="GET", body=None):
+def _request(endpoint, method, body=None, *, raw=False):
     command = ["gh", "api", "--hostname", "github.com", "--method", method, endpoint]
+    if raw:
+        command.extend(["-H", "Accept: application/vnd.github.raw+json"])
     if body is not None:
         command.extend(["--input", "-"])
     try:
@@ -103,8 +105,13 @@ def _api(endpoint, method="GET", body=None):
     except (OSError, subprocess.SubprocessError):
         raise Error("GitHub CLI unavailable or timed out", 5) from None
     require(result.returncode == 0, "check GitHub connection and access", 5)
+    return result.stdout
+
+
+def _api(endpoint, method="GET", body=None):
+    data = _request(endpoint, method, body)
     try:
-        return _object(decode(result.stdout))
+        return _object(decode(data))
     except (Error, ValueError, OverflowError, RecursionError):
         raise Error("invalid GitHub response", 4) from None
 
@@ -125,15 +132,19 @@ def _blob_spec(entries, path):
     return sha, size
 
 
-def _read_blob(route, sha, size):
-    blob = _api(f"{route}/git/blobs/{sha}")
+def _decode_blob(blob, sha, size):
     require(blob.get("sha") == sha and type(blob.get("size")) is int and blob["size"] == size
             and blob.get("encoding") == "base64" and type(blob.get("content")) is str,
             "invalid Git blob metadata", 4)
     try:
-        raw = base64.b64decode("".join(blob["content"].splitlines()), validate=True)
+        return base64.b64decode("".join(blob["content"].splitlines()), validate=True)
     except ValueError:
         raise Error("invalid Git blob encoding", 4) from None
+
+
+def _read_blob(route, sha, size, *, page=False):
+    endpoint = f"{route}/git/blobs/{sha}"
+    raw = _request(endpoint, "GET", raw=True) if page else _decode_blob(_api(endpoint), sha, size)
     require(len(raw) == size and _git_id(b"blob", raw) == sha, "Git blob mismatch", 4)
     return raw
 
@@ -270,7 +281,8 @@ class Store:
 
     def read(self, commit, path):
         require(_managed(path), "unexpected owner asset path", 4)
-        return _read_blob(self._route, *_blob_spec(self._snapshot(commit)[1], path))
+        sha, size = _blob_spec(self._snapshot(commit)[1], path)
+        return _read_blob(self._route, sha, size, page=PAGE.fullmatch(path) is not None)
 
     def read_pages(self, commit, paths):
         """Resolve one bounded batch on the caller thread. Workers only GET pinned blobs."""
@@ -284,12 +296,12 @@ class Store:
             require(sizes.setdefault(sha, size) == size, "conflicting Git blob sizes", 4)
             order.append(sha)
         if len(sizes) == 1:
-            return [_read_blob(route, order[0], sizes[order[0]])] * len(order)
+            return [_read_blob(route, order[0], sizes[order[0]], page=True)] * len(order)
 
         try:
             pool = ThreadPoolExecutor(max_workers=len(sizes))
             try:
-                jobs = {pool.submit(_read_blob, route, sha, size): sha for sha, size in sizes.items()}
+                jobs = {pool.submit(_read_blob, route, sha, size, page=True): sha for sha, size in sizes.items()}
                 results = {jobs[job]: job.result() for job in as_completed(jobs)}
             finally:
                 pool.shutdown(wait=True, cancel_futures=True)

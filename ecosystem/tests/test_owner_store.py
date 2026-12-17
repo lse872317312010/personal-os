@@ -33,6 +33,7 @@ class OwnerStore(unittest.TestCase):
                          disabled=False, permissions=dict(push=True))
         self.ref = dict(ref="refs/heads/main", object=dict(type="commit", sha=BASE))
         self.replies = {"user": self.user, REPO: self.repo, REF: self.ref, UPDATE: self.ref}
+        self.raw_blobs, self.raw_requests = {}, []
         self.snapshot(BASE, START)
         self.snapshot(NEXT, START | WRITES)
         self.events, self.requests = {}, []
@@ -62,8 +63,10 @@ class OwnerStore(unittest.TestCase):
                 else:
                     oid = hashlib.sha1(f"blob {len(raw)}\0".encode() + raw, usedforsecurity=False).hexdigest()
                     item = dict(path=name, type="blob", mode="100644", size=len(raw), sha=oid)
-                    self.replies[GIT + "blobs/" + oid] = dict(sha=oid, encoding="base64", size=len(raw),
-                                                              content=base64.encodebytes(raw).decode())
+                    url = GIT + "blobs/" + oid
+                    self.raw_blobs[url] = raw
+                    self.replies[url] = dict(sha=oid, encoding="base64", size=len(raw),
+                                             content=base64.encodebytes(raw).decode())
                 binary.extend(f"{int(item['mode'])} {name}\0".encode() + bytes.fromhex(oid))
                 children.append(item)
                 if truncated or cutoff is not None and len(full) >= cutoff:
@@ -97,8 +100,14 @@ class OwnerStore(unittest.TestCase):
         method, url = command[5:7]
         expected = {GIT + "trees": "POST", GIT + "commits": "POST", UPDATE: "PATCH"}
         self.assertEqual(method, expected.get(url, "GET"))
-        self.assertEqual(command, ["gh", "api", "--hostname", "github.com", "--method",
-                                   method, url] + (["--input", "-"] if url in expected else []))
+        flags = ["--input", "-"] if url in expected else []
+        raw = method == "GET" and len(command) > 7
+        if raw:
+            self.assertIn(url, self.raw_blobs)
+            self.assertEqual(timeout, 30)
+            flags = ["-H", "Accept: application/vnd.github.raw+json"]
+            self.raw_requests.append(url)
+        self.assertEqual(command, ["gh", "api", "--hostname", "github.com", "--method", method, url] + flags)
         if method == "GET":
             self.assertEqual(input, b"")
         self.requests.append((url, decode(input) if input else None))
@@ -106,10 +115,10 @@ class OwnerStore(unittest.TestCase):
             self.ref["object"]["sha"] = self.after_update
         if url in self.events:
             self.events[url]()
-        reply = self.replies[url]
+        reply = self.raw_blobs[url] if raw else self.replies[url]
         if type(reply) is subprocess.CompletedProcess:
             return reply
-        return subprocess.CompletedProcess(command, 0, encode(reply), b"")
+        return subprocess.CompletedProcess(command, 0, reply if raw else encode(reply), b"")
 
     def writes(self):
         return [(path, args) for path, args in self.requests if args is not None]
@@ -335,6 +344,9 @@ class OwnerStore(unittest.TestCase):
         self.snapshot(NEXT, files | writes, cutoff=3)
         store = Store()
         self.assertEqual(store.publish(BASE, writes), NEXT)
+        entries = store.files(NEXT)
+        self.assertCountEqual(self.raw_requests, [GIT + "blobs/" + entries[p]["sha"]
+                                                  for p in (PAGE, "catalog/pages/00000000.json")])
         self.assertEqual(store.read(NEXT, PAGE), b"new")
         self.assertEqual(store.read(NEXT, BUCKET), b"record")
         self.assertEqual(store.publish(NEXT, writes), NEXT)
@@ -413,6 +425,28 @@ class OwnerStore(unittest.TestCase):
             Store().read(BASE, "policy.json")
         self.assertFalse(any(url.startswith(GIT + "blobs/") for url, _ in self.requests))
 
+    def test_raw_get_depends_on_page_path_even_when_blob_is_shared(self):
+        payload = '["资产"]\n'.encode()
+        paths = (PAGE, "catalog.json", "README.md", "policy.json", STUDY, RECORD, BUCKET)
+        self.snapshot(BASE, dict.fromkeys(paths, payload))
+        store = Store()
+        url = GIT + "blobs/" + store.files(BASE)[PAGE]["sha"]
+        for path in paths:
+            with self.subTest(path=path):
+                self.requests.clear()
+                self.raw_requests.clear()
+                self.assertEqual(store.read(BASE, path), payload)
+                self.assertEqual(self.requests, [(url, None)])
+                self.assertEqual(self.raw_requests, [url] if path == PAGE else [])
+
+    def test_raw_page_must_match_tree_size_even_with_correct_git_id(self):
+        self.snapshot(BASE, {PAGE: b"[]"})
+        rows = self.replies[GIT + "trees/" + self.tree + "?recursive=1"]["tree"]
+        next(row for row in rows if row["path"] == PAGE)["size"] = 1
+        with self.assertRaisesRegex(Error, "Git blob mismatch"):
+            Store().read(BASE, PAGE)
+        self.assertEqual(len(self.raw_requests), 1)
+
     def test_page_batch_pins_one_snapshot_and_returns_input_order(self):
         pages = {f"catalog/pages/{i:08x}.json": f"page-{i}".encode() for i in range(5)}
         self.snapshot(BASE, pages)
@@ -428,11 +462,11 @@ class OwnerStore(unittest.TestCase):
         last = threading.Event()
         read_blob = owner_store._read_blob
 
-        def get(route, sha, size):
+        def get(route, sha, size, *, page):
             together.wait()
             if sha == first:
                 self.assertTrue(last.wait(5))
-            raw = read_blob(route, sha, size)
+            raw = read_blob(route, sha, size, page=page)
             if raw == expected[-1]:
                 last.set()
             return raw
@@ -442,6 +476,7 @@ class OwnerStore(unittest.TestCase):
             self.assertEqual(store.read_pages(BASE, paths), expected)
             snapshot.assert_called_once_with(BASE)
         self.assertCountEqual(self.requests, [(url, None) for url in urls])
+        self.assertCountEqual(self.raw_requests, urls)
         self.assertFalse(store.write_attempted)
 
     def test_single_page_and_shared_blob_use_one_synchronous_get(self):
@@ -454,8 +489,10 @@ class OwnerStore(unittest.TestCase):
         with patch.object(owner_store, "ThreadPoolExecutor", side_effect=AssertionError("unexpected pool")):
             for paths in ([PAGE], [PAGE, other, PAGE]):
                 self.requests.clear()
+                self.raw_requests.clear()
                 self.assertEqual(store.read_pages(BASE, paths), [b"[]"] * len(paths))
                 self.assertEqual(self.requests, [(url, None)])
+                self.assertEqual(self.raw_requests, [url])
         self.requests.clear()
         self.assertEqual(store.read_pages(BASE, [PAGE, third, other]), [b"[]", b"[1]", b"[]"])
         self.assertCountEqual(self.requests, [(url, None), (GIT + "blobs/" + entries[third]["sha"], None)])
@@ -490,17 +527,20 @@ class OwnerStore(unittest.TestCase):
         store = Store()
         entries = store.files(BASE)
         urls = [GIT + "blobs/" + entries[p]["sha"] for p in (PAGE, other)]
-        blob = self.replies[urls[1]]
-        for change in (dict(size=1), dict(content="?"), dict(content="YWJj"), None):
+        envelope = encode(self.replies[urls[1]])
+        failed = subprocess.CompletedProcess(["gh"], 1, b"bad", b"secret")
+        for reply in (b"abc", b"ba", b"bad\n", b"", envelope, failed, None):
             self.requests.clear()
-            if change is None:
+            self.raw_requests.clear()
+            if reply is None:
                 self.events[urls[1]] = self.timeout
             else:
-                self.replies[urls[1]] = blob | change
-            with self.subTest(change=change), self.assertRaises(Error) as caught:
+                self.raw_blobs[urls[1]] = reply
+            with self.subTest(reply=reply), self.assertRaises(Error) as caught:
                 store.read_pages(BASE, [PAGE, other])
-            self.assertEqual(caught.exception.code, 5 if change is None else 4)
+            self.assertEqual(caught.exception.code, 5 if reply is None or reply is failed else 4)
             self.assertNotIn("secret", str(caught.exception))
+            self.assertEqual(self.raw_requests.count(urls[1]), 1)
             self.assertEqual(self.requests.count((urls[1], None)), 1)
             self.assertLessEqual(self.requests.count((urls[0], None)), 1)
             self.assertLessEqual(set(self.requests), {(url, None) for url in urls})
@@ -644,6 +684,19 @@ class OwnerStore(unittest.TestCase):
             Store().publish(BASE, WRITES)
         self.assertEqual(caught.exception.code, 5)
         self.assertEqual(sum(p == UPDATE for p, _ in self.requests), 1)
+
+    def test_page_confirmation_rejects_json_envelope_without_retry(self):
+        writes = {PAGE: b"[]"}
+        self.snapshot(NEXT, START | writes)
+        store = Store()
+        url = GIT + "blobs/" + store.files(NEXT)[PAGE]["sha"]
+        self.raw_blobs[url] = encode(self.replies[url])
+        with self.assertRaises(owner_store.Unconfirmed) as caught:
+            store.publish(BASE, writes)
+        self.assertEqual(caught.exception.commit, NEXT)
+        self.assertEqual(self.raw_requests, [url])
+        self.assertEqual(self.requests.count((url, None)), 1)
+        self.assertEqual([p for p, _ in self.writes()], [GIT + "trees", GIT + "commits", UPDATE])
 
     def test_account_or_repository_changed_during_blob_confirmation_with_same_head(self):
         url = GIT + "blobs/" + Store().files(NEXT)[RECORD]["sha"]

@@ -42,6 +42,18 @@ def _hex(value):
     return type(value) is str and re.fullmatch(SHA, value)
 
 
+def validate_lookup(query, sha, ref, check_matches):
+    require(sum(v is not None for v in (query, sha, ref)) == 1, "choose one owner lookup")
+    require(not check_matches or query is not None, "--check-matches requires --query")
+    if query is not None:
+        from .owner_search import validate
+        validate(query)
+    elif sha is not None:
+        require(_hex(sha), "expected a full file SHA-256")
+    else:
+        require(type(ref) is str and re.fullmatch(r"pwm\.pulse@" + SHA, ref), "expected a full PWM reference")
+
+
 def serialize(doc):
     return encode(doc) + b"\n"
 
@@ -409,14 +421,19 @@ class Vault:
                                          catalog_sha256=status["catalog_sha256"], deployed=False)
         return status
 
-    def recall(self, *, query=None, sha=None, check_matches=False, offset=0, limit=32, last=False):
+    def recall(self, *, query=None, sha=None, ref=None, check_matches=False, offset=0, limit=32, last=False):
         """Search locally at the pinned revision. A query never goes to GitHub."""
-        require((query is None) != (sha is None), "choose a question or a file digest")
-        require(not check_matches or query is not None, "--check-matches requires --query")
+        validate_lookup(query, sha, ref, check_matches)
         result = dict(self.info(), reexecuted=False, origin_authenticated=False)
         excluded = set()
-        if sha is not None:
-            require(_hex(sha) and sha in self.rows, "unknown asset digest", 3)
+        if ref is not None:
+            # The Site labels the original by experiment version. Another
+            # receipt of that experiment has its own file digest and path.
+            _, path = handoff.locate(self.files, ref, None)
+            hits = [h for h, row in self.rows.items() if row["path"] == path]
+            require(len(hits) == 1, "original missing from catalog", 4)
+        elif sha is not None:
+            require(sha in self.rows, "unknown asset digest", 3)
             hits = [sha]
         else:
             from .owner_search import select
@@ -435,6 +452,8 @@ class Vault:
             return dict(result, state="multiple", matches=choices, selected=None)
         key = hits[0]
         value = self.inspect(key)
+        if ref is not None:
+            require(value["asset"] == ref and value["file"] == path, "different PWM original", 4)
         return dict(result, state="rechecked", matches=choices, selected=key, result=value,
                     supporting=self._results(self.rows[key]["evidence"]),
                     **self._linked(hits, excluded))

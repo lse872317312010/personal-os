@@ -33,6 +33,9 @@ _CARD_LABELS = {"finding", "研究", "摘要", "发现", "研究卡片", *_NOTES
 _COUNT = r"[这那][一二两三四五六七八九十百\d]*张"
 _SPECIFIC = re.compile(rf"{_COUNT}(?:研究|结论|反例|方法|问题)?卡|#\s*\d+")
 _QUOTED = re.compile(r"《([^》]*)》")
+_DIGEST = re.compile("[0-9a-f]{64}")
+_LOCATOR = re.compile(r"pwm\.(?:pulse|frames)\s*@|文件\s*sha[- ]?256|[0-9a-f]{64}"
+                      r"|实验版本\s*(?:为|是|:)(?!\s*(?:什么|哪|多少|否))")
 _CLAUSE = re.compile(r"(?:《[^》]*》|[^,。;!?])+")
 _OMIT = re.compile(r"^(?:先)?(?:别看|不看|不用看|不要看|不要查|不查|不考虑|排除|略过)|(?:先)?(?:放一边|不看|不查|不考虑)$")
 _OMIT_TOKEN = re.compile(rf"{_PAIRED.pattern}|(?P<join>和|与|以及|及|或|、)")
@@ -111,6 +114,11 @@ def _omissions(rows, q):
 
 def validate(query):
     require(type(query) is str and 1 <= len(query.strip()) <= 512, "invalid research question")
+    q = _normalize(query)
+    # A pasted Site question can name a specific record and still contain
+    # broad topics. Do not let a wrong or truncated locator become a topic.
+    require(_DIGEST.fullmatch(q) or not _LOCATOR.search(q),
+            "pass the Site identifier separately with --ref or --id")
 
 
 def select(rows, query):
@@ -119,6 +127,8 @@ def select(rows, query):
     q = _normalize(query)
     if q in rows:
         return [q], set()
+    if _DIGEST.fullmatch(q):
+        return [], set()
     # Recognize simple separate clauses. The host still chooses a permitted
     # search topic. Natural language matching is not a permission check.
     positive, excluded = [], set()
