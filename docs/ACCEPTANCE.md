@@ -1087,3 +1087,12 @@ Linux 隔离索引上，分别观察刚领取和完成首个检查点两种时�
 * 本地 Python 3.12、NumPy 2.3.5，启用 OEAL_ROOT 的生态测试 15 项通过。覆盖重复字段、权限、原子性、幂等冲突、篡改、提交与结果未知。测试夹具为合成时序，执行实际 OEAL 模型。原 OEAL test_pmsm.py 7 项通过。
 * tool/check_contracts.sh 通过，旧 MVP 总账仍为 NOT_VERIFIED。网关 Node 测试 45 项通过。此次没有执行 Flutter 页面、Android 真机、真实行动、跨服务验证或全领域回归。
 * 原生对照需记录同题成功率、来源与数值质量、人工补充次数、复用及重复比例、Token/实付费用、分段时延、资源占用、用户干扰、恢复与长期维护。现有命令级复算只能支持工程可行性判断。账号失败后各项原生收益缺测，不能按零计。
+
+## 个人研究能否跨会话接续
+
+2026-12-17 · E1 和 E3。只报告测试方法和公开合成用例的结果。私人引用、回执、实际目录和用户材料不进入代码库。
+
+* 在独立 POS_HOME 通过 `vault start` 绑定已有授权，调用固定公开 QuantOs `fee-limit`。原生报告为 partial，调用失败的事实保留。登记结束后程序自动归档，另一次只读复核取得相同的部分结果。旧提交可按固定版本读取，不能把它当作现在的全部目录。
+* 将当前代码与指引放入无索引的独立检出，交给不继承对话的任务。只给成本归因问题和个人研究授权，不给命令、数据位置、引用和答案。任务按项目指引发现标准成本和费用上限两项，在同一版本分别核对；正确保留“上次”歧义，区分手续费、滑点、空仓净差以及高费用下的未完成项。没有重跑或再次发布。
+* 覆盖同一云环境内的独立任务。未据此证明不同设备、未加载项目指引的网页对话或缺 GitHub 登录的宿主能够自动读取。真实账户、市场、交易、硬件、接单和长期收益不在本次试验范围。
+* 可离线复查授权、冲突和中断路径。按[操作手册](../ecosystem/README.md)准备测试环境，运行 `python -m unittest ecosystem.tests.test_owner_store ecosystem.tests.test_owner_vault ecosystem.tests.test_quant_asset ecosystem.tests.test_engineering_asset ecosystem.tests.test_finding`。这些测试使用合成输入和模拟 GitHub。

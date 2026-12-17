@@ -20,6 +20,36 @@ class Parser(argparse.ArgumentParser):
         raise Error(message)
 
 
+def vault_commands(parser):
+    sub = parser.add_subparsers(dest="action", required=True)
+    init = sub.add_parser("init", help="Owner: enroll an existing private personal-os-assets repository")
+    init.add_argument("--site", help="owner-private chatgpt.site origin, no path")
+    sub.add_parser("status", help="Show local opt-in only; no network or credentials")
+    sub.add_parser("stop", help="Disable local automatic capture until explicit resume")
+    resume = sub.add_parser("resume", help="Recheck the local account binding and lift its pause")
+    resume.add_argument("--local-only", action="store_true",
+                        help="Only clear an unbound workspace's pause, without online access or activation")
+    for name in ("list", "audit", "recall", "start"):
+        cmd = sub.add_parser(name)
+        if name != "start":
+            cmd.add_argument("--commit", help="full Git commit for a historical read")
+        if name in ("start", "recall"):
+            by = cmd.add_mutually_exclusive_group(required=True)
+            by.add_argument("--query", help="question searched locally in the pinned catalog")
+            by.add_argument("--id", help="exact SHA-256 from the owner catalog")
+    save = sub.add_parser("save", help="Publish only the selected, rechecked projection")
+    kind = save.add_mutually_exclusive_group(required=True)
+    kind.add_argument("--pulse", metavar="REF")
+    kind.add_argument("--call", help="QuantOs call ID from the same POS_HOME")
+    kind.add_argument("--demo", action="store_true", help="Original public Pipeline registration")
+    kind.add_argument("--comparison", type=Path, help="Pinned public Pipeline comparison reply")
+    kind.add_argument("--finding", action="store_true", help="Curated candidate, single JSON on stdin")
+    save.add_argument("--receipt", help="required for --pulse, selects a specific --demo registration")
+    save.add_argument("--quantos", type=Path)
+    save.add_argument("--report", type=Path)
+    save.add_argument("--dry-run", action="store_true", help="Validate a proposal, never publish or enable")
+
+
 def portable_commands(group):
     actions = group.add_subparsers(dest="action", required=True)
     actions.add_parser("check", help="Check the public fixture and supported formats without a task directory")
@@ -100,6 +130,7 @@ def parser():
     sub = p.add_subparsers(dest="cmd", required=True)
     for name in ("intent", "status"):
         sub.add_parser(name)
+    vault_commands(sub.add_parser("vault", help="Owner asset retrieval and opt-in publication"))
     portable = sub.add_parser("portable", help="Independent public PWM trial, separate from pinned jobs")
     portable.add_argument("--store", type=Path, help="dedicated local authority for task operations")
     portable_commands(portable)
@@ -432,6 +463,9 @@ def _open_registry(a):
 def execute(options=None):
     a = parser().parse_args(namespace=options)
     require(1 <= a.timeout <= 300, "timeout must be 1..300 seconds")
+    if a.cmd == "vault":
+        from integrations.github import owner_session
+        return owner_session.execute(a)
     if a.cmd == "outcome":
         if a.brief or a.timeline or a.from_brief is not None:
             require(not a.recorded_cases and a.admission_key is None and a.admission_snapshot is None,
@@ -474,9 +508,13 @@ def execute(options=None):
             return node.uninitialized(home)
     reg = _open_registry(a)
     try:
-        return dispatch(reg, a)
+        result = dispatch(reg, a)
     finally:
         reg.db.close()
+    if a.cmd == "study" and not a.read_only:
+        from integrations.github.owner_session import after
+        return after(reg.home, "pwm.pulse", result)
+    return result
 
 
 def _bounded_reply(options):

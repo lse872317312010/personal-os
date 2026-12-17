@@ -299,7 +299,9 @@ def main():
             return status(reg, args.key, call_id=args.call, output=args.output)
         if args.command == "inspect":
             return inspect_report(reg, args.key, args.quantos, args.output, call_id=args.call)
-        return run(reg, args.key, args.quantos, args.profile, args.output)
+        result = run(reg, args.key, args.quantos, args.profile, args.output)
+    from integrations.github.owner_session import after
+    return after(reg.home, "quantos.costs", result, quantos=args.quantos, report=args.output)
 
 
 if __name__ == "__main__":
