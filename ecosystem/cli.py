@@ -37,6 +37,8 @@ def vault_commands(parser):
             by = cmd.add_mutually_exclusive_group(required=True)
             by.add_argument("--query", help="question searched locally in the pinned catalog")
             by.add_argument("--id", help="exact SHA-256 from the owner catalog")
+    view = sub.add_parser("view", help="Prepare typed navigation for a pinned owner-only Site, no deployment")
+    view.add_argument("--expect", required=True, help="exact private main commit from the confirmed archive")
     save = sub.add_parser("save", help="Publish only the selected, rechecked projection")
     kind = save.add_mutually_exclusive_group(required=True)
     kind.add_argument("--pulse", metavar="REF")

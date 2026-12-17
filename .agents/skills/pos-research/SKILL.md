@@ -9,6 +9,8 @@ description: Discover project capabilities, check evidence before research, and 
 
 研究结束检查 `archive` 及自动生成的卡片。现有授权内有尚未收录的复用价值时，使用 `vault save --finding` 归档精选的去敏结论、反例、方法或问题，逐条关联已核对的原件。仅凭目录标题、Site 或摘要不能替代原始证据。只读、暂停、授权或隐私不清时不写。
 
+已确认新增且有 `view_update` 时，在本人已授权持续展示、工作区绑定有效、Sites 原生工具可用的前提下，按[宿主刷新步骤](../../../integrations/codex/OWNER_SITE.md)自动刷新一次私有目录。只对已核对和固定的查看器设置派生导航。不得将私库写入成功当作站点部署成功。
+
 仅有早期单项授权且用户明确要求从自己的私有资产库续查 PWM，在仓库根运行 `python3 -B integrations/github/reuse.py --query PWM`，然后按第 3 步解释结果。如有多个版本，用 `--list` 查看引用，改用 `--commit SHA --ref REF`。不默认选择最新版本。已有获准的本地副本时也可用 `python3 -B pos --read-only reuse --from-git DIR --query PWM`。读取失败按[宿主说明](../../../integrations/codex/README.md)报告缺口，不重采、不上传、不改权限。
 
 只有已获准的单个实验文件时，须有独立保留的 SHA-256 和完整引用，按[离线手册](../../../ecosystem/README.md)用 `--from-stdin` 复核。稳态推导和接单证据对照也可用这个只读入口。后者另需固定的 Pipeline 项目。报告文件一致性，不声称查过远端提交。

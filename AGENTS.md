@@ -6,6 +6,8 @@
 
 支持的研究操作成功后检查 `archive`。值得复用的新结论、方法、反例和待研究问题，若在既有授权内，按手册自动整理为最小卡片、核对证据后归档，已生成的卡片不重复写。返回核实过的状态和私有目录入口。只读、隐私不明或暂停时不写，未知结果只查回。
 
+已授权本人 Site 持续展示的研究，在本批最后一次新增归档得到 `view_update.state=needs_host` 时，按[仅刷新本人目录](integrations/codex/OWNER_SITE.md)核对已有查看器和受众，使用原生 Sites 更新导航并复用固定版本。分别报告私库与站点状态。无绑定或权限、目标变化、无法确认时保留版本链接，不部署。
+
 仅有此前单项授权、尚未开通统一目录的私有 PWM 实验时，直接运行 `python3 -B integrations/github/reuse.py --query PWM`。只需 Python 3.10+ 和已有 GitHub 只读访问。无需安装依赖、创建空索引或嵌套启动 Codex。遇到多版本，先用 `--list`，按用户指定的条件选择固定引用；无法区分时保留分歧。按[复核规则](integrations/codex/README.md)报告来源、假设、两组结果及未知项。一般项目查询不触发私有访问。
 
 接手已有工作单，先确认原权威 `POS_HOME`。若只有 submit 的完整成功回复，运行 `./pos --read-only outcome --from-submit < "$TICKET"`。仅有工作单号时用 `./pos --read-only outcome --job "$JOB"`，仅报告当前索引的证据。不要猜提交键或重新提交。凭证只证明已提交，不授予执行权。见[独立接手](integrations/codex/README.md#独立接手工作单)。

@@ -326,7 +326,11 @@ class Vault:
             self.pending.clear()
         else:
             require(self.store.head() == before, "owner catalog advanced during check", 4)
-        return dict(self.info(), added=staged, changed=self.base != before)
+        status = dict(self.info(), added=staged, changed=self.base != before)
+        if status["changed"] and self.grant["site"]:
+            status["view_update"] = dict(state="needs_host", expect=self.base, origin=self.grant["site"],
+                                         catalog_sha256=status["catalog_sha256"], deployed=False)
+        return status
 
     def recall(self, *, query=None, sha=None):
         """Search locally at the pinned revision. A query never goes to GitHub."""
