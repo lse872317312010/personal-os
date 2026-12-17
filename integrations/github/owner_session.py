@@ -191,6 +191,12 @@ def execute(args):
     dry = action == "save" and args.dry_run
     require(not args.read_only or action in ("status", "list", "audit", "recall", "view") or dry,
             "read-only owner vault command", 4)
+    if action in ("recall", "start"):
+        from .owner_search import validate
+        check_matches = getattr(args, "check_matches", False)
+        require(not check_matches or args.query is not None, "--check-matches requires --query")
+        if args.query is not None:
+            validate(args.query)
     home = directory(True, catalog_only=True)
     if action == "status":
         return _local_status(home)
@@ -249,7 +255,7 @@ def execute(args):
         _guard_writes(store, home, current)
         return dict(vault.publish(), selected=sha)
     if action in ("recall", "start"):
-        result = vault.recall(query=args.query, sha=args.id)
+        result = vault.recall(query=args.query, sha=args.id, check_matches=check_matches)
         if action == "start":
             result["capture_enabled"] = _bind(vault)
         return result

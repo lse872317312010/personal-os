@@ -130,6 +130,72 @@ class OwnerVault(Local):
                 v.stage("finding", finding.capture(data))
         self.assertEqual(self.call("audit", read=True)["rechecked"], 3)
 
+    def test_check_matches_keeps_ambiguity_and_rechecks_shared_sources_once(self):
+        v = vault.Vault(self.store)
+        first = next(iter(v.rows))
+        second = v.stage("pwm.pulse", sample("sim-" + "4"*64))
+        bench = v.stage("pipeline.pulse", engineering_asset.from_comparison(public_comparison()))
+        data = {"title": "比较两次计算", "kind": "method", "statement": "逐条复算",
+                "conditions": "公开样本", "limits": "未实测", "next": "核对轨迹"}
+        shared = v.stage("finding", finding.capture(dict(data, evidence=[first, second])))
+        v.stage("finding", finding.capture(dict(data, evidence=[first, bench])))
+        v.publish()
+        self.assertNotIn("checked", self.call("recall", "--query", "PWM", read=True))
+        writes = self.store.writes
+        with patch.object(self.store, "read", wraps=self.store.read) as reader:
+            result = self.call("recall", "--check-matches", "--query", "电流研究", read=True)
+        self.assertEqual(result["state"], "multiple")
+        self.assertIsNone(result["selected"])
+        self.assertEqual([r["sha256"] for r in result["checked"]], sorted((first, second)))
+        for r in result["checked"]:
+            self.assertEqual(r["result"]["commit"], result["commit"])
+        self.assertFalse(result["reexecuted"])
+        self.assertFalse(result["permits_execution"])
+        self.assertEqual([r["sha256"] for r in result["findings"]], [shared])
+        self.assertTrue(result["more_findings"])
+        paths = [call.args[1] for call in reader.call_args_list]
+        self.assertCountEqual(paths, ["policy.json", "catalog.json", PATH,
+                                      v.rows[second]["path"], v.rows[shared]["path"]])
+        self.assertEqual(self.store.writes, writes)
+        with patch.object(self.store, "read", wraps=self.store.read) as reader:
+            single = self.call("recall", "--id", first, read=True)
+        self.assertEqual(single["findings"], [])
+        self.assertTrue(single["more_findings"])
+        self.assertCountEqual([c.args[1] for c in reader.call_args_list], ["policy.json", "catalog.json", PATH])
+        self.assertEqual(len(self.call("recall", "--id", shared, read=True)["supporting"]), 2)
+        with patch.object(self.store, "read", wraps=self.store.read) as reader:
+            single = self.call("recall", "--query", "台架，不看卡片", read=True)
+        self.assertEqual(single["findings"], [])
+        self.assertEqual(single["selected"], bench)
+        self.assertEqual(reader.call_count, 3)
+        with patch.object(owner_session, "Store", side_effect=AssertionError):
+            with self.assertRaisesRegex(Error, "requires --query"):
+                self.call("recall", "--check-matches", "--id", first, read=True)
+            with self.assertRaisesRegex(Error, "invalid research question"):
+                self.call("start", "--query", " ")
+        # A bad child cannot silently turn a multi-result check into a single hit.
+        actual = self.store.read
+
+        def wrong_bytes(commit, path):
+            return b"{}" if path == v.rows[second]["path"] else actual(commit, path)
+
+        with patch.object(self.store, "read", side_effect=wrong_bytes), self.assertRaises(Error):
+            self.call("recall", "--check-matches", "--query", "PWM", read=True)
+
+    def test_many_matches_require_explicit_selection_and_start_keeps_pause(self):
+        v = vault.Vault(self.store)
+        for i in range(1, 5):
+            v.stage("pwm.pulse", sample(f"sim-{i:064x}"))
+        v.publish()
+        self.call("stop")
+        with patch.object(self.store, "read", wraps=self.store.read) as reader:
+            result = self.call("start", "--query", "脉冲", "--check-matches")
+        self.assertFalse(result["capture_enabled"])
+        self.assertEqual(len(result["matches"]), 5)
+        self.assertEqual(result["checked"], [])
+        self.assertIsNone(result["selected"])
+        self.assertEqual(reader.call_count, 2)
+
     def test_auto_hook_follows_exact_registration_and_lost_reply_is_recoverable(self):
         register_demo(self.reg, "a")
         b = register_demo(self.reg, "b")
