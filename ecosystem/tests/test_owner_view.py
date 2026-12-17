@@ -109,6 +109,16 @@ class OwnerView(Local):
             self.plan(raw)
         self.assertEqual(self.store.writes, 1)
 
+    def test_no_unpublished_navigation_on_a_valid_commit(self):
+        from ecosystem.tests.test_owner_vault import sample
+        self.reader.stage("pwm.pulse", sample("sim-" + "4" * 64))
+        with self.assertRaisesRegex(Error, "unpublished"):
+            owner_view.prepare(self.reader, self.head, current())
+        self.reader.pending.clear()
+        with self.assertRaisesRegex(Error, "unpublished"):
+            owner_view.prepare(self.reader, self.head, current())
+        self.assertEqual(self.store.writes, 1)
+
     def test_mismatching_owner_grant_pinned_history_and_size_limit(self):
         facts = current()
         with patch.dict(self.reader.grant, site="https://different.owner.chatgpt.site"), self.assertRaises(Error):

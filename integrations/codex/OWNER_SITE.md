@@ -11,7 +11,7 @@
 ## 核对目标
 
 1. 通过 Sites 原生 `list_sites` 在自己拥有的 Site 中匹配完全相同的 `origin`，必要时翻页。已知目标项目号时可以直接 `get_site`，核对同一根地址。必须是唯一匹配、active，当前角色 owner。`access_mode` 和访问策略都是 custom。唯一允许的用户是 owner，其账号编号与唯一白名单一致。没有外部访问者、编辑者或任何类型的组。所有检查在宿主完成，不能将完整响应、用户标识、邮箱、凭据或访问策略传给 POS。
-2. `list_site_versions` 取最新一版，核对项目一致、已有部署、已保存归档和来源提交，与 `get_site` 的最新版本号一致。须已知该版本在线且没有其他待发布修改。`get_environment_variables` 只能有 `POS_OWNER_NAV` 和 `POS_OWNER_VIEW` 两项。前者必须为隐藏值，后者为核对过的查看器指纹。缺少指纹或指纹改变须停止，不能自行生成一个替代。
+2. `list_site_versions` 取最新一版，核对项目一致、已有部署、已保存归档和来源提交，与 `get_site` 的最新版本号一致。须已知该版本在线且没有其他待发布修改。`get_environment_variables` 只能有 `POS_OWNER_NAV` 和 `POS_OWNER_VIEW` 两项。前者必须为隐藏值，后者为核对过的查看器指纹。缺少指纹或指纹改变须停止，不能自行生成一个替代。首次修改变量前，须有该版最近一次部署的成功回执。若当前宿主没有留存回执，按 deployment_id 只查一次现状。核对 type 为 publish、status 为 succeeded，且站点、版本、地址与 env_set_revision 分别吻合。部署号本身只证明有过尝试。环境修订号不一致时不可覆盖待生效的其他修改。
 3. 取以下最少数据组成一个 JSON。只读命令从标准输入读取，不传账户、令牌、正文或整个工具回复。
 
 | 字段 | 值 |

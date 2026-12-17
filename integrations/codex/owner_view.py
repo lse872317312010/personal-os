@@ -7,7 +7,7 @@ one reviewed viewer and applying this plan, subject to the owner's grant.
 import re
 
 from ecosystem.core import digest, encode, require
-from integrations.github.vault import SITE, _directory, _navigation
+from integrations.github.vault import SITE, _directory, _navigation, serialize
 
 # The native environment value is a single field, not a database. Never trim
 # an oversized view, or send a partial or older catalog in its place.
@@ -47,6 +47,7 @@ def prepare(vault, expect, facts):
     require(not vault.pinned and _matches("[0-9a-f]{40}", expect) and vault.base == expect and
             vault.grant["site"] == facts["origin"], "selected owner catalog or Site changed", 4)
     doc = _directory(vault.rows, vault.grant)
+    require(not vault.pending and serialize(doc) == vault.previous, "unpublished directory changes", 4)
     nav = _navigation(doc)
     wire = encode(nav)
     require(len(wire) <= MAX_NAV_BYTES, "catalog too large for a Site setting; use the repository", 4)
