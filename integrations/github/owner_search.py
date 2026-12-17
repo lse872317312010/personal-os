@@ -29,8 +29,19 @@ _NOTES = {"结论": "conclusion", "反例": "counterexample", "方法": "method"
           "问题卡": "question",
           "待研究": "question"}
 _CARD_WORDS = ("卡片", "研究摘要", "研究笔记", "研究卡", "方法卡", "反例卡", "结论卡", "问题卡")
-_SPECIFIC = re.compile(r"[这那](?:[一二两三四五六七八九十百\d]+)?张(?:研究|结论|反例|方法|问题)?卡|《[^》]+》")
+_CARD_LABELS = {"finding", "研究", "摘要", "发现", "研究卡片", *_NOTES, *("研究" + w for w in _NOTES)}
+_COUNT = r"[这那][一二两三四五六七八九十百\d]*张"
+_SPECIFIC = re.compile(rf"{_COUNT}(?:研究|结论|反例|方法|问题)?卡|#\s*\d+")
+_QUOTED = re.compile(r"《([^》]*)》")
+_CLAUSE = re.compile(r"(?:《[^》]*》|[^,。;!?])+")
 _OMIT = re.compile(r"^(?:先)?(?:别看|不看|不用看|不要看|不要查|不查|不考虑|排除|略过)|(?:先)?(?:放一边|不看|不查|不考虑)$")
+_OMIT_TOKEN = re.compile(rf"{_PAIRED.pattern}|(?P<join>和|与|以及|及|或|、)")
+# A short topic or type label by itself is a query, even if a card has
+# that exact title. Quote the label to request that card.
+_LABEL_QUERY = {*_TOPICS, *_CARD_WORDS, *_CARD_LABELS, "接单", "交付", "pipeline", "空仓",
+                *(word for group in (_TOPICS, _LABELS, _PROFILES) for words in group.values() for word in words)}
+_BEFORE = re.compile(rf"(?:找|查|看|找出|找回|一下|列出|给我|中|里|的|{_JOIN})$")
+_AFTER = re.compile(rf"(?:{_COUNT}|的?(?:研究)?卡片|{_JOIN})")
 
 
 def _normalize(text):
@@ -39,9 +50,13 @@ def _normalize(text):
 
 def _contains(text, word):
     # Chinese words need no spaces; ASCII names such as SMA must not match "smart".
+    if word not in text:
+        return False
     if word.isascii():
         return re.search(r"(?<![a-z0-9])" + re.escape(word) + r"(?![a-z0-9])", text) is not None
-    return word in text
+    if word[0].isdecimal() or word[-1].isdecimal():
+        return re.search(r"(?<!\d)" + re.escape(word) + r"(?!\d)", text) is not None
+    return True
 
 
 def _topics(q):
@@ -58,6 +73,42 @@ def _topics(q):
     return topics
 
 
+def _profiles(q):
+    profiles = {p for p, words in _PROFILES.items() if any(_contains(q, w) for w in words)}
+    # "判断标准" is a criterion. A bare label counts only in a named pair.
+    if profiles and _PAIRED.search(q):
+        profiles.add("standard")
+    return profiles
+
+
+def _omissions(rows, q):
+    # A source alongside a named item is an independent omission, not a
+    # qualifier on that title. Preserve literal titles and paired profiles.
+    outside = _QUOTED.sub(lambda m: " " * len(m[0]), q)
+    cuts = {m.start(): m.end() for m in _OMIT_TOKEN.finditer(outside) if m["join"]}
+    if cuts:
+        # An unquoted original (or explicitly requested card) can itself
+        # contain a conjunction, e.g. 仿真与台架验收差异.
+        specific = _SPECIFIC.search(outside)
+        for row in rows.values():
+            card = row["kind"] == "finding"
+            if card and not specific:
+                continue
+            title = _normalize(row["title"])
+            pos = outside.find(title)
+            end = pos + len(title)
+            if pos >= 0 and (not card or _SPECIFIC.match(outside[end:].lstrip())):
+                for i in range(pos, end):
+                    cuts.pop(i, None)
+                if not cuts:
+                    break
+    start = 0
+    for pos, end in cuts.items():
+        yield q[start:pos].strip()
+        start = end
+    yield q[start:].strip()
+
+
 def validate(query):
     require(type(query) is str and 1 <= len(query.strip()) <= 512, "invalid research question")
 
@@ -71,56 +122,100 @@ def select(rows, query):
     # Recognize simple separate clauses. The host still chooses a permitted
     # search topic. Natural language matching is not a permission check.
     positive, excluded = [], set()
-    for clause in re.split("[,。;!?]", q):
+    for clause in _CLAUSE.findall(q):
         clause = clause.strip()
         if _OMIT.search(clause):
-            excluded.update(_matches(rows, _OMIT.sub("", clause).strip()))
+            for item in _omissions(rows, _OMIT.sub("", clause)):
+                excluded.update(_matches(rows, item, omitted=True))
         elif clause:
             positive.append(clause)
-    excluded.update(key for key, row in rows.items() if excluded.intersection(row["evidence"]))
+    if excluded:
+        excluded.update(key for key, row in rows.items() if excluded.intersection(row["evidence"]))
     return [h for h in _matches(rows, ",".join(positive)) if h not in excluded], excluded
 
 
-def _matches(rows, q):
+def _named(rows, q, omitted):
+    """Return named keys and the remaining filters. None means a general search."""
+    quoted = {title.strip() for title in _QUOTED.findall(q)}
+    if q in _LABEL_QUERY:
+        return None, q
+    hints = _QUOTED.sub(" ", q)
+    specific = _SPECIFIC.search(hints)
+    cards = specific or any(w in hints for w in _CARD_WORDS)
+    if omitted and not (quoted or cards) and (_topics(q) or _profiles(q)):
+        # Adding an unrelated card cannot cancel a source exclusion.
+        return None, q
+
+    # Only collect complete names in the short query. Never compile one
+    # expression per catalog title or sort a potentially huge list of keys.
+    candidates, originals = {}, {}
+    for key, row in rows.items():
+        title = _normalize(row["title"])
+        if quoted:
+            if title not in quoted:
+                continue
+        elif title not in q or len(title) <= 1 or (not specific and title in _LABEL_QUERY):
+            continue
+        if row["kind"] == "finding":
+            candidates.setdefault(title, []).append(key)
+        elif not cards:
+            originals.setdefault(title, []).append(key)
+    # All versions sharing an original title take priority over a namesake
+    # card unless the request explicitly asks for a card.
+    if quoted:
+        return {k for keys in (candidates | originals).values() for k in keys}, hints
+    if q in originals:
+        return set(originals[q]), ""
+    if originals:
+        return None, q
+    named = set()
+    for title in sorted(candidates, key=len, reverse=True):
+        before, found, after = q.partition(title)
+        if found and (not before.strip() or _BEFORE.search(before.rstrip())) and (
+                not after.strip() or _AFTER.match(after.lstrip())):
+            named.update(candidates[title])
+            q = before + " " + after
+    if not named and not specific:
+        return None, q
+    return named, q
+
+
+def _matches(rows, q, *, omitted=False):
     if not q:
         return []
     if q in rows:
         return [q]
+    named, q = _named(rows, q, omitted)
+    if named is not None and not named:
+        # An absent title must not select or exclude a whole category.
+        return []
     topics = _topics(q)
-    profiles = {p for p, words in _PROFILES.items() if any(_contains(q, w) for w in words)}
-    # "判断标准" is a criterion, not the standard fee profile. A bare label
-    # counts alongside a named profile only when explicitly joined to it.
-    if profiles and _PAIRED.search(q):
-        profiles.add("standard")
-    cards = (any(word in q for word in _CARD_WORDS) or q in ("finding", "研究", "摘要", "发现")
-             or q.removeprefix("研究") in _NOTES
+    profiles = _profiles(q)
+    cards = (q in _CARD_LABELS or any(word in q for word in _CARD_WORDS)
              or (not topics and not profiles and re.search("(?:找|查|整理|列出).{0,6}反例", q)))
-    hits = []
-    for key, row in rows.items():
-        kind = row["kind"]
-        if kind == "quantos.costs" and profiles:
-            if row["variant"] in profiles:
+    kinds = {v for word, v in _NOTES.items() if word in q} if cards else set()
+
+    def source(row):
+        if profiles and row["kind"] == "quantos.costs":
+            return row["variant"] in profiles
+        return row["kind"] in topics
+
+    if named is not None or cards:
+        # A word inside a title is neither a project nor a card-type filter.
+        hits = []
+        for key, row in rows.items():
+            if named is not None and key not in named:
+                continue
+            if row["kind"] == "finding":
+                if (not kinds or row["variant"] in kinds) and (
+                        not (topics or profiles) or any(source(rows[p]) for p in row["evidence"])):
+                    hits.append(key)
+            elif not cards and (not (topics or profiles) or source(row)):
                 hits.append(key)
-        else:
-            title = _normalize(row["title"])
-            if (kind in topics or q == title or (len(title) >= 2 and _contains(q, title))
-                    or (len(q) > 1 and not (topics or profiles or cards) and _contains(title, q))):
-                hits.append(key)
-    # Preserve ambiguity between originals. Their linked notes are read separately.
+        return hits
+    if topics or profiles:
+        return [key for key, row in rows.items() if source(row)]
+    # A partial title is only a fallback for an otherwise unqualified keyword.
+    hits = [k for k, row in rows.items() if len(q) > 1 and _contains(_normalize(row["title"]), q)]
     originals = {h for h in hits if rows[h]["kind"] != "finding"}
-    if cards:
-        # Card titles already matched above narrow a card request, including
-        # when it is an exclusion. Words in a title need not be its type.
-        named = set(hits) - originals
-        if not named and _SPECIFIC.search(q):
-            # An absent named item must not select or exclude the whole category.
-            return []
-        hints = q
-        for h in sorted(named):
-            hints = hints.replace(_normalize(rows[h]["title"]), " ")
-        kinds = {v for word, v in _NOTES.items() if word in hints}
-        return [key for key, row in rows.items() if row["kind"] == "finding"
-                and (not named or key in named)
-                and (not kinds or row["variant"] in kinds)
-                and (not (topics or profiles) or originals.intersection(row["evidence"]))]
     return [h for h in hits if h in originals or not originals.issuperset(rows[h]["evidence"])]

@@ -189,8 +189,12 @@ def _input(args):
 def execute(args):
     action = args.action
     dry = action == "save" and args.dry_run
-    require(not args.read_only or action in ("status", "list", "audit", "recall", "view") or dry,
+    require(not args.read_only or action in ("status", "list", "audit", "recall", "view", "export") or dry,
             "read-only owner vault command", 4)
+    offset = getattr(args, "offset", 0)
+    limit = getattr(args, "limit", 32)
+    require(0 <= offset and 1 <= limit <= 128, "invalid catalog page range")
+    require(not offset or getattr(args, "commit", None), "continuation requires the original --commit")
     if action in ("recall", "start"):
         from .owner_search import validate
         check_matches = getattr(args, "check_matches", False)
@@ -236,7 +240,7 @@ def execute(args):
     if current is not None:
         _check_binding(vault, current)
     if action == "view":
-        plan = owner_view.prepare(vault, args.expect, facts)
+        plan = owner_view.prepare(vault, args.expect, facts, with_snapshot=getattr(args, "snapshot", False))
         require(_marker(home) == current and not _paused(home), "owner capture changed", 4)
         return plan
     if action == "resume":
@@ -249,21 +253,26 @@ def execute(args):
     if action == "save":
         sha = vault.stage(kind, payload)
         if dry:
-            files = sorted([*vault.pending, "README.md", "catalog.json"]) if vault.pending else []
+            files = sorted(vault.changes()[1])
             return dict(schema="pos.owner-plan/1", commit=vault.base, selected=sha, published=False,
                         files=files, total_after=len(vault.rows))
         _guard_writes(store, home, current)
         return dict(vault.publish(), selected=sha)
     if action in ("recall", "start"):
-        result = vault.recall(query=args.query, sha=args.id, check_matches=check_matches)
+        result = vault.recall(query=args.query, sha=args.id, check_matches=check_matches,
+                              offset=offset, limit=limit)
         if action == "start":
             result["capture_enabled"] = _bind(vault)
         return result
+    if action == "export":
+        return vault.export()
+    page = vault.info(entries=True, offset=offset, limit=limit, evidence=getattr(args, "evidence", None))
     if action == "audit":
-        for key in vault.rows:
-            vault.inspect(key)
-        return dict(vault.info(entries=True), rechecked=len(vault.rows), execution_performed=False)
-    return vault.info(entries=True)
+        for row in page["entries"]:
+            vault.inspect(row["sha256"])
+        page.update(rechecked=len(page["entries"]), execution_performed=False,
+                    complete=offset == 0 and not page["more"])
+    return page
 
 
 def after(home, kind, result, **params):

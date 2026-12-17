@@ -1,4 +1,5 @@
 """Offline contract between the owner Git adapter and the native Site host."""
+import base64
 import io
 import os
 import sys
@@ -6,7 +7,7 @@ import tempfile
 from unittest.mock import patch
 
 from ecosystem import cli
-from ecosystem.core import Error, decode, encode
+from ecosystem.core import Error, decode, digest, encode
 from ecosystem.tests.test_owner_vault import Memory, SITE
 from ecosystem.tests.test_registry import Local
 from integrations.codex import owner_view
@@ -33,13 +34,44 @@ class OwnerView(Local):
         self.head = self.store.head()
         self.reader = vault.Vault(self.store)
 
-    def plan(self, payload, expect=None):
+    def plan(self, payload, expect=None, *, snapshot=False):
         inp = io.TextIOWrapper(tempfile.TemporaryFile())
         inp.buffer.write(payload)
         inp.buffer.seek(0)
+        args = ["pos", "--read-only", "vault", "view", "--expect", expect or self.head]
         with inp, patch.object(sys, "stdin", inp), patch.object(
-                sys, "argv", ["pos", "--read-only", "vault", "view", "--expect", expect or self.head]):
+                sys, "argv", args + (["--snapshot"] if snapshot else [])):
             return cli.execute()
+
+    def test_typed_snapshot_round_trip_across_512_and_1024(self):
+        from ecosystem.tests.test_owner_pages import note
+        key = next(iter(self.reader.rows))
+        for n in range(1024):
+            self.reader.stage("finding", note(key, n))
+        result = self.reader.publish()
+        self.assertTrue(result["site"].endswith("/#assets/v2-" + result["catalog_sha256"]))
+        owner_session._bind(self.reader)
+        small = self.plan(encode(current()), result["commit"])
+        self.assertNotIn("navigation", small)
+        self.assertNotIn("snapshot", small)
+        self.assertLess(len(encode(small)), 1024)
+        expanded = self.plan(encode(current()), result["commit"], snapshot=True)
+        image = base64.b64decode(expanded.pop("snapshot"), validate=True)
+        self.assertEqual(expanded, small)
+        self.assertEqual(len(image), small["snapshot_bytes"])
+        self.assertEqual(digest(image), small["snapshot_sha256"])
+        self.assertEqual(image[:8], b"POSNAV2\n")
+        self.assertEqual(image[8:40].hex(), result["catalog_sha256"])
+        self.assertEqual(int.from_bytes(image[40:44], "big"), 1025)
+        first = self.reader.rows[key]
+        self.assertEqual(image[44:78], b"\0" + bytes.fromhex(first["path"].split("/")[-1][:-5]) + b"\0")
+        for i, sha in enumerate(list(self.reader.rows)[1:], 1):
+            pos = 78 + (i - 1) * 38
+            code = 8 if i < vault.INLINE_ROWS else 24
+            self.assertEqual(image[pos:pos+38], bytes([code]) + bytes.fromhex(sha) + b"\1\0\0\0\0")
+        self.assertEqual(len(image), 78 + 1024 * 38)
+        self.assertNotIn("样本复核".encode(), image)
+        self.assertEqual(self.store.writes, 2)
 
     def test_signal_is_per_change_and_never_claims_site_delivery(self):
         for configured in (SITE, None):

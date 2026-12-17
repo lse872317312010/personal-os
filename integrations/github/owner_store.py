@@ -3,18 +3,42 @@ import base64
 import hashlib
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from ecosystem.core import Error, decode, encode, require
 
 REPOSITORY = "personal-os-assets"
 PROJECTIONS = {"catalog.json", "README.md"}
-RECORD = re.compile(r"(?:experiments/pwm\.pulse|records/[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*)"
-                    r"/[0-9a-f]{64}\.json")
+PAGE = re.compile(r"catalog/pages/[0-9a-f]{8}\.json")
+RECORD = re.compile(r"(?:experiments/pwm\.pulse|records/[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*"
+                    r"(?:/(?P<bucket>[0-9a-f]/[0-9a-f]{2}))?)/(?P<digest>[0-9a-f]{64})\.json")
+
+# Local budgets for one complete snapshot and one inline Git tree mutation.
+MAX_ENTRIES = 200_000
+MAX_DIRECTORIES = 4096
+MAX_DEPTH = 32
+MAX_WRITES = 64
+MAX_REQUEST_BYTES = 6_000_000
+MAX_FILE_BYTES = 2_000_000
+MAX_POLICY_BYTES = 65_536
+
+
+def _projection(path):
+    return path in PROJECTIONS or PAGE.fullmatch(path) is not None
 
 
 def _managed(path):
-    return type(path) is str and (path in PROJECTIONS or path == "policy.json" or
-                                  RECORD.fullmatch(path) is not None)
+    if type(path) is not str or len(path) > 1024:
+        return False
+    if _projection(path) or path == "policy.json":
+        return True
+    match = RECORD.fullmatch(path)
+    return match is not None and match["bucket"] in (None, match["digest"][0] + "/" + match["digest"][:2])
+
+
+def _check_size(path, size):
+    limit = MAX_POLICY_BYTES if path == "policy.json" else MAX_FILE_BYTES
+    require(0 < size <= limit, "invalid owner asset size", 4)
 
 
 def _object(value):
@@ -28,8 +52,45 @@ def _sha(value):
     return value
 
 
-def _blob_id(raw):
-    return hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
+def _git_id(kind, raw):
+    h = hashlib.sha1(kind + b" %d\0" % len(raw), usedforsecurity=False)
+    h.update(raw)
+    return h.hexdigest()
+
+
+def _check_path(path):
+    require(type(path) is str and len(path) <= 1024 and path.isprintable() and "\\" not in path
+            and path.count("/") < MAX_DEPTH and len(path.encode()) <= 1024
+            and all(name not in ("", ".", "..") and len(name.encode()) <= 255 for name in path.split("/")),
+            "invalid Git path", 4)
+
+
+def _checked_tree(sha, rows, recursive):
+    """Rebuild each complete Git tree object. A directory sorts as if suffixed by '/'."""
+    entries, trees = {}, {"": (sha, bytearray())}
+    for row in rows:
+        path = _object(row).get("path")
+        _check_path(path)
+        require(path not in entries and (recursive or "/" not in path), "invalid Git tree entry", 4)
+        oid, mode, size = _sha(row.get("sha")), row.get("mode"), row.get("size")
+        if row.get("type") == "tree" and mode == "040000":
+            require(len(trees) <= MAX_DIRECTORIES, "too many Git directories", 4)
+            trees[path] = oid, bytearray()
+        else:
+            require(row.get("type") == "blob" and mode in ("100644", "100755")
+                    and type(size) is int and size >= 0, "expected regular Git file", 4)
+        entries[path] = mode, oid, size
+    # API row order is not authoritative. Verify the canonical bytes, including
+    # every child name, mode and object ID, against the SHA pinned by its parent.
+    ordered = sorted(entries.items(), key=lambda pair: pair[0] + ("/" if pair[0] in trees else "\0"))
+    for path, (mode, oid, _) in ordered:
+        parent, _, name = path.rpartition("/")
+        require(parent in trees, "missing Git directory", 4)
+        trees[parent][1].extend(mode.lstrip("0").encode() + b" " + name.encode() + b"\0" + bytes.fromhex(oid))
+    for path, (expected, raw) in trees.items():
+        if recursive or not path:
+            require(_git_id(b"tree", raw) == expected, "Git tree content mismatch", 4)
+    return ordered
 
 
 def _api(endpoint, method="GET", body=None):
@@ -56,6 +117,27 @@ def _user():
     return login, owner
 
 
+def _blob_spec(entries, path):
+    item = entries.get(path)
+    require(item, "owner asset missing", 3)
+    _, sha, size = item
+    _check_size(path, size)
+    return sha, size
+
+
+def _read_blob(route, sha, size):
+    blob = _api(f"{route}/git/blobs/{sha}")
+    require(blob.get("sha") == sha and type(blob.get("size")) is int and blob["size"] == size
+            and blob.get("encoding") == "base64" and type(blob.get("content")) is str,
+            "invalid Git blob metadata", 4)
+    try:
+        raw = base64.b64decode("".join(blob["content"].splitlines()), validate=True)
+    except ValueError:
+        raise Error("invalid Git blob encoding", 4) from None
+    require(len(raw) == size and _git_id(b"blob", raw) == sha, "Git blob mismatch", 4)
+    return raw
+
+
 class Unconfirmed(Error):
     def __init__(self, commit):
         self.commit = commit
@@ -71,6 +153,8 @@ class Store:
         self._route = f"repos/{self.login}/{REPOSITORY}"
         self.repo_id = self._repository()
         self._cache = None
+        self._subtrees = {}
+        self._cached_entries = 0
         self.guard = None
         self.write_attempted = False
 
@@ -112,36 +196,64 @@ class Store:
                 and type(result.get("behind_by")) is int and result["behind_by"] == 0,
                 "owner commit outside main history", 4)
 
+    def _page(self, sha, root):
+        # Always fetch the root. Only immutable subtrees are shared between
+        # the base, staging and confirmation reads in this Store instance.
+        if not root and sha in self._subtrees:
+            return self._subtrees[sha]
+        url = f"{self._route}/git/trees/{sha}"
+        for recursive in (True, False):
+            result = _api(url + ("?recursive=1" if recursive else ""))
+            rows = result.get("tree")
+            require(result.get("sha") == sha and type(result.get("truncated")) is bool
+                    and type(rows) is list and len(rows) <= MAX_ENTRIES, "invalid Git tree response", 4)
+            if result["truncated"]:
+                # Drop the entire partial listing. Even recursive=0 enables
+                # recursion on GitHub, so the second request omits the field.
+                del result, rows
+                continue
+            page = recursive, _checked_tree(sha, rows, recursive)
+            if (not root and len(self._subtrees) < MAX_DIRECTORIES
+                    and self._cached_entries + len(rows) <= MAX_ENTRIES):
+                self._subtrees[sha] = page
+                self._cached_entries += len(rows)
+            return page
+        raise Error("incomplete nonrecursive Git tree", 4)
+
     def _tree(self, sha):
-        result = _api(f"{self._route}/git/trees/{sha}?recursive=1")
-        require(result.get("sha") == sha and result.get("truncated") is False
-                and type(result.get("tree")) is list, "incomplete Git tree", 4)
         entries = {}
-        for row in result["tree"]:
-            path = _object(row).get("path")
-            require(type(path) is str and not {"", ".", ".."}.intersection(path.split("/"))
-                    and "\\" not in path and "\0" not in path and path not in entries,
-                    "invalid Git path", 4)
-            oid, mode, size = _sha(row.get("sha")), row.get("mode"), row.get("size")
-            if row.get("type") == "tree" and mode == "040000":
-                entries[path] = None
-            else:
-                require(row.get("type") == "blob" and mode in ("100644", "100755")
-                        and type(size) is int and size >= 0, "expected regular Git file", 4)
-                entries[path] = mode, oid, size
-        for path in entries:
-            parent = path.rpartition("/")[0]
-            require(not parent or entries.get(parent, False) is None, "missing Git directory", 4)
+        directories = 0
+
+        def visit(oid, prefix):
+            nonlocal directories
+            recursive, page = self._page(oid, root=not prefix)
+            for relative, item in page:
+                path = prefix + relative
+                if prefix:
+                    _check_path(path)
+                require(path not in entries and len(entries) < MAX_ENTRIES, "invalid Git tree extent", 4)
+                if item[0] == "040000":
+                    directories += 1
+                    require(directories <= MAX_DIRECTORIES, "too many Git directories", 4)
+                    entries[path] = None
+                    if not recursive:
+                        visit(item[1], path + "/")
+                else:
+                    entries[path] = item
+
+        visit(sha, "")
         return entries
 
     def _snapshot(self, commit):
         _sha(commit)
-        if not self._cache or self._cache[0] != commit:
+        cached = self._cache
+        if not cached or cached[0] != commit:
             info = _api(f"{self._route}/git/commits/{commit}")
             require(info.get("sha") == commit, "commit mismatch", 4)
             tree = _sha(_object(info.get("tree")).get("sha"))
-            self._cache = commit, tree, self._tree(tree)
-        return self._cache[1:]
+            cached = commit, tree, self._tree(tree)
+            self._cache = cached
+        return cached[1:]
 
     def files(self, commit):
         _, entries = self._snapshot(commit)
@@ -149,21 +261,37 @@ class Store:
 
     def read(self, commit, path):
         require(_managed(path), "unexpected owner asset path", 4)
-        item = self._snapshot(commit)[1].get(path)
-        require(item, "owner asset missing", 3)
-        _, sha, size = item
-        blob = _api(f"{self._route}/git/blobs/{sha}")
-        require(blob.get("sha") == sha and type(blob.get("size")) is int and blob["size"] == size
-                and blob.get("encoding") == "base64" and type(blob.get("content")) is str,
-                "invalid Git blob metadata", 4)
-        try:
-            raw = base64.b64decode("".join(blob["content"].splitlines()), validate=True)
-        except ValueError:
-            raise Error("invalid Git blob encoding", 4) from None
-        require(len(raw) == size and _blob_id(raw) == sha, "Git blob mismatch", 4)
-        return raw
+        return _read_blob(self._route, *_blob_spec(self._snapshot(commit)[1], path))
 
-    def _before_write(self):
+    def read_pages(self, commit, paths):
+        """Resolve one bounded batch on the caller thread. Workers only GET pinned blobs."""
+        paths = tuple(paths) if type(paths) is list else ()
+        require(1 <= len(paths) <= 4, "invalid owner page batch", 4)
+        require(all(type(p) is str and PAGE.fullmatch(p) for p in paths), "invalid owner page path", 4)
+        route, entries = self._route, self._snapshot(commit)[1]
+        order, sizes = [], {}
+        for path in paths:
+            sha, size = _blob_spec(entries, path)
+            require(sizes.setdefault(sha, size) == size, "conflicting Git blob sizes", 4)
+            order.append(sha)
+        if len(sizes) == 1:
+            return [_read_blob(route, order[0], sizes[order[0]])] * len(order)
+
+        try:
+            pool = ThreadPoolExecutor(max_workers=len(sizes))
+            try:
+                jobs = {pool.submit(_read_blob, route, sha, size): sha for sha, size in sizes.items()}
+                results = {jobs[job]: job.result() for job in as_completed(jobs)}
+            finally:
+                pool.shutdown(wait=True, cancel_futures=True)
+        except (OSError, RuntimeError):
+            raise Error("owner page workers unavailable", 5) from None
+        return [results[sha] for sha in order]
+
+    def _before_write(self, base):
+        # A split tree may take many requests to verify. Recheck both remote
+        # and local state immediately before each subsequent mutation.
+        require(self.head(write=True) == base, "asset main changed", 4)
         if self.guard is not None:
             self.guard()
         self.write_attempted = True
@@ -172,19 +300,24 @@ class Store:
         """Stage one exact tree, fast-forward once, then confirm by independent reads."""
         self.write_attempted = False
         _sha(base)
-        require(type(writes) is dict and all(_managed(p) and type(b) is bytes
-                                             for p, b in writes.items()), "invalid asset write", 4)
+        require(type(writes) is dict and len(writes) <= MAX_WRITES, "invalid owner write batch", 4)
+        writes = writes.copy()
+        for path, raw in writes.items():
+            require(_managed(path) and type(raw) is bytes, "invalid asset write", 4)
+            _check_path(path)
+            _check_size(path, len(raw))
+        require(sum(map(len, writes.values())) <= MAX_REQUEST_BYTES, "owner write batch too large", 4)
         require(self._main() == base, "asset main changed", 4)
         tree, entries = self._snapshot(base)
         expected, changes = entries.copy(), []
         for path, raw in sorted(writes.items()):
-            oid = _blob_id(raw)
+            oid = _git_id(b"blob", raw)
             if path in entries:
                 old = entries[path]
                 require(old, "asset path is a directory", 4)
                 if old[1:] == (oid, len(raw)) and self.read(base, path) == raw:
                     continue
-                require(path in PROJECTIONS, "immutable asset conflict", 4)
+                require(_projection(path), "immutable asset conflict", 4)
             parent = path.rpartition("/")[0]
             while parent:
                 require(expected.setdefault(parent, None) is None, "asset directory conflict", 4)
@@ -195,24 +328,27 @@ class Store:
                 raise Error("expected UTF-8 owner asset", 4) from None
             changes.append(dict(path=path, mode="100644", type="blob", content=content))
             expected[path] = "100644", oid, len(raw)
-        require(self.head(write=True) == base, "asset main changed", 4)
+        require(len(expected) <= MAX_ENTRIES and sum(v is None for v in expected.values()) <= MAX_DIRECTORIES,
+                "owner Git tree too large", 4)
+        body = dict(base_tree=tree, tree=changes)
+        require(len(encode(body)) <= MAX_REQUEST_BYTES, "encoded Git tree request too large", 4)
         if not changes:
+            require(self.head(write=True) == base, "asset main changed", 4)
             return base
 
         git = self._route + "/git/"
-        self._before_write()
-        staged = _api(git + "trees", "POST", dict(base_tree=tree, tree=changes))
+        self._before_write(base)
+        staged = _api(git + "trees", "POST", body)
         target = _sha(staged.get("sha"))
         require(self._tree(target) == expected, "unexpected staged tree", 4)
-        self._before_write()
+        self._before_write(base)
         commit = _api(git + "commits", "POST", dict(message="Update owner assets",
                                                      tree=target, parents=[base]))
         sha, parents = _sha(commit.get("sha")), commit.get("parents")
         require(sha != base and _object(commit.get("tree")).get("sha") == target
                 and type(parents) is list and len(parents) == 1
                 and _object(parents[0]).get("sha") == base, "unexpected staged commit", 4)
-        require(self.head(write=True) == base, "asset main changed", 4)
-        self._before_write()
+        self._before_write(base)
         try:
             _api(git + "refs/heads/main", "PATCH", dict(sha=sha, force=False))
         except Error:
@@ -221,7 +357,7 @@ class Store:
         try:
             require(self.head() == sha and self._snapshot(sha) == (target, expected)
                     and all(self.read(sha, p) == raw for p, raw in writes.items())
-                    and self._main() == sha,
+                    and self.head() == sha,
                     "unconfirmed owner asset update", 5)
         except Error:
             raise Unconfirmed(sha) from None

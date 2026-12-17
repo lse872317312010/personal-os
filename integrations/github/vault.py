@@ -7,9 +7,13 @@ from contextlib import closing
 from ecosystem import handoff
 from ecosystem.core import Registry, decode, digest, encode, require
 
+from . import catalog_pages as pages
+
 SHA = r"[a-f0-9]{64}"
 SITE = r"https://[a-z0-9][a-z0-9-]{0,62}\.[a-z0-9][a-z0-9-]{0,62}\.chatgpt\.site"
-LIMIT = 512
+# Keep legacy links and catalogs byte-identical. Switch to the paged format
+# before a new link could exceed a browser fragment's supported size.
+INLINE_ROWS = 48
 CATALOG = "catalog.json"
 POLICY = "policy.json"
 TYPES = {"pwm.pulse": "PWM 单周期电流仿真", "quantos.costs": "QuantOs 成本对账",
@@ -96,12 +100,23 @@ def _directory(rows, grant):
                 entries=sorted(rows.values(), key=lambda r: (r["kind"], r["variant"], r["sha256"])))
 
 
-def _parse_index(doc, grant, files):
+def _record_paths(kind, sha):
+    return f"records/{kind}/{sha}.json", f"records/{kind}/{sha[0]}/{sha[:2]}/{sha}.json"
+
+
+def _parse_index(doc, grant, files, read_file=None, read_batch=None):
     from .finding import checked_title
-    require(type(doc) is dict and type(doc.get("entries")) is list and len(doc["entries"]) <= LIMIT,
-            "invalid asset list", 4)
+    require(type(doc) is dict, "invalid asset list", 4)
+    paged = doc.get("schema") == pages.SCHEMA
+    if paged:
+        require(read_file is not None, "missing catalog reader", 4)
+        entries = pages.read(doc, digest(serialize(grant)), files, read_file, read_batch)
+    else:
+        entries = doc.get("entries")
+        require(type(entries) is list and not any(p.startswith("catalog/") for p in files),
+                "invalid asset list or unexpected pages", 4)
     rows = {}
-    for r in doc["entries"]:
+    for r in entries:
         require(type(r) is dict and set(r) == {"kind", "variant", "title", "state", "evidence", "sha256",
                                                "blob", "size", "path"}, "invalid directory fields", 4)
         k, sha = r["kind"], r["sha256"]
@@ -114,7 +129,7 @@ def _parse_index(doc, grant, files):
         require(title == r["title"], "unexpected catalog title", 4)
         path = r["path"]
         require(type(path) is str and
-                (path == f"records/{k}/{sha}.json" or
+                (path == _record_paths(k, sha)[0] or (paged and path == _record_paths(k, sha)[1]) or
                  (k == "pwm.pulse" and re.fullmatch(handoff.FOLDER + "/" + SHA + r"\.json", path))),
                 "unsafe asset locator", 4)
         require(path in files and type(r["size"]) is int and 0 < r["size"] <= handoff.MAX_HANDOFF_BYTES
@@ -130,23 +145,30 @@ def _parse_index(doc, grant, files):
             "asset directory is incomplete", 4)
     require(all(p in rows and rows[p]["kind"] != "finding" for r in rows.values() for p in r["evidence"]),
             "research needs primary evidence", 4)
-    require(encode(doc) == encode(_directory(rows, grant)), "catalog not bound to owner policy", 4)
+    if not paged:
+        require(encode(doc) == encode(_directory(rows, grant)), "catalog not bound to owner policy", 4)
     return rows
 
 
-def _navigation(doc):
+def _navigation(doc, entries=None):
     """Non-prose viewer input. No actual results, receipts, paths, personal labels or commands."""
-    entries = doc["entries"]
+    paged = doc["schema"] == pages.SCHEMA
+    entries = list(entries) if paged else doc["entries"]
     positions = {r["sha256"]: i for i, r in enumerate(entries)}
-    return [1, digest(serialize(doc)), [
-        [10 if r["path"].startswith("records/pwm.pulse/") else CODES[r["variant"]], r["path"].split("/")[-1][:-5],
-         [positions[p] for p in r["evidence"]]] for r in entries
-    ]]
+    rows = []
+    for r in entries:
+        code = 10 if r["path"].startswith("records/pwm.pulse/") else CODES[r["variant"]]
+        if r["path"].count("/") == 4:
+            code += 16
+        rows.append([code, r["path"].split("/")[-1][:-5], [positions[p] for p in r["evidence"]]])
+    return [2 if paged else 1, digest(serialize(doc)), rows]
 
 
 def _view(grant, doc):
     if not grant["site"]:
         return None
+    if doc["schema"] == pages.SCHEMA:
+        return grant["site"] + "/#assets/v2-" + digest(serialize(doc))
     body = base64.urlsafe_b64encode(encode(_navigation(doc))).decode().rstrip("=")
     return grant["site"] + "/#assets/" + body if len(body) <= 7000 else grant["site"] + "/#assets"
 
@@ -154,6 +176,18 @@ def _view(grant, doc):
 def _readme(grant, doc):
     lines = ["# Personal OS · 私有资产目录", "",
              "此目录由 POS 在归档时更新。原件按内容版本保存，候选只用于复查。", ""]
+    if doc["schema"] == pages.SCHEMA:
+        lines.extend([f"共 {doc['total']} 项 · {len(doc['pages'])} 页", ""])
+        if grant["site"]:
+            lines.extend([f"[在私有 Site 核对本版目录]({_view(grant, doc)})", "",
+                          "页面显示的目录摘要必须与此版本一致。若尚未同步，可在浏览器本地打开导出的目录。", ""])
+        lines.extend(["[目录清单](catalog.json) · [目录分片](catalog/pages) · [归档范围](policy.json)", "",
+                      "在 personal-os 工作区按问题找证据或分页列出记录。", "",
+                      "    python3 -B -S pos --read-only vault recall --check-matches --query '研究主题'",
+                      "    python3 -B -S pos --read-only vault list", "",
+                      "需要离线核对时，用只读命令 vault export 将完整目录保存到工作区外的新私有文件。"
+                      "导出含私人标题，勿贴入日志或提交到代码仓库。任务状态和执行许可不随目录转移。", ""])
+        return "\n".join(lines).encode()
     if grant["site"]:
         lines.extend([f"[在私有 Site 打开资产目录]({_view(grant, doc)})", "",
                       "链接仅携带类别、文件标识和依赖关系。大型目录可在 Site 中直接打开 catalog.json。", ""])
@@ -211,10 +245,11 @@ class Vault:
         self.pending = {}
         self.cache = {}
         self.previous = None
+        self.manifest = None
         if initialize and POLICY not in self.files:
             require(not self.pinned and not {CATALOG, "README.md"}.intersection(self.files)
-                    and all(re.fullmatch(handoff.FOLDER + "/" + SHA + r"\.json", p) for p in self.files)
-                    and len(self.files) <= LIMIT, "inspect existing private files before enrollment", 4)
+                    and all(re.fullmatch(handoff.FOLDER + "/" + SHA + r"\.json", p) for p in self.files),
+                    "inspect existing private files before enrollment", 4)
             self.rows = {}
             sources = set()
             for path in self.files:
@@ -225,6 +260,7 @@ class Vault:
                 sources.add(info["source"])
             self.grant = policy(store, site, sorted(sources))
             self.pending[POLICY] = serialize(self.grant)
+            require(len(self.pending[POLICY]) <= 65536, "owner policy exceeds its byte budget", 4)
         else:
             require(POLICY in self.files and CATALOG in self.files and "README.md" in self.files,
                     "owner vault has not been configured or is incomplete", 3)
@@ -237,8 +273,15 @@ class Vault:
             self.previous = self._read(CATALOG)
             catalog = decode(self.previous)
             require(self.previous == serialize(catalog), "noncanonical asset catalog", 4)
-            self.rows = _parse_index(catalog, self.grant, self.files)
+            read_pages = getattr(store, "read_pages", None)
+            batch = (lambda paths: read_pages(self.base, paths)) if read_pages is not None else None
+            self.rows = _parse_index(catalog, self.grant, self.files, self._read, batch)
             self._check_readme(catalog)
+            if catalog["schema"] == pages.SCHEMA:
+                # A large read can span many network calls. Check the owner,
+                # private repository and *current* branch even for history.
+                require(store.head() == main, "asset main changed during catalog read", 4)
+            self.manifest = catalog
 
     def _read(self, path, limit=handoff.MAX_HANDOFF_BYTES):
         require(path in self.files and 0 < self.files[path]["size"] <= limit, "missing or oversized asset", 4)
@@ -248,14 +291,41 @@ class Vault:
         require(self.files["README.md"]["sha"] == _blob(_readme(self.grant, catalog)),
                 "owner directory has been edited outside POS", 4)
 
-    def info(self, *, entries=False):
-        doc = _directory(self.rows, self.grant)
+    def _projection(self):
+        paged = self.manifest is not None and self.manifest["schema"] == pages.SCHEMA
+        if self.previous is not None:
+            require(serialize(self.manifest) == self.previous, "unpublished directory changes", 4)
+            if not paged:
+                require(all(self.rows.get(r["sha256"]) == r for r in self.manifest["entries"]),
+                        "cannot replace historical directory rows", 4)
+        if paged or (self.pending and len(self.rows) > INLINE_ROWS):
+            return pages.build(list(self.rows.values()), digest(serialize(self.grant)),
+                               files=self.files, previous=self.manifest)
+        return _directory(self.rows, self.grant), {}
+
+    def info(self, *, entries=False, offset=0, limit=32, evidence=None):
+        doc = self.manifest if self.manifest and not self.pending else self._projection()[0]
         report = dict(schema="pos.owner-vault/1", repository=f"{self.store.login}/personal-os-assets",
                       commit=self.base, catalog_sha256=digest(serialize(doc)), total=len(self.rows),
                       site=_view(self.grant, doc), permits_execution=False)
         if entries:
-            report["entries"] = doc["entries"]
+            if evidence is not None:
+                require(_hex(evidence) and evidence in self.rows and self.rows[evidence]["kind"] != "finding",
+                        "unknown primary evidence", 3)
+            source = [r for r in self.rows.values() if evidence is None or evidence in r["evidence"]]
+            report.update(pages.window(len(source), offset, limit), entry_total=len(source),
+                          entries=source[offset:offset+limit])
         return report
+
+    def export(self):
+        """Explicit local export for the read-only viewer. Contains no asset bodies."""
+        require(self.manifest is not None and not self.pending, "unpublished directory changes", 4)
+        parts = []
+        if self.manifest["schema"] == pages.SCHEMA:
+            rows = list(self.rows.values())
+            parts = [pages.page(i // pages.ROWS, rows[i:i+pages.ROWS]) for i in range(0, len(rows), pages.ROWS)]
+        return {"schema": "pos.owner-export/1", "commit": self.base, "catalog_sha256": digest(self.previous),
+                "manifest": self.manifest, "pages": parts}
 
     def _admit(self, row, info):
         if row["kind"] == "pwm.pulse":
@@ -272,7 +342,7 @@ class Vault:
             path = saved["path"]
             raw = self._read(path)
             row, info = _inspect(saved["kind"], raw)
-            if saved["kind"] == "pwm.pulse" and path == f"records/pwm.pulse/{sha}.json":
+            if path in _record_paths(saved["kind"], sha):
                 row["path"] = path
             require(encode(saved) == encode(row), "owner asset differs from catalog", 4)
             self._admit(row, info)
@@ -295,8 +365,9 @@ class Vault:
             if kind == "pwm.pulse" and (path in self.files or path in self.pending):
                 # Other receipts of one experiment are separate immutable observations.
                 row["path"] = path = f"records/{kind}/{sha}.json"
-            require(len(self.rows) < LIMIT and path not in self.files and path not in self.pending,
-                    "owner directory full or immutable record exists", 4)
+            if path.startswith("records/") and len(self.rows) >= INLINE_ROWS:
+                row["path"] = path = _record_paths(kind, sha)[1]
+            require(path not in self.files and path not in self.pending, "immutable record exists", 4)
             self.rows[sha] = row
             self.pending[path] = raw
             self.cache[sha] = result
@@ -305,18 +376,29 @@ class Vault:
             self.stage("finding", lesson)
         return sha
 
-    def publish(self):
+    def changes(self):
+        """Plan the complete, non-destructive Git transaction, including any changed pages."""
         require(not self.pinned, "historical snapshots are read-only", 4)
-        doc = _directory(self.rows, self.grant)
-        data = serialize(doc)
+        doc, changed = self._projection()
+        root = serialize(doc)
+        if self.pending or root != self.previous:
+            require(len(root) <= handoff.MAX_HANDOFF_BYTES, "oversized catalog root", 4)
+            changed.update(self.pending)
+            changed[CATALOG] = root
+            changed["README.md"] = _readme(self.grant, doc)
+        return doc, changed
+
+    def publish(self):
+        doc, writes = self.changes()
         before = self.base
-        staged = [r["sha256"] for r in doc["entries"] if r["path"] in self.pending]
-        if self.pending or data != self.previous:
-            self.pending[CATALOG] = data
-            self.pending["README.md"] = _readme(self.grant, doc)
-            self.base = self.store.publish(before, dict(self.pending))
+        staged = [r["sha256"] for r in self.rows.values() if r["path"] in self.pending]
+        if writes:
+            self.base = self.store.publish(before, writes)
             self.files = self.store.files(self.base)
-            self.previous = data
+            self.previous = writes[CATALOG]
+            self.manifest = doc
+            if "entries" in doc:
+                self.rows = {r["sha256"]: r for r in doc["entries"]}
             self.pending.clear()
         else:
             require(self.store.head() == before, "owner catalog advanced during check", 4)
@@ -326,7 +408,7 @@ class Vault:
                                          catalog_sha256=status["catalog_sha256"], deployed=False)
         return status
 
-    def recall(self, *, query=None, sha=None, check_matches=False):
+    def recall(self, *, query=None, sha=None, check_matches=False, offset=0, limit=32):
         """Search locally at the pinned revision. A query never goes to GitHub."""
         require((query is None) != (sha is None), "choose a question or a file digest")
         require(not check_matches or query is not None, "--check-matches requires --query")
@@ -338,14 +420,15 @@ class Vault:
         else:
             from .owner_search import select
             hits, excluded = select(self.rows, query)
+        result.update(pages.window(len(hits), offset, limit), match_total=len(hits))
         if not hits:
             return dict(result, state="no_match", matches=[])
         hits.sort()
-        choices = [self.rows[h] for h in hits]
+        choices = [self.rows[h] for h in hits[offset:offset+limit]]
         if len(hits) > 1:
             if check_matches:
                 result["checked"] = []
-                if len(hits) <= 4 and all(r["kind"] != "finding" for r in choices):
+                if len(choices) == len(hits) <= 4 and all(r["kind"] != "finding" for r in choices):
                     result.update(checked=self._results(hits), **self._linked(hits, excluded))
             return dict(result, state="multiple", matches=choices, selected=None)
         key = hits[0]
@@ -359,7 +442,8 @@ class Vault:
         matched = set(hits)
         linked = [r for h, r in self.rows.items() if h not in excluded and matched.intersection(r["evidence"])]
         notes = [r for r in linked if matched.issuperset(r["evidence"])][:8]
-        return {"findings": self._results(r["sha256"] for r in notes), "more_findings": len(linked) > len(notes)}
+        return {"findings": self._results(r["sha256"] for r in notes), "finding_total": len(linked),
+                "more_findings": len(linked) > len(notes)}
 
     def _results(self, keys):
         return [{"sha256": h, "result": self.inspect(h)} for h in keys]
