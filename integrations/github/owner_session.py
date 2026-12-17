@@ -189,7 +189,7 @@ def _input(args):
 def execute(args):
     action = args.action
     dry = action == "save" and args.dry_run
-    require(not args.read_only or action in ("status", "list", "audit", "recall") or dry,
+    require(not args.read_only or action in ("status", "list", "audit", "recall", "view") or dry,
             "read-only owner vault command", 4)
     home = directory(True, catalog_only=True)
     if action == "status":
@@ -201,6 +201,14 @@ def execute(args):
     if action == "save":
         kind, payload = _input(args)
     current = _marker(home)
+    if action == "view":
+        from integrations.codex import owner_view
+        require(current is not None and not _paused(home), "owner capture is not active", 4)
+        require(not sys.stdin.isatty(), "expected minimal Site facts on stdin", 4)
+        raw = handoff.read_input(sys.stdin.buffer, 4096, args.timeout)
+        require(0 < len(raw) <= 4096, "invalid Site facts size", 4)
+        facts = decode(raw)
+        owner_view.check(facts)
     if action == "resume":
         paused_at_start = None
         if _paused(home):
@@ -221,6 +229,10 @@ def execute(args):
     vault = Vault(store, commit=getattr(args, "commit", None))
     if current is not None:
         _check_binding(vault, current)
+    if action == "view":
+        plan = owner_view.prepare(vault, args.expect, facts)
+        require(_marker(home) == current and not _paused(home), "owner capture changed", 4)
+        return plan
     if action == "resume":
         if paused_at_start is not None:
             local = _release(home, paused_at_start, current, vault)
