@@ -84,6 +84,15 @@ class Match(unittest.TestCase):
         extra["y"] = record("finding", "新方法适用吗", "question", "p1")
         self.assertCountEqual(match(extra, "找新方法适用吗这张卡片"), ["x", "y"])
 
+    def test_no_substitution_when_an_explicit_title_is_missing(self):
+        small = {k: ROWS[k] for k in ("p2", "d")}
+        for title in ("第一组可能的误差这张卡片", "第一组可能的误差这两张卡片", "《缺失的标题》的研究卡",
+                      "之前丢失的那张结论卡"):
+            with self.subTest(title=title):
+                self.assertEqual(match(small, "找" + title), [])
+                self.assertEqual(match(small, "研究卡片，不看" + title), ["d"])
+        self.assertEqual(match(small, "哪些研究卡片"), ["d"])
+
     def test_unrelated_work_does_not_expand_to_all_notes(self):
         for q in ("之前拍摄的镜头有什么研究结论？", "研究一下周末安排", "会议结论", "清理空仓库",
                   "CI pipeline", "smart home", "获客成本", "音频波形降噪", "不查回测", "结"):

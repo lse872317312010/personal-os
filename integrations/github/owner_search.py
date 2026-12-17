@@ -29,6 +29,7 @@ _NOTES = {"结论": "conclusion", "反例": "counterexample", "方法": "method"
           "问题卡": "question",
           "待研究": "question"}
 _CARD_WORDS = ("卡片", "研究摘要", "研究笔记", "研究卡", "方法卡", "反例卡", "结论卡", "问题卡")
+_SPECIFIC = re.compile(r"[这那](?:[一二两三四五六七八九十百\d]+)?张(?:研究|结论|反例|方法|问题)?卡|《[^》]+》")
 _OMIT = re.compile(r"^(?:先)?(?:别看|不看|不用看|不要看|不要查|不查|不考虑|排除|略过)|(?:先)?(?:放一边|不看|不查|不考虑)$")
 
 
@@ -111,6 +112,9 @@ def _matches(rows, q):
         # Card titles already matched above narrow a card request, including
         # when it is an exclusion. Words in a title need not be its type.
         named = set(hits) - originals
+        if not named and _SPECIFIC.search(q):
+            # An absent named item must not select or exclude the whole category.
+            return []
         hints = q
         for h in sorted(named):
             hints = hints.replace(_normalize(rows[h]["title"]), " ")
