@@ -165,6 +165,8 @@ def parser():
     search.add_argument("--offset", type=int, default=0)
     read = actions.add_parser("read", help="Retrieve and verify one pinned OEAL text file")
     read.add_argument("ref")
+    read.add_argument("--repo", type=Path, help="Read only from this local Git repository")
+    read.add_argument("--expect-sha256", help="Require the original file digest from a prior handoff")
     refresh = actions.add_parser("sync", help="Append newly published OEAL references")
     refresh.add_argument("--repo", type=Path, required=True)
     refresh.add_argument("--publish", action="store_true", help="Write only to indexes/oeal")

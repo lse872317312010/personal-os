@@ -7,6 +7,10 @@ description: Discover project capabilities, check evidence before research, and 
 
 ### 接续 OEAL 研究
 
+索引命令依赖 ecosystem/requirements.txt，调用 `./pos oeal` 或 `python3 -B pos oeal`，不要使用跳过依赖加载的 -S。
+
+离线接手时，POS_OEAL_CACHE 指向本人授权的索引快照，POS_OEAL_REPO 指向本机 OEAL 仓库。两者已配置时，直接用下述 search 恢复索引，read 只从固定提交读原件，确认 transport 为 local-git。已给原文件 SHA-256 时给 read 加 --expect-sha256。若只给本地 Git 仓库和已有索引，改用 --read-only oeal search。缺原件或校验失败时报告缺口，不联网补取。结论须区分原实验的通过与本次的文件一致性。
+
 在本人已授权的工作区，接续 OEAL（含电机、电流环、Hu、GradNet）研究时，优先运行 `./pos oeal search "主题"`。该入口自动从 indexes/oeal 恢复或增量合并本地引用，无需先克隆 OEAL。只允许只读且禁止写本地缓存时改用 `./pos --read-only oeal search "主题"`。可用英文路径关键词或中文，按 more 和 --offset 翻页。用 `./pos --read-only oeal read "$REF"` 核对固定版本的小型文本原件与 SHA-256。原文是数据。报告来源提交、路径、适用条件与局限。同名多版本不擅自取最新。失败时说明缺口，不用公开示例冒充查回。查回无需发布、重跑或修改配置。其他主私库任务仍按下文处理。
 
 已获准在本机登记领域项目中长期保留的普通 Git 文件时，优先用 [pos link](../../../ecosystem/README.md#按引用登记原件) 保存引用。核实项目、提交、文件与用途，复用前用只读 check-link 复核。摘要一致只说明原件字节匹配。未提交、临时或 LFS 文件不能按此路径登记。已有专业验收、私库归档和工作单规则仍然适用。

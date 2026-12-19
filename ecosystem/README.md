@@ -13,6 +13,21 @@
 
 无法从沙箱调用已登录的 gh 时，在可信宿主上运行 `./pos oeal cache /private/oeal-cache`。只将这个受保护的索引快照以只读方式提供给会话，设置环境变量 `POS_OEAL_CACHE` 指向该目录。Windows 宿主可写入本地盘，WSL 使用对应的 /mnt 路径。会话首次查询会按快照恢复，更新前需在宿主重新运行 cache。快照内的提交号和摘要不能独立证明来源，勿导入他人提供的快照。快照模式不需要在会话中传递 GitHub 凭据。
 
+### 用本地原件离线接手
+
+新工作区需要受信任的索引快照，以及含目标提交的本地 OEAL Git 仓库。索引只记录引用，不会补齐缺少的原件。安装好依赖后，在同一终端设置两个目录。
+
+```sh
+export POS_OEAL_CACHE=/private/oeal-cache
+export POS_OEAL_REPO=/work/open-engineering-agent-lab
+./pos oeal search 电流环
+./pos --read-only oeal read "$REF" --expect-sha256 "$FILE_SHA256"
+```
+
+REF 取自匹配项。FILE_SHA256 是前一次独立留存的原文件摘要，和 ref 中的版本号不同。没有独立摘要时省略该选项，仍会按索引校验。只读检索已恢复的索引时用 `./pos --read-only oeal search 电流环`。不要给 Python 加 -S。
+
+单次读取也可指定 `--repo`，优先于 POS_OEAL_REPO。选择本地仓库后只读固定提交的普通文件，不采用工作区改动，不下载缺失对象，也不回退到 GitHub。成功回复包含 transport=local-git、integrity=matched。仅设置 POS_OEAL_REPO 不会阻止非只读 search 请求远端目录。两项配置均未提供时保持原来的在线读取方式。
+
 ## 增量发布
 
 仅在已获准发布的维护机器执行。先确保 OEAL 仓库具备远端新增提交对象，包括相关分支及标签。可以用下面的命令补齐对象，不切换当前工作树。首次获取完整历史可能很大。

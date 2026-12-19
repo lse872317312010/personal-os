@@ -9,14 +9,16 @@ from pathlib import Path
 from urllib.parse import quote
 from urllib.request import urlopen
 
+from ecosystem.archive import git
 from ecosystem.core import Error, Registry, decode, digest, directory, encode, require
-from ecosystem.git_link import manifest
+from ecosystem.git_link import manifest, pinned_blob
 from .owner_store import Store, _api, _check_path, _sha
 
 PROJECT = "open-engineering-agent-lab"
 SOURCE = "lse872317312010/" + PROJECT
 BRANCH = "indexes/oeal"
 STATE = "oeal-pages.json"
+MAX_TEXT = 512000
 
 
 def retry_read(operation, *args):
@@ -181,19 +183,29 @@ def restore(reg, repo, head, catalog):
     return dict(commit=head, total=len(refs), added=added, downloaded_pages=len(changes))
 
 
-def read(reg, ref):
+def read(reg, ref, *, repo=None, expected=None, timeout=30):
     doc = reg.get("asset", ref)
     path = doc["location"][4:]
     require(doc == manifest(PROJECT, _sha(doc["source"]), path, doc["sha256"],
-                            doc["title"], doc["conditions"], []), "expected OEAL Git reference", 4)
+                            doc["title"], doc["conditions"], doc["dependencies"]),
+            "expected OEAL Git reference", 4)
     _check_path(path)
-    url = f"https://raw.githubusercontent.com/{SOURCE}/{doc['source']}/{quote(path)}"
-    with urlopen(url, timeout=30) as response:
-        raw = response.read(512001)
-    require(len(raw) <= 512000, "large file; use check-link with local checkout", 4)
+    require(expected is None or expected == doc["sha256"], "handoff digest mismatch", 4)
+    if repo is not None:
+        oid = pinned_blob(repo, doc["source"], path, timeout)
+        size = int(git(repo, timeout, "cat-file", "-s", oid))
+        require(size <= MAX_TEXT, "large file; use check-link with local checkout", 4)
+        raw = git(repo, timeout, "cat-file", "blob", oid)
+    else:
+        url = f"https://raw.githubusercontent.com/{SOURCE}/{doc['source']}/{quote(path)}"
+        with urlopen(url, timeout=timeout) as response:
+            raw = response.read(MAX_TEXT + 1)
+    require(len(raw) <= MAX_TEXT, "large file; use check-link with local checkout", 4)
+    require(not raw.startswith(b"version https://git-lfs.github.com/spec/"), "LFS pointer only", 4)
     require(digest(raw) == doc["sha256"], "OEAL source checksum mismatch", 4)
     require(b"\0" not in raw, "binary file; use check-link with a local checkout", 4)
     return dict(ref=ref, source=doc["source"], path=path, sha256=doc["sha256"],
+                transport="local-git" if repo is not None else "github",
                 integrity="matched", text=raw.decode("utf-8"))
 
 
@@ -212,7 +224,12 @@ def execute(a):
     reg = Registry(directory(readonly), a.timeout, readonly=readonly)
     with closing(reg.db):
         if a.action == "read":
-            return read(reg, a.ref)
+            repo = a.repo
+            if repo is None and "POS_OEAL_REPO" in os.environ:
+                local = os.environ["POS_OEAL_REPO"]
+                require(local.strip(), "empty POS_OEAL_REPO")
+                repo = Path(local)
+            return read(reg, a.ref, repo=repo, expected=a.expect_sha256, timeout=a.timeout if repo else 30)
         info = {} if readonly else restore(reg, *(snapshot() if a.action == "sync" else source()))
         if a.action == "sync":
             return dict(info, update=update_info)
