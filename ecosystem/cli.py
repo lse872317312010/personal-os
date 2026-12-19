@@ -154,6 +154,20 @@ def parser():
     for name in ("intent", "status"):
         sub.add_parser(name)
     vault_commands(sub.add_parser("vault", help="Owner asset retrieval and opt-in publication"))
+    oeal = sub.add_parser("oeal", help="Restore, query or refresh the private OEAL locator index")
+    actions = oeal.add_subparsers(dest="action", required=True)
+    actions.add_parser("restore", help="Merge missing or changed index pages into POS_HOME")
+    cache = actions.add_parser("cache", help="Stage checked index pages for a separate offline client")
+    cache.add_argument("path", type=Path)
+    search = actions.add_parser("search", help="Restore automatically, then search pinned references")
+    search.add_argument("query")
+    search.add_argument("--limit", type=int, default=12)
+    search.add_argument("--offset", type=int, default=0)
+    read = actions.add_parser("read", help="Retrieve and verify one pinned OEAL text file")
+    read.add_argument("ref")
+    refresh = actions.add_parser("sync", help="Append newly published OEAL references")
+    refresh.add_argument("--repo", type=Path, required=True)
+    refresh.add_argument("--publish", action="store_true", help="Write only to indexes/oeal")
     portable = sub.add_parser("portable", help="Independent public PWM trial, separate from pinned jobs")
     portable.add_argument("--store", type=Path, help="dedicated local authority for task operations")
     portable_commands(portable)
@@ -281,6 +295,17 @@ def parser():
     pack.add_argument("--receipt", help="Use a particular original simulation receipt")
     pack.add_argument("--owner-private", required=True, action="store_true",
                       help="Only for a separately authorized private destination")
+    link = sub.add_parser("link", help="Index a committed file without storing its contents")
+    link.add_argument("--repo", required=True, type=Path)
+    link.add_argument("--project", required=True)
+    link.add_argument("--commit", required=True)
+    link.add_argument("--path", required=True)
+    link.add_argument("--title", required=True)
+    link.add_argument("--conditions", required=True)
+    link.add_argument("--depends-on", action="append", default=[])
+    check_link = sub.add_parser("check-link", help="Check pinned Git bytes against an indexed link")
+    check_link.add_argument("ref")
+    check_link.add_argument("--repo", required=True, type=Path)
     reg = sub.add_parser("register")
     reg.add_argument("kind", choices=("asset", "receipt"))
     reg.add_argument("file", type=Path)
@@ -297,7 +322,7 @@ def parser():
     ctl = sub.add_parser("control")
     ctl.add_argument("action", choices=jobs.TRANSITIONS)
     ctl.add_argument("ref")
-    for q in (reg, run, submit, ctl, recover):
+    for q in (reg, run, submit, ctl, recover, link):
         q.add_argument("--key", required=True)
     return p
 
@@ -362,6 +387,12 @@ def read_submission(stream, timeout):
 
 def dispatch(reg, a):
     cmd = a.cmd
+    if cmd in ("link", "check-link"):
+        from .git_link import register, check
+        if cmd == "check-link":
+            return check(reg, a)
+        require(not a.read_only, "link requires a writable index", 4)
+        return register(reg, a)
     if cmd == "recover" and a.status:
         return jobs.recovery_status(reg, a.key)
     paged = hasattr(a, "limit")
@@ -462,7 +493,7 @@ def _open_registry(a):
         return Registry(directory(True), a.timeout, readonly=True)
 
     # Only commands targeting an existing record opt out of normal initialization.
-    lookup = a.cmd in ("show", "trace", "payload", "receipt", "verify", "task", "attempts")
+    lookup = a.cmd in ("show", "trace", "payload", "receipt", "verify", "task", "attempts", "check-link")
     once = a.cmd == "node" and a.action == "resume-one"
     targeted = a.cmd == "checkpoint" or (a.cmd == "worker" and (a.expect is not None or a.from_submit))
     if not lookup and a.cmd not in ("submit", "control", "recover") and not once and not targeted:
@@ -489,6 +520,9 @@ def execute(options=None):
     if a.cmd == "vault":
         from integrations.github import owner_session
         return owner_session.execute(a)
+    if a.cmd == "oeal":
+        from integrations.github import oeal_index
+        return oeal_index.execute(a)
     if a.cmd == "outcome":
         if a.brief or a.timeline or a.from_brief is not None:
             require(not a.recorded_cases and a.admission_key is None and a.admission_snapshot is None,

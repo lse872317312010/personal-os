@@ -25,6 +25,7 @@ apps/personal_os_app/web/fonts/*.ttf
 
 # Local ecosystem registry, evidence and receipts
 /.pos/
+/.pos-env-local/
 
 # Locally exported private asset navigation
 owner-catalog.json

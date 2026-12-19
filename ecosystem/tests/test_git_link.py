@@ -1,0 +1,67 @@
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from ecosystem.cli import execute
+from ecosystem.core import Error, Registry, encode
+
+
+class GitLink(unittest.TestCase):
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.repo), *args]).decode().strip()
+
+    def invoke(self, *args):
+        with patch.object(sys, "argv", ["pos", *args]):
+            return execute()
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.repo = Path(folder.name)
+        self.home = self.repo / "index"
+        env = patch.dict(os.environ, POS_HOME=str(self.home))
+        env.start()
+        self.addCleanup(env.stop)
+        self.git("init", "-q")
+        self.data = b"sample\0" * 200000
+        (self.repo / "signal.bin").write_bytes(self.data)
+        (self.repo / "pointer").write_bytes(b"version https://git-lfs.github.com/spec/v1\n")
+        self.git("add", "signal.bin", "pointer")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.org",
+                 "-c", "commit.gpgsign=false", "commit", "-qm", "test")
+        self.args = ["link", "--repo", str(self.repo), "--project", "open-engineering-agent-lab",
+                     "--commit", self.git("rev-parse", "HEAD"), "--title", "sample",
+                     "--conditions", "synthetic", "--key", "example", "--path", "signal.bin"]
+
+    def test_pinned_metadata_only(self):
+        first = self.invoke(*self.args)
+        (self.repo / "signal.bin").write_bytes(b"changed")
+        self.assertEqual(first, self.invoke(*self.args))
+        check = self.invoke("--read-only", "check-link", first["ref"], "--repo", str(self.repo))
+        self.assertEqual(check["integrity"], "matched")
+        self.assertEqual(check["manifest"]["sha256"], hashlib.sha256(self.data).hexdigest())
+        self.assertEqual(check["bytes"], len(self.data))
+        reg = Registry(self.home, readonly=True)
+        self.addCleanup(reg.db.close)
+        self.assertEqual(list(reg.records("payload", "")), [])
+        self.assertEqual(len(list(reg.records("asset", ""))), 1)
+        self.assertNotIn(str(self.repo).encode(), encode(first))
+        with self.assertRaises(Error):
+            self.invoke("check-link", first["ref"], "--repo", str(self.repo / "missing"))
+        with patch("ecosystem.git_link.measure", return_value=("0" * 64, len(self.data))):
+            with self.assertRaisesRegex(Error, "digest mismatch"):
+                self.invoke("check-link", first["ref"], "--repo", str(self.repo))
+
+    def test_refuse_unpinned_or_missing(self):
+        for name in ("pointer", "missing", "../signal.bin", "*.bin"):
+            with self.subTest(name=name), self.assertRaises(Error):
+                self.invoke(*self.args[:-1], name)
+        with self.assertRaises(Error):
+            self.invoke(*self.args, "--commit", "HEAD")
+        with self.assertRaises(Error):
+            self.invoke("--read-only", *self.args)

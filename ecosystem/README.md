@@ -1,5 +1,49 @@
 # 在总控工作区复用研究
 
+## 在新机器上查回 OEAL
+
+在 POS 根目录使用 Python 3.12、Git、已登录本人的 GitHub CLI，并安装 ecosystem/requirements.txt。Windows 可用 `py -3.12 pos` 代替 `./pos`。不要迁移登录凭据。以下命令读取本人私库独立分支 indexes/oeal，主分支卡片、工作单和运行状态不在恢复范围。
+
+```sh
+./pos oeal search 电流环
+./pos --read-only oeal read "$REF"
+```
+
+从 matches 选择完整 ref。首次查询自动写入本地 POS_HOME，后续查询只补缺少、已改变或记录缺失的分片。用 `./pos oeal restore` 可单独执行。断网时用 `./pos --read-only oeal search 电流环` 查看已恢复记录。查询匹配历史版本，不能默认任何版本最新。read 按固定版本从公开 OEAL 仓库读取不超过 512000 字节的 UTF-8 文本，核对 SHA-256 后返回。大型原件和二进制使用本地 check-link，发布附件另行核对。摘要匹配不证明专业验收。
+
+无法从沙箱调用已登录的 gh 时，在可信宿主上运行 `./pos oeal cache /private/oeal-cache`。只将这个受保护的索引快照以只读方式提供给会话，设置环境变量 `POS_OEAL_CACHE` 指向该目录。Windows 宿主可写入本地盘，WSL 使用对应的 /mnt 路径。会话首次查询会按快照恢复，更新前需在宿主重新运行 cache。快照内的提交号和摘要不能独立证明来源，勿导入他人提供的快照。快照模式不需要在会话中传递 GitHub 凭据。
+
+## 增量发布
+
+仅在已获准发布的维护机器执行。先确保 OEAL 仓库具备远端新增提交对象，包括相关分支及标签。可以用下面的命令补齐对象，不切换当前工作树。首次获取完整历史可能很大。
+
+```sh
+git -C ../open-engineering-agent-lab fetch --no-tags origin 'refs/heads/*:refs/pos/inventory/heads/*' 'refs/tags/*:refs/pos/inventory/tags/*'
+./pos --timeout 60 oeal sync --repo ../open-engineering-agent-lab
+./pos --timeout 60 oeal sync --repo ../open-engineering-agent-lab --publish
+```
+
+默认仅预览。显式发布时将新增路径或内容版本追加到新分片，更新目录并恢复到本地。只扫描 GitHub 已发布的分支、标签端点与 Release 附件。旧版本保留，分支删除不会删除历史记录。只上传定位元数据，不上传原件、工作区修改或本地私有备注。并发发布冲突时重新预览。若网络中断，先查回远端目录确认是否已写入。不会启动后台进程。
+
+## 按引用登记原件
+
+领域项目已长期保留普通 Git 原件时，先确认项目和仓库相符。以下例子要求 OEAL 本地仓库已有指定提交，无需切换分支。
+
+```sh
+./pos link --repo ../open-engineering-agent-lab --project open-engineering-agent-lab \
+  --commit 0fa22bb490a06822de37bea952bf38402dd369fd \
+  --path evidence/toolkit/current-loop-design/2026-12-10/api-report.json \
+  --title 'OEAL B1 5A current-loop design' \
+  --conditions 'Native simulation only, 5 ms settling target. No hardware validation.' \
+  --key oeal-b1-api-0fa22bb
+./pos --read-only discover --query 'OEAL B1'
+./pos --read-only check-link "$REF" --repo ../open-engineering-agent-lab
+```
+
+将 REF 设为登记返回的 data.ref。可重复传入 --depends-on 关联已登记的上游版本。文件有新版本时用新提交和新 key。命令只读取本地 Git 对象，不读取未提交修改，不下载、不上传。禁止将仅存于临时目录的唯一副本当成长期归档。Git LFS 指针、符号链接及子模块不适用。
+
+本地 POS_HOME 索引只存描述和摘要。check-link 的 matched 表示内容一致，专业验收状态仍为 candidate。跨机时单独保存 data.manifest 为 UTF-8 JSON，在目标索引先登记依赖，再用 ./pos register asset manifest.json --key import-1 导入并复核。目标机需要可用的源仓库提交。仅移交清单无法恢复丢失的原件。此流程不改变私库的类型授权和已有专业归档。
+
 ## 按主题接手个人研究
 
 已开通的个人研究用[唯一私库](../docs/OWNER_ASSETS.md)。`python3 -B -S pos vault start --check-matches --query "去敏主题"` 核对已授权的个人目录并绑定当前 POS_HOME。只查历史用 `python3 -B -S pos --read-only vault recall --check-matches --query "去敏主题"`。`./pos vault stop` 可在当前工作区持久暂停自动归档。原生项目保留各自的执行和专业验收。工作单、恢复目录和私人索引仍在原节点。

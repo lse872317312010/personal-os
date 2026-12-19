@@ -7,10 +7,14 @@ from pathlib import PurePosixPath
 from .core import decode, digest, require
 
 
+def git_call(root, *args):
+    return dict(args=["git", "--no-replace-objects", "-c", "protocol.allow=never", "-C",
+                      str(root), *args],
+                env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""})
+
+
 def git(root, timeout, *args):
-    return subprocess.run(["git", "--no-replace-objects", "-c", "protocol.allow=never", "-C",
-                           str(root), *args], check=True, timeout=timeout, capture_output=True,
-                          env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}).stdout
+    return subprocess.run(**git_call(root, *args), check=True, timeout=timeout, capture_output=True).stdout
 
 
 def head(root, timeout):
