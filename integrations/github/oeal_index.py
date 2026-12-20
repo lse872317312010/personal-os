@@ -43,6 +43,16 @@ def contents(repo, rev, path, limit):
     return raw
 
 
+def release_manifest(row):
+    require(row["location"].startswith(f"https://github.com/{SOURCE}/releases/download/")
+            and re.fullmatch("GitHub release asset [0-9]+", row["source"]), "invalid release", 4)
+    doc = dict(schema="pos.asset/1", project=PROJECT, id="github.release", kind="evidence",
+               source=row["source"], title=row["title"], conditions=row["conditions"],
+               location=row["location"], sha256=row["sha256"], dependencies=[],
+               sharing="local-only", verification="candidate")
+    return dict(doc, version=digest(encode(doc)))
+
+
 def unpack(row):
     name, version = row["ref"].split("@")
     location = row["location"]
@@ -55,13 +65,8 @@ def unpack(row):
         doc = manifest(PROJECT, _sha(row["source"]), location[4:], row["sha256"],
                        row["title"], row["conditions"], [])
     else:
-        require(name == "github.release" and location.startswith(f"https://github.com/{SOURCE}/releases/download/")
-                and re.fullmatch("GitHub release asset [0-9]+", row["source"]), "invalid release", 4)
-        doc = dict(schema="pos.asset/1", project=PROJECT, id=name, kind="evidence",
-                   source=row["source"], title=row["title"], conditions=row["conditions"],
-                   location=location, sha256=row["sha256"], dependencies=[],
-                   sharing="local-only", verification="candidate")
-        doc["version"] = digest(encode(doc))
+        require(name == "github.release", "invalid release", 4)
+        doc = release_manifest(row)
     require(doc["version"] == version, "locator version mismatch", 4)
     return doc
 
@@ -184,13 +189,17 @@ def restore(reg, repo, head, catalog):
     return dict(commit=head, total=len(refs), added=added, downloaded_pages=len(changes))
 
 
-def pinned(reg, ref, expected):
-    doc = reg.get("asset", ref)
+def check_manifest(doc):
     path = doc["location"][4:]
     require(doc == manifest(PROJECT, _sha(doc["source"]), path, doc["sha256"],
                             doc["title"], doc["conditions"], doc["dependencies"]),
             "expected OEAL Git reference", 4)
     _check_path(path)
+
+
+def pinned(reg, ref, expected):
+    doc = reg.get("asset", ref)
+    check_manifest(doc)
     require(expected is None or expected == doc["sha256"], "handoff digest mismatch", 4)
     return doc
 
@@ -232,25 +241,29 @@ def compare(reg, a, repo):
 
 
 def execute(a):
-    require(not a.read_only or a.action in ("search", "read", "compare"), "read-only request", 4)
+    local_action = a.action in ("read", "compare", "audit")
+    require(not a.read_only or local_action or a.action == "search", "read-only request", 4)
     if a.action == "cache":
         return stage(a.path)
-    if a.action == "search":
+    if a.action in ("search", "audit"):
         filters = oeal_selection.selectors(a)
     if a.action == "sync":
         from .oeal_update import update
         update_info = update(a.repo, a.publish, a.timeout)
         if not a.publish:
             return update_info
-    readonly = a.read_only or a.action in ("read", "compare")
+    readonly = a.read_only or local_action
     reg = Registry(directory(readonly), a.timeout, readonly=readonly)
     with closing(reg.db):
-        if a.action in ("read", "compare"):
+        if local_action:
             repo = a.repo
             if repo is None and "POS_OEAL_REPO" in os.environ:
                 local = os.environ["POS_OEAL_REPO"]
                 require(local.strip(), "empty POS_OEAL_REPO")
                 repo = Path(local)
+            if a.action == "audit":
+                from .oeal_audit import audit
+                return audit(reg, repo, filters, a.expect_set, a.timeout, a.release_file)
             if a.action == "compare":
                 return compare(reg, a, repo)
             return read(reg, a.ref, repo=repo, expected=a.expect_sha256, timeout=a.timeout if repo else 30)

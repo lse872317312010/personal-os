@@ -53,6 +53,25 @@ REF 取自匹配项。FILE_SHA256 是前一次独立留存的原文件摘要，�
 
 单次读取也可指定 `--repo`，优先于 POS_OEAL_REPO。选择本地仓库后只读固定提交的普通文件，不采用工作区改动，不下载缺失对象，也不回退到 GitHub。成功回复包含 transport=local-git、integrity=matched。仅设置 POS_OEAL_REPO 不会阻止非只读 search 请求远端目录。两项配置均未提供时保持原来的在线读取方式。
 
+### 离线核验原件是否齐全
+
+在新机器恢复索引后，先检查要接手的资料。audit 仅读取现有 POS 索引、本地 Git 对象和明确指定的附件。核验 Git 原件须传入 --repo 或设置 POS_OEAL_REPO。缺失提交、树或文件时不会联网补取。核对 Git 文件不采用未提交的工作区改动。核验过程不写索引、不保存原件，也不执行实验。
+
+```sh
+./pos --read-only oeal search --path "$FILE"
+./pos --read-only oeal audit --repo "$LOCAL_OEAL" --path "$FILE" --expect-set "$SET"
+./pos --read-only --timeout 180 oeal audit --repo "$LOCAL_OEAL" --all
+./pos --read-only oeal audit --ref "$RELEASE_REF" --release-file "$ATTACHMENT"
+```
+
+- SET 取前一条相同精确查询的 match_set_sha256。--path、--ref、--sha256、--source-commit 可组合，检查全部命中项。零命中时不宣称齐全。全库检查须单独使用 --all，可能读取数 GB。--timeout 针对单个进程。
+- 成功返回报告表示核验流程结束。先看 match_total、git_refs、matched 和 issue_counts。git_complete 仅在有 Git 引用且全部匹配时为真。all_matched 还要求本次命中没有未核验项。每类问题最多给出三项 issue_examples，可用完整引用单查。
+- 发布附件须明确给出已有普通文件的路径。--release-file 可重复，也可与 --all 同用。文件名须与发布名一致，同名文件分开查。逐份核对文件摘要，未指定的记为 release_unchecked。git_matched 与 release_matched 分列，matched 为两者之和。release_bytes_hashed 单列本机读取的附件字节数。
+- 按固定提交核对普通文件的位置和原件 SHA-256。相同 Git 对象只读取一次，每条引用分别比对。blobs_hashed、bytes_hashed 按实际读取的文件对象统计。matched_by_access 按匹配的引用统计，text 可用 read，binary 包含小型二进制和非 UTF-8，large 超过 read 的字节上限。Git LFS 指针不算原件。
+- 完整性范围仅限本机已登记的候选。仍要核对索引是否为预期快照，专业验收另查原项目。缺失时可在获准的维护环境补齐所需提交后再验。不要用其他版本填补缺口。
+
+**换机复验。** 在原机保存核验范围和 match_set_sha256。新机在独立 POS_HOME 恢复目录，按相同条件和 --expect-set 核验。若提示结果已变，先核对两边快照和本机保留的历史版本。若仅缺 Git 对象，检查是否只取了主分支、浅历史或缺少标签。有些登记提交只在其他分支或标签的历史中。[维护机的获取命令](#增量发布)可在授权后向已有 OEAL 仓库补充远端分支与标签，不要求切换工作区。发布附件单独准备。全程无需向 POS 目录复制原件。
+
 ## 增量发布
 
 仅在已获准发布的维护机器执行。先确保 OEAL 仓库具备远端新增提交对象，包括相关分支及标签。可以用下面的命令补齐对象，不切换当前工作树。首次获取完整历史可能很大。

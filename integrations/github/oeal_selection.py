@@ -10,8 +10,9 @@ from .owner_store import _check_path
 
 def selectors(args):
     """Validate before opening an index or contacting the private repository."""
-    require(0 < args.limit <= 100 and args.offset >= 0, "invalid search page")
-    query = args.query
+    if args.action == "search":
+        require(0 < args.limit <= 100 and args.offset >= 0, "invalid search page")
+    query = getattr(args, "query", None)
     if query is not None:
         require(query.strip(), "expected nonempty search text")
     if args.path is not None:
@@ -25,7 +26,10 @@ def selectors(args):
         require(value is None or re.fullmatch("[0-9a-f]{64}", value), "expected full SHA-256")
     filters = dict(query=query.casefold() if query else None, path=args.path,
                    source_commit=args.source_commit, sha256=args.sha256, ref=args.ref)
-    require(any(filters.values()), "provide search text or an exact selector")
+    if args.action == "audit":
+        require(args.all != any(filters.values()), "choose --all or exact selectors for an audit")
+    else:
+        require(any(filters.values()), "provide search text or an exact selector")
     return filters
 
 
@@ -44,8 +48,8 @@ def matches(ref, doc, body, filters):
     return not filters["query"] or filters["query"] in body.decode().casefold()
 
 
-def search(reg, project, filters, *, limit, offset, expected):
-    """Bind pagination to the full result, independent of insertion order and page size."""
+def scan(reg, project, filters, *, expected, limit=None, offset=0):
+    """Capture the same version set for both pagination and offline checks."""
     total = 0
     page = []
     versions = Counter()
@@ -68,20 +72,25 @@ def search(reg, project, filters, *, limit, offset, expected):
         validate("asset", doc)
         contents.add(doc["sha256"])
         signature.update(bytes.fromhex(row["digest"]))
-        if offset <= total < offset + limit:
-            page.append(dict(ref=ref, title=doc["title"], location=doc["location"],
-                             source=doc["source"], sha256=doc["sha256"], conditions=doc["conditions"]))
+        if limit is None or offset <= total < offset + limit:
+            page.append((ref, doc))
         total += 1
 
     token = signature.hexdigest()
     require(expected is None or token == expected, "OEAL results changed; restart the search", 4)
-    for item in page:
-        item["location_total"] = versions[item["location"]]
+    return (dict(scope="local_index", match_total=total, content_total=len(contents), match_set_sha256=token),
+            page, versions)
+
+
+def search(reg, project, filters, *, limit, offset, expected):
+    info, records, versions = scan(reg, project, filters, expected=expected, limit=limit, offset=offset)
+    total = info["match_total"]
+    page = [dict(ref=ref, title=d["title"], location=d["location"], source=d["source"], sha256=d["sha256"],
+                 conditions=d["conditions"], location_total=versions[d["location"]]) for ref, d in records]
     # A keyword can narrow several versions to one title. It is never a version pin.
     selected = page[0]["ref"] if not filters["query"] and total == 1 and page else None
     more = offset + len(page) < total
-    return dict(scope="local_index", matches=page, match_total=total, content_total=len(contents), selected=selected,
-                match_set_sha256=token, offset=offset, more=more,
+    return dict(info, matches=page, selected=selected, offset=offset, more=more,
                 next_offset=offset + len(page) if more else None)
 
 
