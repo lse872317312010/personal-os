@@ -20,12 +20,18 @@ class Parser(argparse.ArgumentParser):
         raise Error(message)
 
 
-class _OwnerSelector(argparse.Action):
+class _SingleSelector(argparse.Action):
     """A repeated selector must not silently discard the first identifier."""
 
+    message = "duplicate selector {option}"
+
     def __call__(self, parser, namespace, values, option_string=None):
-        require(getattr(namespace, self.dest, None) is None, "choose one owner lookup")
+        require(getattr(namespace, self.dest, None) is None, self.message.format(option=option_string))
         setattr(namespace, self.dest, values)
+
+
+class _OwnerSelector(_SingleSelector):
+    message = "choose one owner lookup"
 
 
 def vault_commands(parser):
@@ -160,13 +166,24 @@ def parser():
     cache = actions.add_parser("cache", help="Stage checked index pages for a separate offline client")
     cache.add_argument("path", type=Path)
     search = actions.add_parser("search", help="Restore automatically, then search pinned references")
-    search.add_argument("query")
+    search.add_argument("query", nargs="?", help="Optional literal text in the asset manifest")
+    search.add_argument("--path", action=_SingleSelector, help="Exact case-sensitive Git path")
+    search.add_argument("--source-commit", action=_SingleSelector, help="Recorded OEAL commit, not the catalog commit")
+    search.add_argument("--sha256", action=_SingleSelector, help="Exact file SHA-256, not the asset version")
+    search.add_argument("--ref", action=_SingleSelector, help="Exact git.file@version or github.release@version")
+    search.add_argument("--expect-set", action=_SingleSelector, help="Reject a changed result set when paging")
     search.add_argument("--limit", type=int, default=12)
     search.add_argument("--offset", type=int, default=0)
     read = actions.add_parser("read", help="Retrieve and verify one pinned OEAL text file")
     read.add_argument("ref")
-    read.add_argument("--repo", type=Path, help="Read only from this local Git repository")
-    read.add_argument("--expect-sha256", help="Require the original file digest from a prior handoff")
+    read.add_argument("--repo", type=Path, action=_SingleSelector, help="Read only from this local Git repository")
+    read.add_argument("--expect-sha256", action=_SingleSelector, help="Require the original file digest from a prior handoff")
+    compare = actions.add_parser("compare", help="Verify and compare two pinned text versions at the same path")
+    compare.add_argument("left", help="First complete git.file reference")
+    compare.add_argument("right", help="Second complete git.file reference")
+    compare.add_argument("--repo", type=Path, action=_SingleSelector, help="Use only this local Git repository")
+    compare.add_argument("--expect-left-sha256", action=_SingleSelector)
+    compare.add_argument("--expect-right-sha256", action=_SingleSelector)
     refresh = actions.add_parser("sync", help="Append newly published OEAL references")
     refresh.add_argument("--repo", type=Path, required=True)
     refresh.add_argument("--publish", action="store_true", help="Write only to indexes/oeal")

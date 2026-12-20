@@ -59,6 +59,25 @@ class GitLink(unittest.TestCase):
                 self.invoke("--read-only", "oeal", "read", parent)
         remote.assert_not_called()
 
+    @patch("integrations.github.oeal_index.urlopen", side_effect=AssertionError("unexpected network"))
+    def test_compare_uses_both_pinned_blobs(self, remote):
+        first = self.invoke(*self.args[:-3], "old", "--path", "result.json")
+        (self.repo / "result.json").write_bytes(b'{"settling_ms":2.1}')
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.org",
+                 "-c", "commit.gpgsign=false", "commit", "-qam", "second")
+        args = self.args[:-3]
+        args[args.index("--commit")+1] = self.git("rev-parse", "HEAD")
+        second = self.invoke(*args, "new", "--path", "result.json")
+        (self.repo / "result.json").write_bytes(b"uncommitted")
+        result = self.invoke("--read-only", "oeal", "compare", first["ref"], second["ref"],
+                             "--expect-left-sha256", first["manifest"]["sha256"],
+                             "--expect-right-sha256", second["manifest"]["sha256"], "--repo", str(self.repo))
+        self.assertFalse(result["truncated"])
+        self.assertEqual(result["left"]["integrity"], "matched")
+        self.assertEqual(result["right"]["transport"], "local-git")
+        self.assertEqual(result["diff"][-2:], ['-{"settling_ms":1.9}', '+{"settling_ms":2.1}'])
+        remote.assert_not_called()
+
     def test_pinned_metadata_only(self):
         first = self.invoke(*self.args)
         (self.repo / "signal.bin").write_bytes(b"changed")
