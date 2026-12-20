@@ -13,6 +13,31 @@
 
 无法从沙箱调用已登录的 gh 时，在可信宿主上运行 `./pos oeal cache /private/oeal-cache`。只将这个受保护的索引快照以只读方式提供给会话，设置环境变量 `POS_OEAL_CACHE` 指向该目录。Windows 宿主可写入本地盘，WSL 使用对应的 /mnt 路径。会话首次查询会按快照恢复，更新前需在宿主重新运行 cache。快照内的提交号和摘要不能独立证明来源，勿导入他人提供的快照。快照模式不需要在会话中传递 GitHub 凭据。
 
+### 多版本查回
+
+主题检索用于发现候选。将 location 中的 `git:` 前缀去掉得到区分大小写的原路径，再按已知条件定位。首次接续时用普通 search 恢复索引，后续命令可只读执行。
+
+```sh
+./pos oeal search --path "$FILE" --limit 2
+./pos --read-only oeal search --path "$FILE" --limit 2 --offset "$NEXT" --expect-set "$SET"
+./pos --read-only oeal search --path "$FILE" --source-commit "$SOURCE" --sha256 "$FILE_SHA256"
+./pos --read-only oeal read "$REF" --expect-sha256 "$FILE_SHA256"
+```
+
+- 匹配范围是本机 POS 索引，可能包括以往恢复的版本。match_total 为全部命中的引用数，content_total 为这些引用中不同的原件 SHA-256 数，location_total 为该位置在本机登记的引用数。即使只显示一项，也要检查是否还有其他版本。total 和 commit（如有）描述本次恢复的私库目录。
+- 翻页时 NEXT 取 next_offset，SET 取 match_set_sha256。校验值绑定原条件及全部命中记录，与导入顺序、分页大小无关。结果变化时重新查询。校验值不认证来源，也不是文件摘要。
+- 可以单独或组合传入 --path、--source-commit、--sha256、--ref。source 是登记时选用的 OEAL 完整提交，不等价于分支当前指向或所有含同一文件的提交。版本后缀、原件 SHA-256 与私库目录提交各自独立。同内容异来源仍保留多项。
+- 仅在无关键词、精确条件唯一命中且该项在当前页时返回 selected，其余情况为空。selected 指向索引记录，使用原件仍须逐份复核。零命中不放宽指定条件。发布附件不能用 Git 文件读取命令。
+
+对照同一路径的两个文本版本时，LEFT、RIGHT 须为不同的完整 git.file 引用。有独立的原件摘要时同时传入。没有时省略对应选项。
+
+```sh
+./pos --read-only oeal compare "$LEFT" "$RIGHT" \
+  --expect-left-sha256 "$LEFT_SHA" --expect-right-sha256 "$RIGHT_SHA"
+```
+
+两边均核对通过后，diff 按输入顺序列出差异，保留换行。identical 只说明字节是否一致，左右顺序不代表时间先后。每侧沿用 read 的字节上限，非相同文本每侧最多 4096 行。差异最多返回 120 行和 24000 字节，truncated 为真时用 read 分别查阅全文。compare 与 read 共用 --repo 和离线配置。
+
 ### 用本地原件离线接手
 
 新工作区需要受信任的索引快照，以及含目标提交的本地 OEAL Git 仓库。索引只记录引用，不会补齐缺少的原件。安装好依赖后，在同一终端设置两个目录。

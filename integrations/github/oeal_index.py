@@ -12,6 +12,7 @@ from urllib.request import urlopen
 from ecosystem.archive import git
 from ecosystem.core import Error, Registry, decode, digest, directory, encode, require
 from ecosystem.git_link import manifest, pinned_blob
+from . import oeal_selection
 from .owner_store import Store, _api, _check_path, _sha
 
 PROJECT = "open-engineering-agent-lab"
@@ -183,7 +184,7 @@ def restore(reg, repo, head, catalog):
     return dict(commit=head, total=len(refs), added=added, downloaded_pages=len(changes))
 
 
-def read(reg, ref, *, repo=None, expected=None, timeout=30):
+def pinned(reg, ref, expected):
     doc = reg.get("asset", ref)
     path = doc["location"][4:]
     require(doc == manifest(PROJECT, _sha(doc["source"]), path, doc["sha256"],
@@ -191,6 +192,15 @@ def read(reg, ref, *, repo=None, expected=None, timeout=30):
             "expected OEAL Git reference", 4)
     _check_path(path)
     require(expected is None or expected == doc["sha256"], "handoff digest mismatch", 4)
+    return doc
+
+
+def read(reg, ref, *, repo=None, expected=None, timeout=30):
+    return _read_pinned(ref, pinned(reg, ref, expected), repo=repo, timeout=timeout)
+
+
+def _read_pinned(ref, doc, *, repo, timeout):
+    path = doc["location"][4:]
     if repo is not None:
         oid = pinned_blob(repo, doc["source"], path, timeout)
         size = int(git(repo, timeout, "cat-file", "-s", oid))
@@ -209,33 +219,45 @@ def read(reg, ref, *, repo=None, expected=None, timeout=30):
                 integrity="matched", text=raw.decode("utf-8"))
 
 
+def compare(reg, a, repo):
+    # Check both identities and all independent pins before consulting either source.
+    require(a.left != a.right, "choose two different references")
+    left = pinned(reg, a.left, a.expect_left_sha256)
+    right = pinned(reg, a.right, a.expect_right_sha256)
+    require(left["location"] == right["location"], "expected the same OEAL Git path", 4)
+    options = dict(repo=repo, timeout=a.timeout if repo else 30)
+    first = _read_pinned(a.left, left, **options)
+    second = _read_pinned(a.right, right, **options)
+    return oeal_selection.difference(first, second)
+
+
 def execute(a):
-    require(not a.read_only or a.action in ("search", "read"), "read-only request", 4)
+    require(not a.read_only or a.action in ("search", "read", "compare"), "read-only request", 4)
     if a.action == "cache":
         return stage(a.path)
     if a.action == "search":
-        require(a.query.strip() and 0 < a.limit <= 100 and a.offset >= 0, "invalid search")
+        filters = oeal_selection.selectors(a)
     if a.action == "sync":
         from .oeal_update import update
         update_info = update(a.repo, a.publish, a.timeout)
         if not a.publish:
             return update_info
-    readonly = a.read_only or a.action == "read"
+    readonly = a.read_only or a.action in ("read", "compare")
     reg = Registry(directory(readonly), a.timeout, readonly=readonly)
     with closing(reg.db):
-        if a.action == "read":
+        if a.action in ("read", "compare"):
             repo = a.repo
             if repo is None and "POS_OEAL_REPO" in os.environ:
                 local = os.environ["POS_OEAL_REPO"]
                 require(local.strip(), "empty POS_OEAL_REPO")
                 repo = Path(local)
+            if a.action == "compare":
+                return compare(reg, a, repo)
             return read(reg, a.ref, repo=repo, expected=a.expect_sha256, timeout=a.timeout if repo else 30)
         info = {} if readonly else restore(reg, *(snapshot() if a.action == "sync" else source()))
         if a.action == "sync":
             return dict(info, update=update_info)
         if a.action == "restore":
             return info
-        docs = reg.find("asset", a.query, a.limit + 1, a.offset, projects={PROJECT})
-        matches = [dict(ref=d["id"]+"@"+d["version"], title=d["title"], location=d["location"],
-                        source=d["source"]) for d in docs[:a.limit]]
-        return dict(info, matches=matches, more=len(docs) > a.limit, offset=a.offset)
+        return dict(info, **oeal_selection.search(reg, PROJECT, filters, limit=a.limit, offset=a.offset,
+                                                  expected=a.expect_set))
