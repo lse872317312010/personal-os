@@ -8,7 +8,7 @@ from .archive import git, git_call
 from .core import digest, encode, require
 
 
-def measure(repo, commit, path, timeout):
+def pinned_blob(repo, commit, path, timeout):
     require(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit), "full Git commit required")
     require(all(part not in ("", ".", "..") for part in path.split("/"))
             and not re.search(r"[:\\\x00-\x1f]", path), "expected a relative Git file path")
@@ -19,7 +19,11 @@ def measure(repo, commit, path, timeout):
     meta, _, name = entry.partition(b"\t")
     require(name == path.encode() + b"\0" and meta.startswith((b"100644 blob ", b"100755 blob ")),
             "regular file missing in pinned commit", 3)
-    oid = meta.split()[-1].decode("ascii")
+    return meta.split()[-1].decode("ascii")
+
+
+def measure(repo, commit, path, timeout):
+    oid = pinned_blob(repo, commit, path, timeout)
     h = hashlib.sha256()
     size = 0
     with subprocess.Popen(**git_call(repo, "cat-file", "blob", oid),
