@@ -3,7 +3,7 @@ import re
 from collections import Counter
 from stat import S_ISREG
 
-from ecosystem.core import decode, digest, encode, require
+from ecosystem.core import Error, decode, digest, encode, require
 
 SCHEMA = "pos.oeal-audit/1"
 MAX_BYTES = 64 * 1024 * 1024
@@ -68,9 +68,33 @@ def _read(path, expected):
     outcomes = data.pop("outcomes", None)
     summary = _summary(data.get("scope_sha256"), data.get("match_set_sha256"), outcomes)
     # Canonical bytes also reject bool/int substitution, unexpected fields and stale totals.
-    require(encode(data) == encode(summary), "OEAL report checksum or totals mismatch", 4)
+    require(data.get("report_sha256") == summary["report_sha256"], "OEAL report checksum mismatch", 4)
+    require(encode(data) == encode(summary), "OEAL report totals or metadata mismatch", 4)
     require(expected is None or summary["report_sha256"] == expected, "unexpected OEAL report digest", 4)
     return summary, outcomes
+
+
+def _validate_pin(pin, label):
+    require(pin is None or SHA.fullmatch(pin), f"expected full {label} OEAL report SHA-256")
+
+
+def _checked(path, expected, label):
+    # Neither failed path nor unverified report data belong in a diagnostic.
+    try:
+        return _read(path, expected)
+    except Error as exc:
+        raise Error(f"{label} report failed validation ({exc})", exc.code) from None
+    except OSError:
+        raise Error(f"{label} report file unavailable", 5) from None
+    except (ValueError, OverflowError, RecursionError):
+        raise Error(f"{label} report has invalid JSON", 2) from None
+
+
+def check(args):
+    _validate_pin(args.expect_report, "input")
+    summary, _ = _checked(args.report, args.expect_report, "input")
+    return dict(schema="pos.oeal-audit-check/1", summary=summary,
+                expected_digest_checked=args.expect_report is not None)
 
 
 def _change(before, after):
@@ -94,10 +118,10 @@ def _change(before, after):
 
 def compare(args):
     require(1 <= args.limit <= 100 and args.offset >= 0, "invalid audit comparison page")
-    for pin in (args.expect_before, args.expect_after):
-        require(pin is None or SHA.fullmatch(pin), "expected full OEAL report SHA-256")
-    before, old = _read(args.before, args.expect_before)
-    after, new = _read(args.after, args.expect_after)
+    _validate_pin(args.expect_before, "before")
+    _validate_pin(args.expect_after, "after")
+    before, old = _checked(args.before, args.expect_before, "before")
+    after, new = _checked(args.after, args.expect_after, "after")
     require(before["scope_sha256"] == after["scope_sha256"], "different OEAL audit selectors", 4)
     same = before["match_set_sha256"] == after["match_set_sha256"]
     require(same == (old.keys() == new.keys()), "inconsistent OEAL audit membership", 4)

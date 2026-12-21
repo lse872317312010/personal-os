@@ -4,7 +4,9 @@
 
 先读[项目宪法](CONSTITUTION.md)和[当前路线图](docs/ROADMAP.md)。本仓库是生态总控工作区。按需加载领域指引及[研究 Skill](.agents/skills/pos-research/SKILL.md)。通常先用 `./pos --read-only discover --query 主题` 查目标、项目、能力与本地历史。检查 index 与 more。无索引时不能断言没有历史。专业验收由原项目负责。仅按需提交持久工作单。不要把私有清单、正文、授权、客户资料、令牌或原始会话日志提交到仓库。
 
-收到两份 OEAL 原件核验报告时，直接按[离线对照](ecosystem/README.md#对照两次原件核验)比较。只查看报告无需恢复索引或访问私库。本人 Site 明确给出 `git.file@…` 或 `github.release@…` 时，先按[研究 Skill](.agents/skills/pos-research/SKILL.md#接续-oeal-研究)从 OEAL 专用索引核对完整引用和已给的原件摘要，不要把摘要交给主私库。
+收到 OEAL 原件核验报告时，按[离线核对](ecosystem/README.md#对照两次原件核验)处理。一份用 `oeal audit-check`，两份用 `oeal audit-diff`，无需恢复索引或访问私库。某份报告校验失败时指出哪一份和原因。另一份可单独核对。两端差异和恢复情况保留未知，不用未通过的明细重算接续结论。
+
+本人 Site 明确给出 `git.file@…` 或 `github.release@…` 时，先按[研究 Skill](.agents/skills/pos-research/SKILL.md#接续-oeal-研究)从 OEAL 专用索引核对完整引用和已给的原件摘要，不要把摘要交给主私库。
 
 **收到本人 Site 复制的主私库带版本问题，先按标识只读查回。** 已有相应私库复用授权时，取出完整标识。写有“实验版本为 pwm.pulse@…”时运行 `python3 -B -S pos --read-only vault recall --ref "$REF"`，保留前缀。写有“文件 SHA-256 为…”时改用 `--id "$SHA256"`。按[手册](docs/OWNER_ASSETS.md#从-site-复制的问题)核对原件和回执。不要把整段话交给主题搜索。标识缺失、无法核对或条件冲突时说明缺口，不换用同主题资料，不启动归档。
 

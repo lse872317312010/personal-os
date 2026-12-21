@@ -84,7 +84,15 @@ REF 取自匹配项。FILE_SHA256 是前一次独立留存的原文件摘要，�
 ```
 
 2. 不核对附件就省略 `--release-file`。如果只检查同一路径的多个版本，两次都把 `--all` 换成 `--path "$FILE"`。只接受相同版本集合时，第二次核验加 `--expect-set "$SET"`，使用第一份的 `data.match_set_sha256`。有意比较增量恢复时保留相同筛选条件，允许集合改变。
-3. 两份报告按指定顺序交给下列命令，无需 POS_HOME、Git、网络或额外 Python 包。`BEFORE` 和 `AFTER` 分别取自独立留存的 `data.report_sha256`。该值覆盖规范化的报告版本、筛选范围、匹配集与逐项状态，计数另行重算。文件换行变化不影响结果。缺少独立摘要时可省略对应参数，内置校验不能认证报告的作者、设备或时间顺序。
+3. 只有一份报告，或希望换机前先核对文件时，可先用 `audit-check`。只检查报告无需 POS_HOME、Git、网络或额外 Python 包。
+
+```sh
+python3 -B -S pos --read-only oeal audit-check "$PRIVATE/before.private" --expect-report "$BEFORE"
+```
+
+`BEFORE` 取自独立留存的 `data.report_sha256`。没有独立摘要时省略 `--expect-report`。成功后 `summary` 只列出这份报告的摘要和重算汇总，不列出逐条引用。`expected_digest_checked` 表示是否与给定摘要核对过。内置摘要和明细自洽也可能有缺项，查看 `summary.all_matched`、`summary.matched` 和 `summary.issue_counts`。单份记录不能给出恢复数。
+
+4. 两份报告按先后顺序交给 `audit-diff`。`BEFORE` 和 `AFTER` 分别取自独立留存的 `data.report_sha256`。该值覆盖规范化的报告版本、筛选范围、匹配集与逐项状态，计数另行重算。文件换行变化不影响结果。缺少独立摘要时可省略对应参数，内置校验不能认证报告的作者、设备或时间顺序。
 
 ```sh
 python3 -B -S pos --read-only oeal audit-diff "$PRIVATE/before.private" "$PRIVATE/after.private" \
@@ -98,6 +106,10 @@ python3 -B -S pos --read-only oeal audit-diff "$PRIVATE/before.private" "$PRIVAT
 | `gained_match`、`lost_match` | 同一引用由核验失败变为匹配，或由匹配变为失败。逐条看 `before` 和 `after` 中的原因。 |
 | `newly_checked`、`now_unchecked` | 上次未提供的附件在本次得到核对，或本次没有再提供。开始核对后仍可能不匹配。 |
 | `issue_changed`、`unchanged` | 两次都没匹配但原因改变，或两次状态完全相同。持续缺失也属于未变化。 |
+
+若报错指向 `before report` 或 `after report`，先核对对应的原始文件和独立摘要。`audit-diff` 遇到第一份失败即停止，尚未核对的另一份可单独用 `audit-check` 检查。两份都通过单独检查仍需核对筛选范围和引用集合是否自洽。失败时保留差异未知，不改写原文件或根据失败的明细重算恢复情况。只有重新取得对应的有效报告后再比较。
+
+在本人 Site 的 **OEAL 实验研究 → 换机核验** 也可选入两份完整报告，在浏览器中逐项对照。独立摘要填在各自的“核对独立摘要”中。使用“查索引”只检索对应的完整版本。需要访问本机原件时，在获准的研究工作区继续复核。
 
 默认列出所有变化的第一页。`--show unmatched` 查后一次仍未核实的全部引用，包含两次都缺失的项。`--show all` 查两次的并集。`row_total` 对应当前筛选，`change_total` 和 `counts` 按整个并集统计。按 `more` 和 `next_offset` 续页，带上原来的两个摘要、`--show`、`--limit`（1 至 100）和新的 `--offset`。新出现的完整引用可在获准的相应索引上用 `oeal search --ref` 精确定位。`ref` 指向当时核对的版本，同路径或同内容的其他版本仍分开计数。报告只描述当时的文件状态，不推断当前可读性、工作单进度或专业验收。若旧版不支持报告，仍可使用原来的只读 `audit` 核对单次状态。
 

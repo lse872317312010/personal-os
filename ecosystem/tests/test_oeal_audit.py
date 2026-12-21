@@ -181,6 +181,9 @@ class Audit(unittest.TestCase):
             (self.home / name).write_bytes(reply)
         diff = self.invoke("audit-diff", str(self.home / "before"), str(self.home / "after"),
                            "--expect-before", a["report_sha256"], "--expect-after", b["report_sha256"])
+        checked = self.invoke("audit-check", str(self.home / "after"), "--expect-report", b["report_sha256"])
+        self.assertTrue(checked["expected_digest_checked"])
+        self.assertEqual(checked["summary"], diff["after"])
         self.assertTrue(diff["same_set"])
         self.assertEqual(diff["counts"]["issue_changed"], 2)
         self.assertEqual({r["ref"] for r in diff["rows"] if r["change"] == "gained_match"}, {one, two})
