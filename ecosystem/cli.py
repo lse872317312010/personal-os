@@ -174,6 +174,9 @@ def parser():
     audit.add_argument("--all", action="store_true", help="Check the entire local OEAL inventory")
     audit.add_argument("--report", action="store_true",
                        help="Emit a private, comparable report of exact references and statuses, without paths")
+    check = actions.add_parser("audit-check", help="Validate one saved OEAL audit report offline, returning totals only")
+    check.add_argument("report", type=Path, help="Full audit --report reply")
+    check.add_argument("--expect-report", action=_SingleSelector, help="Independently retained report_sha256")
     changes = actions.add_parser("audit-diff", help="Compare two saved OEAL audit reports offline, in supplied order")
     changes.add_argument("before", type=Path, help="Earlier full audit --report reply")
     changes.add_argument("after", type=Path, help="Later full audit --report reply")
@@ -557,9 +560,9 @@ def execute(options=None):
         from integrations.github import owner_session
         return owner_session.execute(a)
     if a.cmd == "oeal":
-        if a.action == "audit-diff":
-            from integrations.github.oeal_reports import compare
-            return compare(a)
+        if a.action in ("audit-check", "audit-diff"):
+            from integrations.github import oeal_reports
+            return oeal_reports.check(a) if a.action == "audit-check" else oeal_reports.compare(a)
         from integrations.github import oeal_index
         return oeal_index.execute(a)
     if a.cmd == "outcome":

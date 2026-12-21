@@ -32,10 +32,85 @@ class Reports(unittest.TestCase):
         self.root = Path(tmp.name)
         self.left, self.right = self.root / "before.private", self.root / "after.private"
 
-    def diff(self, *opts):
-        args = ["pos", "--read-only", "oeal", "audit-diff", str(self.left), str(self.right), *opts]
-        with patch.object(sys, "argv", args), patch("ecosystem.core.Registry", side_effect=AssertionError):
+    def run_cli(self, *args):
+        argv = ["pos", "--read-only", "oeal", *args]
+        with patch.object(sys, "argv", argv), patch("ecosystem.core.Registry", side_effect=AssertionError):
             return execute()
+
+    def diff(self, *opts):
+        return self.run_cli("audit-diff", str(self.left), str(self.right), *opts)
+
+    def check(self, path, *opts):
+        return self.run_cli("audit-check", str(path), *opts)
+
+    def test_single_summary_separates_supplied_digest_from_report_consistency(self):
+        items = {ref(1): "matched", ref(2): "unavailable_commit",
+                 ref(3, "github.release"): "release_unchecked"}
+        data = report(items)
+        self.left.write_bytes(reply(data))
+        expected = {k: v for k, v in data.items() if k != "outcomes"}
+        self.assertEqual(self.check(self.left), dict(schema="pos.oeal-audit-check/1", summary=expected,
+                                                    expected_digest_checked=False))
+        pin = data["report_sha256"]
+        verified = self.check(self.left, "--expect-report", pin)
+        self.assertTrue(verified["expected_digest_checked"])
+        self.assertEqual(verified["summary"], expected)
+        self.assertFalse(verified["summary"]["all_matched"])
+        self.assertNotIn(b"git.file@", encode(verified))
+        self.assertNotIn(b"github.release@", encode(verified))
+        self.assertEqual(self.left.read_bytes(), reply(data))
+        self.right.write_bytes(reply(report({})))
+        self.assertFalse(self.check(self.right)["summary"]["all_matched"])
+        # Even a different, internally valid report cannot satisfy the earlier pin.
+        with self.assertRaisesRegex(Error, "input report.*digest"):
+            self.check(self.right, "--expect-report", pin)
+        for opts in (["--expect-report", "bad"], ["--expect-report", pin] * 2):
+            with self.subTest(opts=opts), self.assertRaises(Error):
+                self.check(self.left, *opts)
+
+    def test_invalid_report_names_the_side_without_disclosing_paths_or_references(self):
+        data = report({ref(1): "matched", ref(2): "unavailable_commit"})
+        self.left.write_bytes(reply(data))
+        self.right.write_bytes(reply(dict(data, matched=2)))
+        with self.assertRaisesRegex(Error, "after report.*totals") as error:
+            self.diff()
+        self.assertEqual(error.exception.code, 4)
+        self.assertNotIn(str(self.root), str(error.exception))
+        self.assertNotIn(ref(1), str(error.exception))
+        self.assertEqual(self.check(self.left)["summary"]["matched"], 1)
+        with self.assertRaisesRegex(Error, "input report.*totals"):
+            self.check(self.right)
+        self.left, self.right = self.right, self.left
+        with self.assertRaisesRegex(Error, "before report.*totals"):
+            self.diff()
+        self.left.write_bytes(reply(dict(data, report_sha256="0" * 64)))
+        with self.assertRaisesRegex(Error, "before report.*checksum"):
+            self.diff()
+        self.left.write_bytes(reply(data))
+        with self.assertRaisesRegex(Error, "after report.*digest"):
+            self.diff("--expect-after", "0" * 64)
+        with self.assertRaisesRegex(Error, "before report.*digest"):
+            self.diff("--expect-before", "0" * 64)
+
+    def test_bad_file_diagnostics_preserve_codes_without_echoing_input(self):
+        self.left.write_bytes(reply(report({})))
+        private = self.root / "unavailable-private-name"
+        with self.assertRaisesRegex(Error, "input report file unavailable") as error:
+            self.check(private)
+        self.assertEqual(error.exception.code, 5)
+        self.assertNotIn(private.name, str(error.exception))
+        with self.assertRaisesRegex(Error, "input report.*regular") as error:
+            self.check(self.root)
+        self.assertEqual(error.exception.code, 3)
+        for raw in (b"{", b"\xff", b'{"private":true,"private":false}', b"[" * 2000):
+            self.right.write_bytes(raw)
+            with self.assertRaisesRegex(Error, "after report") as error:
+                self.diff()
+            self.assertEqual(error.exception.code, 2)
+            self.assertNotIn("private", str(error.exception))
+        self.right.unlink()
+        with self.assertRaisesRegex(Error, "after report file unavailable"):
+            self.diff()
 
     def test_cancellation_is_not_parity_and_changes_have_direction(self):
         left = {ref(1): "matched", ref(2): "unavailable_commit", ref(3): "lfs_pointer",
@@ -95,6 +170,33 @@ class Reports(unittest.TestCase):
             with self.subTest(flags=flags), self.assertRaises(Error):
                 self.diff(*flags)
 
+    def test_fresh_session_example_covers_unmatched_across_pages_and_a_removed_version(self):
+        def key(i):
+            return ref(i, "git.file" if i <= 25 else "github.release")
+
+        past = {key(i): "matched" for i in range(1, 31)}
+        past.update({key(i): "unavailable_blob" for i in range(4, 9)})
+        past.update({key(26): "release_unchecked", key(27): "release_unchecked"})
+        current = {key(i): "matched" for i in range(2, 32)}
+        current.update({key(i): "unavailable_commit" for i in range(2, 19)})
+        current.update({key(27): "release_unchecked", key(28): "release_unchecked",
+                        key(29): "release_sha256_mismatch"})
+        self.left.write_bytes(reply(report(past)))
+        self.right.write_bytes(reply(report(current)))
+        first = self.diff("--show", "unmatched")
+        self.assertEqual((first["before"]["matched"], first["after"]["matched"]), (23, 10))
+        self.assertEqual((first["row_total"], first["change_total"], first["next_offset"]), (20, 22, 12))
+        self.assertEqual(first["counts"], dict(added=1, removed=1, gained_match=0, lost_match=13,
+                                               newly_checked=1, now_unchecked=1, issue_changed=5, unchanged=9))
+        last = self.diff("--show", "unmatched", "--offset", str(first["next_offset"]),
+                         "--expect-before", first["before"]["report_sha256"],
+                         "--expect-after", first["after"]["report_sha256"])
+        self.assertFalse(last["more"])
+        rows = first["rows"] + last["rows"]
+        self.assertEqual([r["ref"] for r in rows], sorted(k for k in current if current[k] != "matched"))
+        self.assertEqual([r["ref"] for r in rows if r["change"] == "unchanged"], [key(27)])
+        self.assertEqual(self.diff()["rows"][0]["change"], "removed")
+
     def test_only_compare_the_same_selection_and_consistent_membership(self):
         states = {ref(1): "matched"}
         self.left.write_bytes(reply(report(states)))
@@ -151,5 +253,18 @@ class Reports(unittest.TestCase):
         self.assertEqual(result["change_total"], 0)
         self.assertEqual(result["rows"][0]["change"], "unchanged")
         self.assertEqual(result["before"]["report_sha256"], data["report_sha256"])
+        cmd = [sys.executable, "-B", "-S", str(cli), "--read-only", "oeal", "audit-check",
+               str(self.right), "--expect-report", data["report_sha256"]]
+        run = subprocess.run(cmd, env=env, capture_output=True, cwd=self.root, timeout=30, check=True)
+        standalone = decode(run.stdout)["data"]
+        self.assertEqual(standalone["summary"], result["after"])
+        self.assertTrue(standalone["expected_digest_checked"])
+        self.right.write_bytes(reply(dict(data, matched=1)))
+        bad = subprocess.run(cmd, env=env, capture_output=True, cwd=self.root, timeout=30)
+        self.assertEqual(bad.returncode, 4)
+        failure = decode(bad.stdout)
+        self.assertFalse(failure["ok"])
+        self.assertNotIn("data", failure)
+        self.assertNotIn(ref(1).encode(), bad.stdout)
         self.assertFalse(home.exists())
         self.assertEqual(self.left.read_bytes(), raw)

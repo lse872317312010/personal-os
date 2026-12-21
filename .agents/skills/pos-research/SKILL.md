@@ -7,7 +7,9 @@ description: Discover project capabilities, check evidence before research, and 
 
 ### 接续 OEAL 研究
 
-只有两份 OEAL 核验报告，或问换机、补齐历史和附件前后的变化时，按[离线对照](../../../ecosystem/README.md#对照两次原件核验)运行 `python3 -B -S pos --read-only oeal audit-diff "$BEFORE" "$AFTER"`。按给定顺序比较，有独立报告摘要一并传入 --expect-before 和 --expect-after。只对照报告无需访问索引、原件或网络。区分索引增减、原引用匹配变化、未提供的附件。检查 same_set 和 counts，仍有缺项用 --show unmatched，按摘要和 next_offset 续页。旧汇总缺少逐项状态时保留未知，不能仅据总数断定恢复了哪些原件。获准生成报告才在相同条件的 audit 上加 --report，输出只留在指定私有目录。
+只收到一份 OEAL 核验报告时，运行 `python3 -B -S pos --read-only oeal audit-check "$REPORT"`。有独立留存的报告摘要时加 `--expect-report "$DIGEST"`。成功只说明这份报告自洽。按 summary 报告当时的匹配情况，按 expected_digest_checked 说明是否核过独立给出的摘要。
+
+两份 OEAL 核验报告，或问换机、补齐历史和附件前后的变化时，按[离线对照](../../../ecosystem/README.md#对照两次原件核验)运行 `python3 -B -S pos --read-only oeal audit-diff "$BEFORE" "$AFTER"`。按给定顺序比较，有独立报告摘要一并传入 --expect-before 和 --expect-after。只对照报告无需访问索引、原件或网络。区分索引增减、原引用匹配变化、未提供的附件。检查 same_set 和 counts，仍有缺项用 --show unmatched，按摘要和 next_offset 续页。校验失败时说明是 before、after 还是两份筛选范围的问题。只对通过单份核验的报告给出汇总，保留独立摘要约束，不从失败的明细拼接对照结果。旧汇总缺少逐项状态时保留未知，不能仅据总数断定恢复了哪些原件。获准生成报告才在相同条件的 audit 上加 --report，输出只留在指定私有目录。
 
 索引命令依赖 ecosystem/requirements.txt，调用 `./pos oeal` 或 `python3 -B pos oeal`，不要使用跳过依赖加载的 -S。
 
