@@ -97,6 +97,7 @@ class Discovery(Local):
     def test_public_study_references_are_findable_with_no_index(self):
         catalog = Catalog(self.home / "missing", lookup_only=True)
         for term, skill, path in (("调节时间", "oeal.b1", "docs/OEAL_B1.md"),
+                                  ("换机", "oeal.audit", "ecosystem/README.md"),
                                   ("空仓", "quantos.costs", "docs/QUANTOS.md"),
                                   ("初始转速", "oeal.placement", "docs/PWM_PERIODIC.md")):
             with self.subTest(term=term):

@@ -19,7 +19,7 @@ DATABASE_ERRORS = (sqlite3.Error,) if sqlite3 is not None else ()
 ROOT = Path(__file__).resolve().parent
 # Canonical public manifests + their schemas. CI validates the exact set against
 # Draft 2020-12 before release. Only read-only discovery may use this result.
-PUBLIC_CATALOG_SHA256 = "5ea22102cbc6981b09b6912d2bf53d836e19f3095cb23fb8708f7189ba0ea49d"
+PUBLIC_CATALOG_SHA256 = "1c3eeb684e1180aa12a4cf0cf15dd86e6b4ad9869ae747743e70b2730fe72f35"
 
 
 class Error(Exception):

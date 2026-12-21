@@ -72,6 +72,35 @@ REF 取自匹配项。FILE_SHA256 是前一次独立留存的原文件摘要，�
 
 **换机复验。** 在原机保存核验范围和 match_set_sha256。新机在独立 POS_HOME 恢复目录，按相同条件和 --expect-set 核验。若提示结果已变，先核对两边快照和本机保留的历史版本。若仅缺 Git 对象，检查是否只取了主分支、浅历史或缺少标签。有些登记提交只在其他分支或标签的历史中。[维护机的获取命令](#增量发布)可在授权后向已有 OEAL 仓库补充远端分支与标签，不要求切换工作区。发布附件单独准备。全程无需向 POS 目录复制原件。
 
+### 对照两次原件核验
+
+同样是 20 项匹配，可能一份刚刚恢复，另一份却已无法核对。用 `audit --report` 保存**按完整引用列出的状态**，再用 `audit-diff` 逐项比较。报告只包含引用、状态、范围和集合摘要、统计与报告摘要。不会列出文件路径、提交清单、原件内容或机器信息。单份输入上限为 64 MiB。引用和范围摘要仍属私人数据，请保存在受保护的目录，按需转交，勿提交或上传。
+
+1. 在两端分别用相同筛选条件生成报告。也可在同一台机器上补齐标签、分支或附件之前和之后各做一次。以下为全库示例，`PRIVATE` 是本人已有的私有目录，两个输出文件名须另行选取以免覆盖旧报告。命令仅读取本机资料，由调用者重定向完整的 JSON 回复。
+
+```sh
+./pos --read-only --timeout 180 oeal audit --all --report --repo "$LOCAL_OEAL" > "$PRIVATE/before.private"
+./pos --read-only --timeout 180 oeal audit --all --report --repo "$LOCAL_OEAL" --release-file "$ATTACHMENT" > "$PRIVATE/after.private"
+```
+
+2. 不核对附件就省略 `--release-file`。如果只检查同一路径的多个版本，两次都把 `--all` 换成 `--path "$FILE"`。只接受相同版本集合时，第二次核验加 `--expect-set "$SET"`，使用第一份的 `data.match_set_sha256`。有意比较增量恢复时保留相同筛选条件，允许集合改变。
+3. 两份报告按指定顺序交给下列命令，无需 POS_HOME、Git、网络或额外 Python 包。`BEFORE` 和 `AFTER` 分别取自独立留存的 `data.report_sha256`。该值覆盖规范化的报告版本、筛选范围、匹配集与逐项状态，计数另行重算。文件换行变化不影响结果。缺少独立摘要时可省略对应参数，内置校验不能认证报告的作者、设备或时间顺序。
+
+```sh
+python3 -B -S pos --read-only oeal audit-diff "$PRIVATE/before.private" "$PRIVATE/after.private" \
+  --expect-before "$BEFORE" --expect-after "$AFTER"
+```
+
+| 输出 | 如何判断 |
+| --- | --- |
+| `before`、`after` | 先看两次总数、匹配数、问题分布和 `all_matched`。零命中不会判为齐全。 |
+| `same_set`、`counts.added`、`counts.removed` | 新增或离开本次索引范围的引用单独计数。移出范围不能证明原件被删除。筛选条件不同直接拒绝。 |
+| `gained_match`、`lost_match` | 同一引用由核验失败变为匹配，或由匹配变为失败。逐条看 `before` 和 `after` 中的原因。 |
+| `newly_checked`、`now_unchecked` | 上次未提供的附件在本次得到核对，或本次没有再提供。开始核对后仍可能不匹配。 |
+| `issue_changed`、`unchanged` | 两次都没匹配但原因改变，或两次状态完全相同。持续缺失也属于未变化。 |
+
+默认列出所有变化的第一页。`--show unmatched` 查后一次仍未核实的全部引用，包含两次都缺失的项。`--show all` 查两次的并集。`row_total` 对应当前筛选，`change_total` 和 `counts` 按整个并集统计。按 `more` 和 `next_offset` 续页，带上原来的两个摘要、`--show`、`--limit`（1 至 100）和新的 `--offset`。新出现的完整引用可在获准的相应索引上用 `oeal search --ref` 精确定位。`ref` 指向当时核对的版本，同路径或同内容的其他版本仍分开计数。报告只描述当时的文件状态，不推断当前可读性、工作单进度或专业验收。若旧版不支持报告，仍可使用原来的只读 `audit` 核对单次状态。
+
 ## 增量发布
 
 仅在已获准发布的维护机器执行。先确保 OEAL 仓库具备远端新增提交对象，包括相关分支及标签。可以用下面的命令补齐对象，不切换当前工作树。首次获取完整历史可能很大。

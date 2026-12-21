@@ -7,9 +7,13 @@ description: Discover project capabilities, check evidence before research, and 
 
 ### 接续 OEAL 研究
 
+只有两份 OEAL 核验报告，或问换机、补齐历史和附件前后的变化时，按[离线对照](../../../ecosystem/README.md#对照两次原件核验)运行 `python3 -B -S pos --read-only oeal audit-diff "$BEFORE" "$AFTER"`。按给定顺序比较，有独立报告摘要一并传入 --expect-before 和 --expect-after。只对照报告无需访问索引、原件或网络。区分索引增减、原引用匹配变化、未提供的附件。检查 same_set 和 counts，仍有缺项用 --show unmatched，按摘要和 next_offset 续页。旧汇总缺少逐项状态时保留未知，不能仅据总数断定恢复了哪些原件。获准生成报告才在相同条件的 audit 上加 --report，输出只留在指定私有目录。
+
 索引命令依赖 ecosystem/requirements.txt，调用 `./pos oeal` 或 `python3 -B pos oeal`，不要使用跳过依赖加载的 -S。
 
 版本选择按[多版本查回](../../../ecosystem/README.md#多版本查回)。已知仓库相对路径直接用 `./pos oeal search --path "$PATH_IN_REPO"`，有登记来源提交、原文件摘要或引用时追加 --source-commit、--sha256 或 --ref，保留全部条件。按 match_total 判断本机索引中匹配的引用总数，content_total 仅统计不同文件摘要。翻页用 --read-only、原条件、--offset 和 --expect-set。关键词命中不自动选版，location_total 大于 1 时回到完整路径确认。条件冲突或多个候选不要猜最新。
+
+本人 Site 已指定 OEAL 完整引用时，按获准的检索方式给 `oeal search` 加 `--ref "$REF"`。若同时给出原件 SHA-256，一并加 `--sha256 "$FILE_SHA256"`。只接受同一条命中。Git 文本用 `oeal read` 核对，大文件、二进制和已有发布附件按下文核验。只读任务使用 --read-only 和已有索引。缺失、冲突或未授权时说明缺口，不换主私库或按主题替代。
 
 用户要求版本对照时，按指定顺序用 `./pos --read-only oeal compare "$LEFT" "$RIGHT"`，确认两侧校验和 truncated。用户已给各自的文件摘要时一同传入。片段不全时查回两份原件。版本差异不证明实验优劣。
 
@@ -21,7 +25,7 @@ description: Discover project capabilities, check evidence before research, and 
 
 已获准在本机登记领域项目中长期保留的普通 Git 文件时，优先用 [pos link](../../../ecosystem/README.md#按引用登记原件) 保存引用。核实项目、提交、文件与用途，复用前用只读 check-link 复核。摘要一致只说明原件字节匹配。未提交、临时或 LFS 文件不能按此路径登记。已有专业验收、私库归档和工作单规则仍然适用。
 
-本人 Site 的“复制带版本的问题”已指定一份资料。有私库复用授权时，先从问题中取出完整标识，用 `python3 -B -S pos --read-only vault recall --ref "$REF"` 核对实验版本指定的原件。若给出文件 SHA-256，改用 `--id "$SHA256"`。两种标识不能混用。核对[原件、回执和条件](../../../docs/OWNER_ASSETS.md#从-site-复制的问题)，查不到时停止，不改用主题检索或绑定工作区。
+本人 Site 的主私库卡片“复制带版本的问题”已指定一份资料。有私库复用授权时，先从问题中取出完整标识，用 `python3 -B -S pos --read-only vault recall --ref "$REF"` 核对实验版本指定的原件。若给出文件 SHA-256，改用 `--id "$SHA256"`。两种标识不能混用。核对[原件、回执和条件](../../../docs/OWNER_ASSETS.md#从-site-复制的问题)，查不到时停止，不改用主题检索或绑定工作区。
 
 在已授权复用个人资产的 POS 研究工作区，新会话收到未指定标识的研究问题时，先按[唯一私库规则](../../../docs/OWNER_ASSETS.md)从仓库根执行 `python3 -B -S pos vault start --check-matches --query "去敏主题"`。只读任务用 `python3 -B -S pos --read-only vault recall --check-matches --query "去敏主题"`。按返回的 `commit`、`selected`、`result` 和支持证据核对条件。多项时将 `checked` 按摘要与 `matches` 一一核对，缺少复核项则在同一提交按需分别查回。保留不同条件和歧义，不选最新一项。既有结果能回答就不重跑。无命中或不可访问要如实说明，不能默认没有研究。仅提到术语、无授权、客户资料、普通代码查询、翻译和选购任务不访问私库。不要自行初始化或解暂停。
 

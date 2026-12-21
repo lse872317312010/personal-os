@@ -73,6 +73,18 @@
   },
   {
     "schema": "pos.capability/1",
+    "id": "oeal.audit",
+    "project": "open-engineering-agent-lab",
+    "invoke": "./pos --read-only oeal audit --help 或 python3 -B -S pos --read-only oeal audit-diff BEFORE AFTER",
+    "inputs": "换机前后的 OEAL 原件核验。按完整引用、路径或提交选择本地索引，核对 Git 对象与显式提供的发布附件。可用 --report 或仅比较两份已有报告",
+    "outputs": "可用性、未核验与失配原因。逐项对照时分开报告索引增量、匹配状态变化和未提供附件",
+    "environment": "核验需索引依赖和相应原件。仅比较报告使用 Python 3.10+ 标准库，无需 POS_HOME 或 Git",
+    "permissions": "owner-local-read",
+    "resources": "离线核对，仅读取指定资料。完整核验可能读取数 GB，只对照报告无需再次读取原件",
+    "acceptance": "区分索引恢复与当时可读性，不推断当前状态或专业验收。操作和范围见 ecosystem/README.md#对照两次原件核验"
+  },
+  {
+    "schema": "pos.capability/1",
     "id": "pulse.verify",
     "project": "personal-os",
     "invoke": "./pos --read-only verify REF",

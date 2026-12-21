@@ -148,6 +148,41 @@ class Audit(unittest.TestCase):
                 self.invoke(*args, "--release-file", str(file))
             with self.assertRaisesRegex(Error, "no selected release"):
                 self.invoke("audit", "--ref", ref, "--release-file", str(self.home / "b"))
+        report = self.invoke("audit", "--all", "--report", "--release-file", str(file))
+        self.assertTrue(report["all_matched"])
+        self.assertEqual(report["outcomes"][ref], "matched")
+        self.assertEqual(report["release_matched"], 1)
+        self.assertNotIn(b"releases/download", encode(report))
+        omitted = self.invoke("audit", "--all", "--report")
+        self.assertEqual(omitted["outcomes"][ref], "release_unchecked")
         both = self.invoke("audit", "--all", "--release-file", str(file))
         self.assertTrue(both["git_complete"] and both["all_matched"])
         self.assertEqual((both["git_matched"], both["release_matched"], both["matched"]), (1, 1, 2))
+
+    def test_restore_same_path_without_copying_git_data_or_paths_into_reports(self):
+        one = self.add("a file")
+        two = self.add("a file", self.other)
+        self.add("gone")
+        self.add("pointer")
+        empty = self.home / "empty"
+        subprocess.run(["git", "init", "-q", str(empty)], check=True, capture_output=True)
+        before = (self.home / "registry.db").read_bytes()
+        a = self.invoke("audit", "--all", "--report", "--repo", str(empty))
+        self.assertEqual(a["issue_counts"], {"unavailable_commit": 4})
+        b = self.invoke("audit", "--all", "--report", "--expect-set", a["match_set_sha256"])
+        self.assertEqual((b["match_total"], b["git_matched"], b["release_matched"]), (4, 2, 0))
+        self.assertEqual(b["issue_counts"], {"unavailable_blob": 1, "lfs_pointer": 1})
+        self.assertFalse(b["all_matched"])
+        for name, data in [("before", a), ("after", b)]:
+            reply = encode(dict(schema="pos.cli/1", ok=True, data=data)) + b"\n"
+            for field in (b"a file", b"example", b"uncommitted", b"title", b"issue_examples", self.commit.encode(),
+                          digest(self.data["a file"]).encode(), str(self.repo).encode()):
+                self.assertNotIn(field, reply)
+            (self.home / name).write_bytes(reply)
+        diff = self.invoke("audit-diff", str(self.home / "before"), str(self.home / "after"),
+                           "--expect-before", a["report_sha256"], "--expect-after", b["report_sha256"])
+        self.assertTrue(diff["same_set"])
+        self.assertEqual(diff["counts"]["issue_changed"], 2)
+        self.assertEqual({r["ref"] for r in diff["rows"] if r["change"] == "gained_match"}, {one, two})
+        self.assertEqual((self.home / "registry.db").read_bytes(), before)
+        self.assertNotIn("outcomes", self.invoke("audit", "--all"))

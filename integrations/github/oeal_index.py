@@ -263,7 +263,7 @@ def execute(a):
                 repo = Path(local)
             if a.action == "audit":
                 from .oeal_audit import audit
-                return audit(reg, repo, filters, a.expect_set, a.timeout, a.release_file)
+                return audit(reg, repo, filters, a.expect_set, a.timeout, a.release_file, report=a.report)
             if a.action == "compare":
                 return compare(reg, a, repo)
             return read(reg, a.ref, repo=repo, expected=a.expect_sha256, timeout=a.timeout if repo else 30)
