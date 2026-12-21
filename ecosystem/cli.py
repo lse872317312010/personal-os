@@ -172,6 +172,17 @@ def parser():
     audit.add_argument("--release-file", type=Path, action="append", default=[],
                        help="Also check this existing release file by name and digest (repeatable)")
     audit.add_argument("--all", action="store_true", help="Check the entire local OEAL inventory")
+    audit.add_argument("--report", action="store_true",
+                       help="Emit a private, comparable report of exact references and statuses, without paths")
+    changes = actions.add_parser("audit-diff", help="Compare two saved OEAL audit reports offline, in supplied order")
+    changes.add_argument("before", type=Path, help="Earlier full audit --report reply")
+    changes.add_argument("after", type=Path, help="Later full audit --report reply")
+    changes.add_argument("--expect-before", action=_SingleSelector, help="Independently retained earlier report_sha256")
+    changes.add_argument("--expect-after", action=_SingleSelector, help="Independently retained later report_sha256")
+    changes.add_argument("--show", choices=("changes", "unmatched", "all"), action=_SingleSelector,
+                         help="Rows to list (default: changes). Unmatched refers to the later report")
+    changes.add_argument("--limit", type=int, default=12)
+    changes.add_argument("--offset", type=int, default=0)
     for lookup in (search, audit):
         lookup.add_argument("--path", action=_SingleSelector, help="Exact case-sensitive Git path")
         lookup.add_argument("--source-commit", action=_SingleSelector, help="Recorded OEAL commit, not the catalog commit")
@@ -546,6 +557,9 @@ def execute(options=None):
         from integrations.github import owner_session
         return owner_session.execute(a)
     if a.cmd == "oeal":
+        if a.action == "audit-diff":
+            from integrations.github.oeal_reports import compare
+            return compare(a)
         from integrations.github import oeal_index
         return oeal_index.execute(a)
     if a.cmd == "outcome":

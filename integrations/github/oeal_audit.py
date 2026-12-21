@@ -14,7 +14,7 @@ from .oeal_index import MAX_TEXT, PROJECT, check_manifest, release_manifest
 from .oeal_selection import scan
 
 
-def _locate(repo, by_commit, timeout, issue):
+def _locate(repo, by_commit, timeout, record_result):
     """Resolve regular files by exact tree entry, once per source commit."""
     by_blob = defaultdict(list)
     if not by_commit:
@@ -28,13 +28,13 @@ def _locate(repo, by_commit, timeout, issue):
     for (commit, group), header in zip(by_commit.items(), raw):
         if header.split()[:2] != [commit.encode(), b"commit"]:
             for record in group:
-                issue("unavailable_commit", record)
+                record_result("unavailable_commit", record)
             continue
         try:
             tree = git(repo, timeout, "ls-tree", "-rz", commit)
         except subprocess.CalledProcessError:
             for record in group:
-                issue("unavailable_tree", record)
+                record_result("unavailable_tree", record)
             continue
         files = {}
         for entry in tree.split(b"\0"):
@@ -45,7 +45,7 @@ def _locate(repo, by_commit, timeout, issue):
             path = record[1]["location"][4:].encode()
             oid = files.get(path)
             if oid is None:
-                issue("missing_or_nonregular_file", record)
+                record_result("missing_or_nonregular_file", record)
             else:
                 by_blob[oid].append(record)
     return by_blob
@@ -102,7 +102,7 @@ def _batch(repo, timeout):
             timer.join()
 
 
-def _verify(repo, by_blob, timeout, issue):
+def _verify(repo, by_blob, timeout, record_result):
     matched = Counter()
     total_bytes = checked = processed = 0
     pending = iter(by_blob.items())
@@ -118,17 +118,18 @@ def _verify(repo, by_blob, timeout, issue):
                 checked += kind != "unavailable_blob"
                 for record in group:
                     if actual is None:
-                        issue(kind, record)
+                        record_result(kind, record)
                     elif actual != record[1]["sha256"]:
-                        issue("sha256_mismatch", record)
+                        record_result("sha256_mismatch", record)
                     else:
                         matched[kind] += 1
+                        record_result("matched", record)
                 if monotonic() >= rotate:
                     break
     return matched, checked, total_bytes
 
 
-def _releases(groups, files, issue):
+def _releases(groups, files, record_result):
     # Only open explicit file arguments. Never interpret an indexed URL as a local path.
     paths = {path.name: path for path in files}
     require(len(paths) == len(files), "duplicate release file name")
@@ -137,7 +138,7 @@ def _releases(groups, files, issue):
     for name, group in groups.items():
         if name not in paths:
             for record in group:
-                issue("release_unchecked", record)
+                record_result("release_unchecked", record)
             continue
         path = paths[name]
         require(path.is_file() and not path.is_symlink(), "regular release file required", 3)
@@ -149,22 +150,30 @@ def _releases(groups, files, issue):
         for record in group:
             if checksum.hexdigest() == record[1]["sha256"]:
                 matched += 1
+                record_result("matched", record)
             else:
-                issue("release_sha256_mismatch", record)
+                record_result("release_sha256_mismatch", record)
     return matched, measured
 
 
-def audit(reg, repo, filters, expected, timeout, release_files):
+def audit(reg, repo, filters, expected, timeout, release_files, *, report=False):
     info, records, _ = scan(reg, PROJECT, filters, expected=expected)
     by_commit = defaultdict(list)
     releases = defaultdict(list)
     issues = Counter()
     examples = defaultdict(list)
 
-    def issue(reason, record):
+    outcomes = {}
+
+    def record_result(reason, record):
+        ref, doc = record
+        if report:
+            require(ref not in outcomes, "duplicate audit result", 5)
+            outcomes[ref] = reason
+        if reason == "matched":
+            return
         issues[reason] += 1
-        if len(examples[reason]) < 3:
-            ref, doc = record
+        if not report and len(examples[reason]) < 3:
             examples[reason].append(dict(ref=ref, source=doc["source"], location=doc["location"]))
 
     for record in records:
@@ -177,16 +186,20 @@ def audit(reg, repo, filters, expected, timeout, release_files):
             name = unquote(doc["location"].rsplit("/", 1)[-1], errors="strict")
             releases[name].append(record)
         else:
-            issue("unsupported_reference", record)
+            record_result("unsupported_reference", record)
 
     require(not by_commit or repo is not None, "offline audit needs --repo or POS_OEAL_REPO")
-    release_matched, release_bytes = _releases(releases, release_files, issue)
-    by_blob = _locate(repo, by_commit, timeout, issue)
-    kinds, checked, measured = _verify(repo, by_blob, timeout, issue)
+    release_matched, release_bytes = _releases(releases, release_files, record_result)
+    by_blob = _locate(repo, by_commit, timeout, record_result)
+    kinds, checked, measured = _verify(repo, by_blob, timeout, record_result)
     git_refs = sum(map(len, by_commit.values()))
     git_matched = sum(kinds.values())
     matched = git_matched + release_matched
     require(matched + sum(issues.values()) == len(records), "incomplete local audit", 5)
+    if report:
+        from .oeal_reports import make_report
+        require(len(outcomes) == len(records), "missing audit results", 5)
+        return make_report(PROJECT, filters, info["match_set_sha256"], outcomes)
     return dict(info, transport="local", git_refs=git_refs, source_commits=len(by_commit),
                 release_refs=sum(map(len, releases.values())), release_matched=release_matched,
                 release_bytes_hashed=release_bytes, git_matched=git_matched,
