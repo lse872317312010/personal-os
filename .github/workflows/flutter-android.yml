@@ -13,10 +13,14 @@ on:
       - "test_contract/**"
       - "pubspec.yaml"
       - "analysis_options.yaml"
+      - "!**/*.md"
+      - "!**/LICENSE"
+      - "!**/LICENSE.*"
+      - "!tool/web/**"
+      - "!tool/oracle/**"
   push:
     branches: [main]
     paths:
-      - ".github/workflows/flutter-android.yml"
       - ".github/scripts/check-robolectric-cache.sh"
       - "tool/**"
       - "apps/personal_os_app/**"
@@ -25,6 +29,11 @@ on:
       - "test_contract/**"
       - "pubspec.yaml"
       - "analysis_options.yaml"
+      - "!**/*.md"
+      - "!**/LICENSE"
+      - "!**/LICENSE.*"
+      - "!tool/web/**"
+      - "!tool/oracle/**"
   workflow_dispatch:
 
 permissions:
